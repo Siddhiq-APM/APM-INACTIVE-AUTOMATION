@@ -44,6 +44,7 @@ function evRow(e, pinned) {
     ' · <b>' + esc(SRV[e.server] || e.server) + ' → ' + esc(String(e.direction).toUpperCase()) + '</b>' + (pinned ? '<span class="pin">PINNED</span>' : '') +
     ' · last data ' + esc(date(e.lastDataAt)) + est + off +
     (e.now ? '<span class="ev-likely">Now: TN ' + esc(e.now.tn.confirmed) + ' (last data ' + esc(date(e.now.tn.lastDataAt)) + ') · APM ' + esc(e.now.apm.confirmed) + ' (last data ' + esc(date(e.now.apm.lastDataAt)) + ')</span>' : '') +
+    (e.findings && e.findings.length ? '<span class="ev-findings">' + e.findings.map(f => '<span class="finding' + (f.problem ? ' problem' : '') + '">' + (f.problem ? '⚠ ' : '') + '<b>' + esc(f.item) + ':</b> ' + esc(f.value) + '</span>').join('') + '</span>' : '') +
     '<span class="ev-likely">Likely: ' + esc(likely || 'Unknown') + '</span></div>' +
     '<button class="button secondary" data-action="logs" data-imei="' + esc(e.imei) + '" data-id="' + esc(e.id) + '">View logs</button></div>';
 }

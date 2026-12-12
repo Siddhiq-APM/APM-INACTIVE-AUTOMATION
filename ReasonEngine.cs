@@ -38,6 +38,8 @@ public static class ReasonEngine
             var last = e.Before.TakeLast(Window).ToList();
             var pvts = last.Where(p => p.Pvt is not null).ToList();
             Try(Reasons.ForwardingToTn, tn && e.OtherStatus == Status.Active && e.After.Count > 0 ? [] : null);
+            // The device is still sending to APM, so device-side causes (parked, power, signal) do not explain TN.
+            if (matched.Count > 0) return new ReasonResult(Reasons.ForwardingToTn, [], []);
             Try(Reasons.MainPowerOff, Any(last.Where(p => p.Pvt?.MainPowerConnected == false || p.AlertIds.Contains("03"))));
             Try(Reasons.Tamper, Any(last.Where(p => p.AlertIds.Contains("09") || p.AlertIds.Contains("16"))));
             var lp = last.LastOrDefault();
@@ -67,6 +69,53 @@ public static class ReasonEngine
         if (matched.Count == 0) return new ReasonResult(fallback, [], []);
         return new ReasonResult(matched[0].Reason, [.. matched.Skip(1).Select(m => m.Reason)],
             [.. matched.SelectMany(m => m.Used).Select(p => p.Raw).Distinct()]);
+    }
+
+    static string Ist(DateTimeOffset t) => t.ToOffset(TimeSpan.FromHours(5.5)).ToString("dd MMM, hh:mm tt", System.Globalization.CultureInfo.InvariantCulture) + " IST";
+
+    /// <summary>Exact checks with values: server side (TN vs APM), main power, CSQ, GPS fix, internal battery, ignition.
+    /// Read from the last packet before going inactive, or the first packet after coming back.</summary>
+    public static Finding[] Findings(Server server, Status to, IReadOnlyList<PacketInfo> before, IReadOnlyList<PacketInfo> after, MonitorSettings s)
+    {
+        var f = new List<Finding>();
+        var inactive = to == Status.Inactive;
+        if (before.Count == 0 && after.Count == 0) return [new("APM logs", "No packets in APM for this period", true)];
+        if (server == Server.Tn && inactive)
+            f.Add(after.Count > 0
+                ? new("Server", $"TN not receiving, APM is live (last APM packet {Ist(after[^1].LogAt)}). TN server/forwarding issue, not the device", true)
+                : new("Server", "APM also stopped receiving. Device or network side", false));
+        else if (server == Server.Tn)
+            f.Add(new("Server", "TN receiving again", false));
+        var tail = inactive ? before.TakeLast(Window).ToList() : after.Take(Window).ToList();
+        var pvt = (inactive ? before.LastOrDefault(p => p.Pvt is not null) : after.FirstOrDefault(p => p.Pvt is not null))
+            ?? before.Concat(after).LastOrDefault(p => p.Pvt is not null);
+        var last = inactive ? before.LastOrDefault() : after.FirstOrDefault();
+        if (last is not null) f.Add(new(inactive ? "Last packet" : "First packet", $"{Ist(last.LogAt)} ({last.PacketType ?? "unknown"})", false));
+        if (pvt?.Pvt is not { } p) { f.Add(new("Telemetry", "No location (PVT) packet in the window", true)); return [.. f]; }
+        var powerAlert = inactive && tail.Any(x => x.AlertIds.Contains("03"));
+        string V(double? v) => v is { } x ? $"{x:0.##} V" : "voltage not reported";
+        f.Add(p.MainPowerConnected == false || powerAlert
+            ? new("Main power", $"DISCONNECTED ({V(p.MainVoltage)})", true)
+            : new("Main power", $"Connected ({V(p.MainVoltage)})", false));
+        f.Add(p.Gsm is { } g
+            ? new("Signal", g < s.GsmWeakBelow ? $"WEAK, CSQ {g} (below {s.GsmWeakBelow})" : $"CSQ {g}", g < s.GsmWeakBelow)
+            : new("Signal", "CSQ not reported", false));
+        f.Add(p.GpsFix == false ? new("GPS", "NOT FIXED", true) : new("GPS", p.GpsFix == true ? "Fixed" : "not reported", false));
+        f.Add(p.BatteryVoltage is { } b
+            ? new("Internal battery", b < s.BatteryLowVolts ? $"LOW {b:0.##} V (below {s.BatteryLowVolts} V)" : $"{b:0.##} V", b < s.BatteryLowVolts)
+            : new("Internal battery", "not reported", false));
+        if (p.Ignition is { } ig) f.Add(new("Ignition", ig ? "On" : "Off", false));
+        if (tail.Any(x => x.AlertIds.Contains("09") || x.AlertIds.Contains("16"))) f.Add(new("Tamper", "Box opened / tamper alert", true));
+        // Problems first, so the issue reads first.
+        return [.. f.Where(x => x.Problem), .. f.Where(x => !x.Problem)];
+    }
+
+    /// <summary>Same split as EvidenceCollector, for events recorded before findings existed.</summary>
+    public static Finding[] FindingsFromPackets(MonitorEvent e, IEnumerable<PacketInfo> packets, MonitorSettings s)
+    {
+        var split = e.Direction == Status.Inactive ? e.LastDataAt : e.PreviousStatusSince ?? e.DetectedAt;
+        var all = packets.OrderBy(p => p.LogAt).ToList();
+        return Findings(e.Server, e.Direction, [.. all.Where(p => p.LogAt <= split)], [.. all.Where(p => p.LogAt > split)], s);
     }
 
     static List<PacketInfo>? Any(IEnumerable<PacketInfo> q) { var l = q.ToList(); return l.Count > 0 ? l : null; }

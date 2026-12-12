@@ -33,6 +33,20 @@ static class ReasonTests
 
     public static void Run()
     {
+        // findings: exact values, problems first
+        var st = new MonitorSettings();
+        var before = new[] { P(0, Pvt(power: "0", battery: "3.2", gsm: "7")) };
+        var after = new[] { P(30, Pvt()) };
+        var fs = ReasonEngine.Findings(Server.Tn, Status.Inactive, before, after, st);
+        T.True(fs[0].Problem && fs[0].Item == "Server" && fs[0].Value.Contains("APM is live"), "server issue first");
+        T.True(fs.Any(f => f.Item == "Main power" && f.Problem && f.Value.StartsWith("DISCONNECTED")), "power finding");
+        T.True(fs.Any(f => f.Item == "Signal" && f.Problem && f.Value.Contains("CSQ 7")), "csq finding");
+        T.True(fs.Any(f => f.Item == "Internal battery" && f.Problem), "battery finding");
+        T.True(fs.Any(f => f.Item == "GPS" && !f.Problem), "gps fixed");
+        var nogps = ReasonEngine.Findings(Server.Apm, Status.Inactive, [P(0, Pvt().Replace(",1,12", ",0,12"))], [], st);
+        T.True(nogps.Any(f => f.Item == "GPS" && f.Problem), "gps not fixed");
+        T.True(ReasonEngine.Findings(Server.Tn, Status.Inactive, [], [], st)[0].Problem, "no logs is a problem");
+
         // parsing
         var pvt = Ais140.ParsePvt(Pvt(power: "0", battery: "3.2", gsm: "7", ignition: "0", speed: "1.5"));
         T.NotNull(pvt, "pvt parsed");

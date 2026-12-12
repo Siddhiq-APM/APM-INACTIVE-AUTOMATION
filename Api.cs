@@ -44,6 +44,21 @@ public static partial class Api
         return null;
     }
 
+    // Findings for events recorded before findings existed, worked out once from their evidence file.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Finding[]> OldFindings = new();
+
+    static async Task<Finding[]?> FindingsFor(MonitorEvent e, JournalStore journal, MonitorSettings s, CancellationToken ct)
+    {
+        if (e.Findings is not null) return e.Findings;
+        if (OldFindings.TryGetValue(e.Id, out var cached)) return cached;
+        using var doc = await journal.ReadEvidenceAsync(e.EvidenceFile, ct);
+        if (doc is null || !doc.RootElement.TryGetProperty("packets", out var arr) || arr.ValueKind != System.Text.Json.JsonValueKind.Array) return null;
+        var packets = arr.EnumerateArray()
+            .Where(p => p.TryGetProperty("logAt", out var t) && t.TryGetDateTimeOffset(out _) && p.TryGetProperty("raw", out _))
+            .Select(p => Ais140.ToPacket(p.GetProperty("logAt").GetDateTimeOffset(), p.GetProperty("raw").GetString() ?? "")).ToList();
+        return OldFindings[e.Id] = ReasonEngine.FindingsFromPackets(e, packets, s);
+    }
+
     public static void Map(WebApplication app)
     {
         var env = app.Environment;
@@ -191,14 +206,17 @@ public static partial class Api
             { if (!DateTimeOffset.TryParse(sinceText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t)) return Bad("since must be an ISO time."); since = t; }
             var events = await journal.ReadEventsAsync(from, to, ct);
             // Each event also carries the device's current TN and APM state, so the feed answers "what does the other server say now?".
-            var status = store.Read().Status;
-            return Results.Ok(events.Where(e => (server is null || e.Server == server) && (direction is null || e.Direction == direction) && (since is null || e.ConfirmedAt > since))
-                .OrderByDescending(e => e.ConfirmedAt).Take(MaxEvents).Select(e =>
-                {
-                    var node = System.Text.Json.JsonSerializer.SerializeToNode(e, json.Value.SerializerOptions)!.AsObject();
-                    node["now"] = System.Text.Json.JsonSerializer.SerializeToNode(status.GetValueOrDefault(e.Imei) ?? DeviceState.New(e.Imei), json.Value.SerializerOptions);
-                    return node;
-                }));
+            var snapshot = store.Read();
+            var list = new List<System.Text.Json.Nodes.JsonObject>();
+            foreach (var e in events.Where(e => (server is null || e.Server == server) && (direction is null || e.Direction == direction) && (since is null || e.ConfirmedAt > since))
+                .OrderByDescending(e => e.ConfirmedAt).Take(MaxEvents))
+            {
+                var full = e with { Findings = await FindingsFor(e, journal, snapshot.Settings, ct) };
+                var node = System.Text.Json.JsonSerializer.SerializeToNode(full, json.Value.SerializerOptions)!.AsObject();
+                node["now"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Status.GetValueOrDefault(e.Imei) ?? DeviceState.New(e.Imei), json.Value.SerializerOptions);
+                list.Add(node);
+            }
+            return Results.Ok(list);
         });
 
         app.MapGet("/api/events/{id}", async (string id, HttpRequest req, CancellationToken ct) =>

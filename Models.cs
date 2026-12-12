@@ -18,11 +18,13 @@ public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffH
 public sealed record Transition(string Imei, Server Server, Status To, DateTimeOffset LastDataAt,
     string LastDataSource /* "tn" | "apm" | "detected" */, DateTimeOffset DetectedAt,
     DateTimeOffset ConfirmedAt, DateTimeOffset? PreviousSince);
+/// <summary>One checked fact about the device at the change, with its value; Problem marks the likely issue.</summary>
+public sealed record Finding(string Item, string Value, bool Problem);
 public sealed record ReasonResult(string Primary, string[] Supporting, string[] EvidenceLines);
 public sealed record MonitorEvent(string Id, string Imei, string Vehicle, Server Server, Status Direction,
     DateTimeOffset LastDataAt, string LastDataSource, DateTimeOffset DetectedAt, DateTimeOffset ConfirmedAt,
     DateTimeOffset? PreviousStatusSince, TimeSpan? DurationOfPreviousState, string PrimaryReason,
-    string[] SupportingReasons, string EvidenceFile);
+    string[] SupportingReasons, string EvidenceFile, Finding[]? Findings = null);
 public sealed class AppState
 {
     public List<Device> Devices { get; set; } = [];
