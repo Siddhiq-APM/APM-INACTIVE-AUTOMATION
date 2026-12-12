@@ -8,7 +8,7 @@ public interface IReadingSink
     string? ApmSessionError { get; set; }
 }
 
-public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient client) : BackgroundService
+public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient client, ILogger<ApmPoller> log) : BackgroundService
 {
     DateTimeOffset? startedAt;
     long pausedUntilTicks;
@@ -29,8 +29,6 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
                 var due = ApmSchedule.Due(imeis, last, now, startedAt.Value, TimeSpan.FromSeconds(state.Settings.ApmIntervalSeconds));
                 await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
                     (imei, c) => new ValueTask(Poll(imei, state.Settings, c)));
-                var wait = new DateTimeOffset(Interlocked.Exchange(ref pausedUntilTicks, 0), TimeSpan.Zero) - DateTimeOffset.UtcNow;
-                if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             catch (Exception) { /* a failed loop must not kill the poller; next tick retries */ }
@@ -39,7 +37,15 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
 
     async Task Poll(string imei, MonitorSettings settings, CancellationToken ct)
     {
-        if (!sink.Running) return;
+        // Backoff after 429/5xx: no new request starts until it passes; the device stays due for the next tick.
+        if (!sink.Running || DateTimeOffset.UtcNow.UtcTicks < Interlocked.Read(ref pausedUntilTicks)) return;
+        try { await PollCore(imei, settings, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception e) { log.LogWarning("APM poll failed for a device: {Type}", e.GetType().Name); }
+    }
+
+    async Task PollCore(string imei, MonitorSettings settings, CancellationToken ct)
+    {
         var now = DateTimeOffset.UtcNow;
         var r = await client.GetAsync(imei, now.AddMinutes(-30), now, false, ct);
         if (r.HttpStatus is 401 or 403) sink.ApmSessionError = r.Error;

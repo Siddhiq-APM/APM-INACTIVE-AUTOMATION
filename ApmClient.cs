@@ -49,6 +49,14 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return Fail("APM details API returned invalid JSON.", httpStatus);
+            if (root.TryGetProperty("success", out var ok) && ok.ValueKind == JsonValueKind.False)
+            {
+                var msg = root.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
+                if (msg?.Length > 200) msg = msg[..200];
+                return Fail("APM details API reported failure." + (string.IsNullOrWhiteSpace(msg) ? "" : " " + msg), httpStatus);
+            }
+            if (!new[] { "device", "item1", "item2", "logs" }.Any(k => root.TryGetProperty(k, out _)))
+                return Fail("APM details API returned an unrecognised response.", httpStatus);
             var logs = new List<ApmLogRow>();
             if (root.TryGetProperty("logs", out var arr) && arr.ValueKind == JsonValueKind.Array)
                 foreach (var row in arr.EnumerateArray())

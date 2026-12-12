@@ -16,6 +16,10 @@ static class ApmTests
         T.Equal(DateTimeOffset.Parse("2026-12-12T05:20:00Z"), naive.LatestDataAt!.Value, "offset-less is UTC");
         var none = ApmClient.Parse(200, """{"device":{"lastData":"0001-01-01T00:00:00"}}""");
         T.True(none.Ok && none.LatestDataAt is null, "no data");
+        T.False(ApmClient.Parse(200, """{"success":false,"message":"bad"}""").Ok, "success false");
+        T.False(ApmClient.Parse(200, "{}").Ok, "empty object");
+        var quiet = ApmClient.Parse(200, """{"success":true,"device":{"lastData":"0001-01-01T00:00:00"}}""");
+        T.True(quiet.Ok && quiet.LatestDataAt is null, "silent device ok");
         var a = ApmClient.Parse(401, "");
         T.False(a.Ok, "401 not ok"); T.Equal(401, a.HttpStatus!.Value, "401 status");
         T.False(ApmClient.Parse(200, "not json").Ok, "bad json");
