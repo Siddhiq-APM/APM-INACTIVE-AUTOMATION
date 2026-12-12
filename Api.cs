@@ -22,6 +22,16 @@ public static partial class Api
     static bool TryDay(string? s, out DateOnly day) =>
         DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
 
+    /// <summary>Parses ?from=&to= (default today). Returns an error message, or null when from <= to and the span is at most 366 days.</summary>
+    static string? ReportRange(HttpRequest req, out DateOnly from, out DateOnly to)
+    {
+        from = to = JournalStore.IstDay(DateTimeOffset.UtcNow);
+        if (req.Query.ContainsKey("to") && !TryDay(req.Query["to"], out to)) return "to must be yyyy-MM-dd.";
+        if (!req.Query.ContainsKey("from")) from = to;
+        else if (!TryDay(req.Query["from"], out from)) return "from must be yyyy-MM-dd.";
+        return to < from || to.DayNumber - from.DayNumber > 366 ? "The date range must be 1-367 days." : null;
+    }
+
     /// <summary>Error message for invalid settings, else null. Timing minimums drop to 1 s in the Testing environment.</summary>
     public static string? ValidateSettings(MonitorSettings s, bool testing)
     {
@@ -190,6 +200,30 @@ public static partial class Api
             if (ev is null || ev.EvidenceFile.Length == 0) return Results.NotFound(new { error = "Evidence not found." });
             using var doc = await journal.ReadEvidenceAsync(ev.EvidenceFile, ct);
             return doc is null ? Results.NotFound(new { error = "Evidence not found." }) : Results.Text(doc.RootElement.GetRawText(), "application/json");
+        });
+
+        app.MapGet("/api/reports/summary.xlsx", async (HttpRequest req, CancellationToken ct) =>
+        {
+            if (ReportRange(req, out var from, out var to) is { } bad) return Bad(bad);
+            var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
+            var range = await journal.ReadEventsAsync(from, to, ct);
+            var history = await journal.ReadEventsAsync(from.AddDays(-30), today, ct);
+            return Results.File(Reports.Summary(range, history, store.Read(), from, to, today),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-summary_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
+        });
+
+        app.MapGet("/api/reports/logs.zip", async (HttpRequest req, CancellationToken ct) =>
+        {
+            if (ReportRange(req, out var from, out var to) is { } bad) return Bad(bad);
+            var events = await journal.ReadEventsAsync(from, to, ct);
+            return Results.Stream(async body =>
+            {
+                // ZipArchive writes synchronously, which Kestrel's response body forbids: build in a temp file, then copy.
+                await using var temp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose);
+                await Reports.WriteLogsZipAsync(temp, events, journal, ct);
+                temp.Position = 0;
+                await temp.CopyToAsync(body, ct);
+            }, "application/zip", $"apm-ia-logs_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.zip");
         });
 
         app.MapGet("/api/credentials", async (CredentialVault vault, CancellationToken ct) =>
