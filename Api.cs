@@ -174,7 +174,9 @@ public static partial class Api
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
                 _ => true
-            }).Where(x => q.Length == 0 || x.Device.Imei.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Device.Vehicle.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+            }).Where(x => q.Length == 0 || x.Device.Imei.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Device.Vehicle.Contains(q, StringComparison.OrdinalIgnoreCase))
+                // Most recently updated first: the newer of TN and APM last data; never-seen devices last.
+                .OrderByDescending(x => new[] { x.State.Tn.LastDataAt, x.State.Apm.LastDataAt }.Max() ?? DateTimeOffset.MinValue).ToList();
             return new
             {
                 total = rows.Count, page,
