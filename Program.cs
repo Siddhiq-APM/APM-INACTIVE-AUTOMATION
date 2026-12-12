@@ -19,8 +19,16 @@ builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
 builder.Services.AddHttpClient<ApmClient>()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
+builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<ApmClient>())
+    .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
+    .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
+    .AddSingleton<IReadingSink>(sp => sp.GetRequiredService<MonitorService>());
+builder.Services.AddHostedService<ApmPoller>().AddHostedService<TnScheduler>();
 var app = builder.Build();
-await app.Services.GetRequiredService<StateStore>().InitializeAsync(CancellationToken.None);
+var store = app.Services.GetRequiredService<StateStore>();
+await store.InitializeAsync(CancellationToken.None);
+if (store.Read().Running) app.Services.GetRequiredService<SleepGuard>().Enable();
+await app.Services.GetRequiredService<MonitorService>().RequeueSuspectedAsync(CancellationToken.None);
 app.Use(async (context, next) =>
 {
     context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";

@@ -21,6 +21,9 @@ public sealed class JournalStore(StateStore store)
     public Task AppendEventAsync(MonitorEvent e, CancellationToken ct) =>
         AppendAsync(Path.Combine(Dir("events"), Day(IstDay(e.ConfirmedAt)) + ".jsonl"), e, ct);
 
+    public Task AppendWatchdogAsync(object row, CancellationToken ct) =>
+        AppendAsync(Path.Combine(Dir("watchdog"), "watchdog.jsonl"), row, ct);
+
     private async Task AppendAsync(string path, object row, CancellationToken ct)
     {
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(row, row.GetType(), Compact) + "\n");

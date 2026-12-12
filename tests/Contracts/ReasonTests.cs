@@ -6,7 +6,7 @@ static class ReasonTests
     static readonly DateTimeOffset T0 = DateTimeOffset.Parse("2026-12-12T06:00:00Z");
     static readonly MonitorSettings S = new();
 
-    static string Pvt(string power = "1", string battery = "4.1", string gsm = "25", string ignition = "1",
+    internal static string Pvt(string power = "1", string battery = "4.1", string gsm = "25", string ignition = "1",
         string speed = "0.0", string tail = "", DateTimeOffset? dev = null)
     {
         var d = dev ?? T0;

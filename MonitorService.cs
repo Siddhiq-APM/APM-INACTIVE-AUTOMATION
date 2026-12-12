@@ -1,0 +1,94 @@
+using System.Text.Json;
+
+namespace ApmIa;
+
+/// <summary>Takes every TN/APM reading, applies transition detection, schedules TN follow-ups
+/// and writes events with APM log evidence.</summary>
+public sealed class MonitorService(StateStore store, JournalStore journal, TnQueue queue, EvidenceCollector evidence,
+    SleepGuard sleep, ILogger<MonitorService>? log = null) : IReadingSink
+{
+    static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+
+    public bool Running => store.Read().Running;
+    public string? ApmSessionError { get; set; }
+    public string? TnSessionError { get; set; }
+    public DateTimeOffset? LastReadingAt { get; private set; }
+    public event Action<MonitorEvent>? EventRaised;
+
+    public async Task StartAsync(CancellationToken ct)
+    {
+        await store.UpdateAsync(s =>
+        {
+            if (!s.Running) { s.Running = true; s.RunningSince = DateTimeOffset.UtcNow; }
+            return 0;
+        }, true, ct);
+        sleep.Enable();
+    }
+
+    public async Task StopAsync(CancellationToken ct)
+    {
+        await store.UpdateAsync(s => { s.Running = false; return 0; }, true, ct);
+        sleep.Disable();
+    }
+
+    public Task RequeueSuspectedAsync(CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var d in store.Read().Status.Values.Where(d => d.Tn.Suspected))
+            queue.Request(d.Imei, TnPriority.Confirm, now, avoidSlot: d.Tn.SuspectSlot);
+        return Task.CompletedTask;
+    }
+
+    public async Task OnReadingAsync(Reading r, CancellationToken ct)
+    {
+        await journal.AppendReadingAsync(r, ct);
+        LastReadingAt = r.CheckedAt;
+        var now = DateTimeOffset.UtcNow;
+        var u = await store.UpdateAsync(s =>
+        {
+            var device = s.Devices.FirstOrDefault(d => d.Imei == r.Imei);
+            if (device is null) return null; // removed while the check was running
+            var prev = s.Status.TryGetValue(r.Imei, out var d) ? d : DeviceState.New(r.Imei);
+            var res = TransitionDetector.Apply(prev, r, now);
+            s.Status[r.Imei] = res.Next;
+            return new { Device = device, Prev = prev, Res = res, s.Settings };
+        }, false, ct);
+        if (u is null) return;
+        var (res, settings) = (u.Res, u.Settings);
+        if (res.Transition is not null || res.NeedsConfirm) await store.FlushAsync(CancellationToken.None);
+
+        if (r.Server == Server.Tn && res.NeedsConfirm)
+            queue.Request(r.Imei, TnPriority.Confirm, now.AddSeconds(settings.ConfirmDelaySeconds), avoidSlot: r.WorkerSlot);
+        if (r.Server == Server.Apm && r.Status != Status.Unknown && u.Prev.Apm.LastReading != Status.Unknown && r.Status != u.Prev.Apm.LastReading)
+            queue.Request(r.Imei, TnPriority.ApmChanged, now);
+        if (r.Server == Server.Tn && r.Status == Status.Inactive)
+            queue.Request(r.Imei, TnPriority.WasInactive, now.AddSeconds(settings.TnMinRecheckSeconds));
+
+        if (res.Transition is { } t)
+            await RecordEventAsync(t, u.Device, res.Next, r, settings, now, ct);
+    }
+
+    // The transition is already committed, so the event is written even if shutdown cancels the fetch.
+    async Task RecordEventAsync(Transition t, Device device, DeviceState state, Reading r, MonitorSettings settings,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        var (ev, window, from, to) = await evidence.CollectAsync(t, state, now, ct);
+        var reason = window.Ok ? ReasonEngine.Explain(ev, settings) : new ReasonResult(Reasons.NoLogs, [], []);
+        TimeSpan? duration = t.PreviousSince is { } ps ? (t.To == Status.Active ? t.ConfirmedAt : t.LastDataAt) - ps : null;
+        var e = new MonitorEvent(Guid.NewGuid().ToString("N"), t.Imei, device.Vehicle, t.Server, t.To, t.LastDataAt,
+            t.LastDataSource, t.DetectedAt, t.ConfirmedAt, t.PreviousSince, duration, reason.Primary, reason.Supporting, "");
+        TnRaw? tnReading = null;
+        if (r.Server == Server.Tn && r.Raw is not null)
+            try { tnReading = JsonSerializer.Deserialize<TnRaw>(r.Raw, Web); } catch (JsonException) { }
+        var file = await journal.WriteEvidenceAsync(e, new
+        {
+            @event = e, tnReading,
+            apmWindow = new { from, to, ok = window.Ok, error = window.Error, rowCount = window.Logs.Count },
+            packets = ev.Before.Concat(ev.After), reason
+        }, CancellationToken.None);
+        e = e with { EvidenceFile = file };
+        await journal.AppendEventAsync(e, CancellationToken.None);
+        try { EventRaised?.Invoke(e); }
+        catch (Exception x) { log?.LogError(x, "Event subscriber failed."); }
+    }
+}

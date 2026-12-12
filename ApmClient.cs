@@ -9,7 +9,7 @@ namespace ApmIa;
 public sealed record ApmLogRow(DateTimeOffset LogAt, string Data);
 public sealed record ApmResult(bool Ok, int? HttpStatus, string? Error, DateTimeOffset? LatestDataAt, IReadOnlyList<ApmLogRow> Logs);
 
-public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<MonitorOptions> options)
+public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<MonitorOptions> options) : IApmEvidenceSource
 {
     const int MaxBytes = 32 * 1024 * 1024;
     static ApmResult Fail(string error, int? status = null) => new(false, status, error, null, []);
