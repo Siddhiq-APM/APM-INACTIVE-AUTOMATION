@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.Extensions.Options;
 
 namespace ApmIa;
 
@@ -11,7 +12,8 @@ public sealed record PortalCredential(string Username, string Password);
 public sealed class CredentialVault
 {
     private readonly string path;
-    public CredentialVault(IHostEnvironment environment) => path = Path.Combine(environment.ContentRootPath, "data", "credentials.dpapi");
+    public CredentialVault(IOptions<MonitorOptions> options, IHostEnvironment environment) =>
+        path = Path.Combine(Path.GetFullPath(options.Value.DataDirectory, environment.ContentRootPath), "credentials.dpapi");
 
     public async Task SaveAsync(Dictionary<string, PortalCredential> credentials, CancellationToken ct)
     {

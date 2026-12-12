@@ -11,7 +11,7 @@ public static class AutoStart
     public static void Set(bool enabled, string launchCommand, string? folder = null)
     {
         var path = FilePath(folder);
-        if (!enabled) { File.Delete(path); return; }
+        if (!enabled) { if (File.Exists(path)) File.Delete(path); return; }
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, $"start \"\" {launchCommand}\r\n");
     }

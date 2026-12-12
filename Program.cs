@@ -23,7 +23,9 @@ builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<Ap
     .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
     .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
     .AddSingleton<IReadingSink>(sp => sp.GetRequiredService<MonitorService>());
-builder.Services.AddHostedService<ApmPoller>().AddHostedService<TnScheduler>().AddHostedService<WatchdogService>();
+builder.Services.AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().AddHostedService<ApmPoller>()
+    .AddHostedService(sp => sp.GetRequiredService<TnScheduler>()).AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var app = builder.Build();
 var store = app.Services.GetRequiredService<StateStore>();
 await store.InitializeAsync(CancellationToken.None);
@@ -72,4 +74,5 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 app.MapGet("/api/health", () => new { status = "ok", application = "APM-INACTIVE-AUTOMATION" });
+Api.Map(app);
 app.Run();

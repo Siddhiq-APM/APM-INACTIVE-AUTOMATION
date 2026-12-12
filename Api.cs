@@ -1,0 +1,305 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Options;
+
+namespace ApmIa;
+
+public sealed record DeviceImportRequest(string? Text);
+public sealed record XlsxImportRequest(string? ContentBase64);
+public sealed record CredentialRequest(string? PortalId, string? Username, string? Password);
+public sealed record PortalRequest(string? PortalId);
+public sealed record CleanupRequest(int OlderThanDays);
+
+/// <summary>Local HTTP API (spec section 7). Every route value used in a path is pattern-validated first.</summary>
+public static partial class Api
+{
+    const int PageSize = 25, MaxEvents = 500;
+    [GeneratedRegex("^[0-9a-f]{32}$")] private static partial Regex HexId();
+    static Process? loginProcess;
+
+    static IResult Bad(string error) => Results.BadRequest(new { error });
+    static bool TryDay(string? s, out DateOnly day) =>
+        DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
+
+    /// <summary>Error message for invalid settings, else null. Timing minimums drop to 1 s in the Testing environment.</summary>
+    public static string? ValidateSettings(MonitorSettings s, bool testing)
+    {
+        if (s.TnCutoffHours is < 0.5 or > 24 || s.ApmCutoffHours is < 0.5 or > 24) return "Cut-off hours must be between 0.5 and 24.";
+        if (s.ApmIntervalSeconds < (testing ? 1 : 60) || s.ApmIntervalSeconds > 3600) return "APM interval must be 60-3600 seconds.";
+        if (s.TnMinRecheckSeconds < (testing ? 1 : 60) || s.TnMinRecheckSeconds > 3600) return "TN re-check must be 60-3600 seconds.";
+        if (s.ConfirmDelaySeconds < (testing ? 1 : 30) || s.ConfirmDelaySeconds > 600) return "Confirm delay must be 30-600 seconds.";
+        if (s.GsmWeakBelow is < 1 or > 31) return "GSM weak threshold must be 1-31.";
+        if (s.BatteryLowVolts is < 2 or > 5) return "Battery low threshold must be 2-5 V.";
+        return null;
+    }
+
+    public static void Map(WebApplication app)
+    {
+        var env = app.Environment;
+        var testing = env.IsEnvironment("Testing");
+        var store = app.Services.GetRequiredService<StateStore>();
+        var journal = app.Services.GetRequiredService<JournalStore>();
+        var monitor = app.Services.GetRequiredService<MonitorService>();
+        var options = app.Services.GetRequiredService<IOptions<MonitorOptions>>().Value;
+        // Tests must never touch the real Startup folder.
+        var startupFolder = testing ? Path.Combine(store.DirectoryPath, "startup") : null;
+        var launch = "\"" + Path.Combine(env.ContentRootPath, "Start.cmd") + "\"";
+
+        async Task<List<MonitorEvent>> TodayEvents(CancellationToken ct)
+        {
+            var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
+            return await journal.ReadEventsAsync(today, today, ct);
+        }
+
+        app.MapGet("/api/status", async (TnScheduler scheduler, WatchdogService watchdog, CancellationToken ct) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var s = store.Read();
+            var states = s.Devices.Select(d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList();
+            var today = await TodayEvents(ct);
+            var ages = states.Where(d => d.Tn.LastCheckedAt is not null).Select(d => (now - d.Tn.LastCheckedAt!.Value).TotalMinutes).ToList();
+            return new
+            {
+                running = s.Running, runningSince = s.RunningSince,
+                workers = new { alive = scheduler.AliveWorkers, configured = 10 },
+                tnSession = new { ok = monitor.TnSessionError is null, error = monitor.TnSessionError },
+                apmSession = new { ok = monitor.ApmSessionError is null, error = monitor.ApmSessionError },
+                counts = new
+                {
+                    devices = s.Devices.Count,
+                    tnActive = states.Count(d => d.Tn.Confirmed == Status.Active), tnInactive = states.Count(d => d.Tn.Confirmed == Status.Inactive),
+                    apmActive = states.Count(d => d.Apm.Confirmed == Status.Active), apmInactive = states.Count(d => d.Apm.Confirmed == Status.Inactive),
+                    unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
+                    offlineToday = today.Count(e => e.Direction == Status.Inactive), onlineToday = today.Count(e => e.Direction == Status.Active)
+                },
+                tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
+                alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
+            };
+        });
+
+        app.MapPost("/api/monitor/start", async (CancellationToken ct) => { await monitor.StartAsync(ct); return new { running = monitor.Running }; });
+        app.MapPost("/api/monitor/stop", async (CancellationToken ct) => { await monitor.StopAsync(ct); return new { running = monitor.Running }; });
+
+        app.MapPost("/api/devices/import", async (DeviceImportRequest r, CancellationToken ct) =>
+        {
+            var result = await store.UpdateAsync(s => Imports.ApplyDevicePaste(s, r.Text ?? ""), true, ct);
+            return result.IsSuccess ? Results.Ok(new { imported = result.Value }) : Bad(result.Error!);
+        });
+
+        // Adapted from APM-DIMS Program.cs (Excel import): the workbook is converted to CSV by a Python helper.
+        app.MapPost("/api/devices/import-xlsx", async (XlsxImportRequest r, CancellationToken ct) =>
+        {
+            byte[] bytes;
+            try { bytes = Convert.FromBase64String(r.ContentBase64 ?? ""); }
+            catch (FormatException) { return Bad("The Excel file could not be read."); }
+            if (bytes.Length > 2_000_000) return Bad("Excel file exceeds the 2 MB limit.");
+            var input = Path.Combine(Path.GetTempPath(), $"apm-ia-{Guid.NewGuid():N}.xlsx");
+            var output = Path.Combine(Path.GetTempPath(), $"apm-ia-{Guid.NewGuid():N}.csv");
+            try
+            {
+                await File.WriteAllBytesAsync(input, bytes, ct);
+                var start = new ProcessStartInfo(options.PythonExecutable)
+                { WorkingDirectory = env.ContentRootPath, UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
+                start.ArgumentList.Add(Path.Combine(env.ContentRootPath, "workers", "xlsx_to_csv.py")); start.ArgumentList.Add(input); start.ArgumentList.Add(output);
+                using var process = Process.Start(start);
+                if (process is null) return Bad("Excel import could not start.");
+                _ = process.StandardOutput.ReadToEndAsync(CancellationToken.None); _ = process.StandardError.ReadToEndAsync(CancellationToken.None);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(60));
+                try { await process.WaitForExitAsync(timeout.Token); }
+                catch (OperationCanceledException) { try { process.Kill(true); } catch (Exception) { } throw; }
+                if (process.ExitCode != 0 || !File.Exists(output)) return Bad("Excel import failed. Use a workbook with an IMEI column.");
+                var text = await File.ReadAllTextAsync(output, ct);
+                var result = await store.UpdateAsync(s => Imports.ApplyDevicePaste(s, text), true, ct);
+                return result.IsSuccess ? Results.Ok(new { imported = result.Value }) : Bad(result.Error!);
+            }
+            finally { try { File.Delete(input); File.Delete(output); } catch (IOException) { } }
+        });
+
+        app.MapDelete("/api/devices/{imei}", async (string imei, CancellationToken ct) =>
+        {
+            if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
+            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
+            return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
+        });
+
+        app.MapGet("/api/devices", async (HttpRequest req, CancellationToken ct) =>
+        {
+            var filter = req.Query["filter"].ToString();
+            var q = req.Query["q"].ToString().Trim();
+            _ = int.TryParse(req.Query["page"], out var page);
+            page = Math.Max(1, page);
+            var s = store.Read();
+            // Today's events are read once per request (JournalStore holds its gate while scanning), not per row.
+            var perDevice = (await TodayEvents(ct)).GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
+            var rows = s.Devices.Select(d => (Device: d, State: s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei))).Where(x => filter switch
+            {
+                "tn-inactive" => x.State.Tn.Confirmed == Status.Inactive,
+                "apm-inactive" => x.State.Apm.Confirmed == Status.Inactive,
+                "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
+                "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
+                _ => true
+            }).Where(x => q.Length == 0 || x.Device.Imei.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Device.Vehicle.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+            return new
+            {
+                total = rows.Count, page,
+                rows = rows.Skip((page - 1) * PageSize).Take(PageSize).Select(x => new
+                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei) })
+            };
+        });
+
+        app.MapGet("/api/devices/{imei}", async (string imei, CancellationToken ct) =>
+        {
+            if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
+            var s = store.Read();
+            var device = s.Devices.FirstOrDefault(d => d.Imei == imei);
+            if (device is null) return Results.NotFound(new { error = "Device not found." });
+            var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
+            var events = (await journal.ReadEventsAsync(today.AddDays(-90), today, ct)).Where(e => e.Imei == imei).OrderByDescending(e => e.ConfirmedAt).ToList();
+            var readings = (await journal.RecentReadingsAsync(imei, 20, ct)).AsEnumerable().Reverse().ToList();
+            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings });
+        });
+
+        app.MapGet("/api/events", async (HttpRequest req, CancellationToken ct) =>
+        {
+            var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
+            DateOnly from = today, to = today;
+            if (req.Query.ContainsKey("to") && !TryDay(req.Query["to"], out to)) return Bad("to must be yyyy-MM-dd.");
+            if (!req.Query.ContainsKey("from")) from = to;
+            else if (!TryDay(req.Query["from"], out from)) return Bad("from must be yyyy-MM-dd.");
+            if (to < from || to.DayNumber - from.DayNumber > 366) return Bad("The date range must be 1-367 days.");
+            var serverText = req.Query["server"].ToString();
+            var directionText = req.Query["direction"].ToString();
+            Server? server = null; Status? direction = null;
+            if (serverText.Length > 0) { if (!Enum.TryParse<Server>(serverText, true, out var sv) || !Enum.IsDefined(sv)) return Bad("Unknown server."); server = sv; }
+            if (directionText.Length > 0) { if (!Enum.TryParse<Status>(directionText, true, out var di) || di == Status.Unknown || !Enum.IsDefined(di)) return Bad("Unknown direction."); direction = di; }
+            DateTimeOffset? since = null;
+            if (req.Query["since"].ToString() is { Length: > 0 } sinceText)
+            { if (!DateTimeOffset.TryParse(sinceText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t)) return Bad("since must be an ISO time."); since = t; }
+            var events = await journal.ReadEventsAsync(from, to, ct);
+            return Results.Ok(events.Where(e => (server is null || e.Server == server) && (direction is null || e.Direction == direction) && (since is null || e.ConfirmedAt > since))
+                .OrderByDescending(e => e.ConfirmedAt).Take(MaxEvents));
+        });
+
+        app.MapGet("/api/events/{id}", async (string id, HttpRequest req, CancellationToken ct) =>
+        {
+            if (!HexId().IsMatch(id) || !TryDay(req.Query["day"], out var day)) return Bad("Invalid event id or day.");
+            // The evidence path comes from our own journal, never from the request.
+            var ev = (await journal.ReadEventsAsync(day, day, ct)).FirstOrDefault(e => e.Id == id);
+            if (ev is null || ev.EvidenceFile.Length == 0) return Results.NotFound(new { error = "Evidence not found." });
+            using var doc = await journal.ReadEvidenceAsync(ev.EvidenceFile, ct);
+            return doc is null ? Results.NotFound(new { error = "Evidence not found." }) : Results.Text(doc.RootElement.GetRawText(), "application/json");
+        });
+
+        app.MapGet("/api/credentials", async (CredentialVault vault, CancellationToken ct) =>
+            (await vault.ReadAsync(ct)).ToDictionary(x => x.Key, x => x.Value.Username));
+        app.MapPost("/api/credentials", async (CredentialRequest r, CredentialVault vault, CancellationToken ct) =>
+        {
+            if (r.PortalId is not ("tn-suraksha" or "apmconnect") ||
+                string.IsNullOrWhiteSpace(r.Username) || r.Username.Length > 200 ||
+                string.IsNullOrWhiteSpace(r.Password) || r.Password.Length > 500)
+                return Bad("Enter a username and password for a supported portal.");
+            var saved = await vault.ReadAsync(ct);
+            saved[r.PortalId] = new PortalCredential(r.Username.Trim(), r.Password);
+            await vault.SaveAsync(saved, ct);
+            if (r.PortalId == "apmconnect") monitor.ApmSessionError = null;
+            return Results.Ok(new { saved = true, portalId = r.PortalId });
+        });
+
+        app.MapPost("/api/credentials/test", async (PortalRequest r, ApmClient apm, ITnRunner tn, CancellationToken ct) =>
+        {
+            if (r.PortalId == "apmconnect")
+            {
+                var now = DateTimeOffset.UtcNow;
+                var res = await apm.GetAsync(store.Read().Devices.FirstOrDefault()?.Imei ?? "000000000000000", now.AddMinutes(-30), now, false, ct);
+                return Results.Ok(new { ok = res.Ok, message = res.Ok ? "APM login works." : res.Error });
+            }
+            if (r.PortalId == "tn-suraksha")
+            {
+                var ok = await tn.KeepAliveAsync(0, ct);
+                return Results.Ok(new { ok, message = ok ? "TN session is alive." : "TN session is not logged in." });
+            }
+            return Bad("Unsupported portal.");
+        });
+
+        app.MapPost("/api/portals/login", async (CredentialVault vault, CancellationToken ct) =>
+        {
+            if (loginProcess is { HasExited: false }) return Results.Ok(new { started = false, message = "A login window is already being prepared." });
+            var start = new ProcessStartInfo(options.PythonExecutable) { WorkingDirectory = env.ContentRootPath, UseShellExecute = false, CreateNoWindow = true };
+            foreach (var a in (string[])["-u", Path.Combine(env.ContentRootPath, "workers", "launch_login_browser.py"), "tn-suraksha", "both"]) start.ArgumentList.Add(a);
+            // Credentials go only through the child's environment, never argv or logs.
+            foreach (var (key, c) in await vault.ReadAsync(ct))
+            {
+                var name = key.Replace("-", "_", StringComparison.Ordinal).ToUpperInvariant();
+                if (name == "TNSURAKSHA") name = "TN_SURAKSHA";
+                start.Environment[$"APM_IA_{name}_USERNAME"] = c.Username;
+                start.Environment[$"APM_IA_{name}_PASSWORD"] = c.Password;
+            }
+            try { loginProcess = Process.Start(start); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return Bad("The login browser could not be started."); }
+            return Results.Ok(new { started = loginProcess is not null });
+        });
+
+        app.MapGet("/api/settings", () => store.Read().Settings);
+        app.MapPost("/api/settings", async (MonitorSettings next, CancellationToken ct) =>
+        {
+            if (ValidateSettings(next, testing) is { } error) return Bad(error);
+            await store.UpdateAsync(s => { s.Settings = next; return 0; }, true, ct);
+            AutoStart.Set(next.AutoStart, launch, startupFolder);
+            return Results.Ok(next);
+        });
+
+        app.MapPost("/api/app/exit", (IHostApplicationLifetime lifetime) =>
+        {
+            // The supervisor reads data\exit-requested to tell a deliberate exit from a crash.
+            Directory.CreateDirectory(store.DirectoryPath);
+            File.WriteAllText(Path.Combine(store.DirectoryPath, "exit-requested"), DateTimeOffset.UtcNow.ToString("O"));
+            lifetime.StopApplication();
+            return Results.Ok(new { exiting = true });
+        });
+
+        app.MapGet("/api/storage", () =>
+        {
+            long bytes = 0;
+            DateOnly? oldest = null;
+            foreach (var (path, isDir, day) in DayEntries(store.DirectoryPath))
+            {
+                bytes += isDir ? new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : new FileInfo(path).Length;
+                if (oldest is null || day < oldest) oldest = day;
+            }
+            return new { bytes, oldestDay = oldest?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) };
+        });
+
+        app.MapPost("/api/storage/cleanup", (CleanupRequest r) =>
+        {
+            if (r.OlderThanDays < 7) return Bad("olderThanDays must be at least 7.");
+            var cutoff = JournalStore.IstDay(DateTimeOffset.UtcNow).AddDays(-r.OlderThanDays);
+            int deleted = 0;
+            long freed = 0;
+            foreach (var (path, isDir, _) in DayEntries(store.DirectoryPath).Where(e => e.Day < cutoff).ToList())
+            {
+                if (isDir) { freed += new DirectoryInfo(path).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length); Directory.Delete(path, true); }
+                else { freed += new FileInfo(path).Length; File.Delete(path); }
+                deleted++;
+            }
+            return Results.Ok(new { deleted, freedBytes = freed });
+        });
+    }
+
+    /// <summary>Day files (events, readings: yyyy-MM-dd.jsonl) and day folders (logs: yyyy-MM-dd) directly under the three
+    /// journal folders. Only names that parse as a date qualify, so state, credentials and profiles are never listed.</summary>
+    static IEnumerable<(string Path, bool IsDir, DateOnly Day)> DayEntries(string dataDir)
+    {
+        foreach (var (folder, dirs) in new[] { ("events", false), ("readings", false), ("logs", true) })
+        {
+            var root = Path.Combine(dataDir, folder);
+            if (!Directory.Exists(root)) continue;
+            foreach (var entry in dirs ? Directory.EnumerateDirectories(root) : Directory.EnumerateFiles(root, "*.jsonl"))
+            {
+                if (new FileInfo(entry).Attributes.HasFlag(FileAttributes.ReparsePoint)) continue; // never follow links out of the data folder
+                if (TryDay(dirs ? Path.GetFileName(entry) : Path.GetFileNameWithoutExtension(entry), out var day)) yield return (entry, dirs, day);
+            }
+        }
+    }
+}

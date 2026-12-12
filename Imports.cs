@@ -10,6 +10,8 @@ public static partial class Imports
     [GeneratedRegex(@"^\d{15}$", RegexOptions.CultureInvariant)]
     private static partial Regex ImeiPattern();
 
+    public static bool IsImei(string? s) => s is not null && ImeiPattern().IsMatch(s);
+
     // Copied from APM-DIMS Imports.Csv; the header/min-rows rule is dropped because a paste may be bare IMEIs.
     public static Result<List<string[]>> Csv(string? text)
     {

@@ -8,4 +8,5 @@ ApmTests.Run();
 TnQueueTests.Run();
 MonitorTests.Run();
 WatchdogTests.Run();
+ApiTests.Run();
 Console.WriteLine("ALL PASSED");

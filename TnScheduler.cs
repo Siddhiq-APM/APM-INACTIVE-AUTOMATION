@@ -23,6 +23,8 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         Math.Max(1, Enumerable.Range(0, lastAliveTicks.Length)
             .Count(i => Volatile.Read(ref busy[i]) || now.UtcTicks - Interlocked.Read(ref lastAliveTicks[i]) <= TimeSpan.FromSeconds(30).Ticks));
 
+    public int AliveWorkers => AliveSlots(lastAlive, busy, DateTimeOffset.UtcNow);
+
     async Task<bool> CdpUp(int slot, CancellationToken ct)
     {
         if (!options.Value.RequireChromeWorkers) return true;
