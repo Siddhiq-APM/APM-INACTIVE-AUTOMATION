@@ -32,7 +32,7 @@ function dur(t) {
 const SRV = { Tn: 'TN', Apm: 'APM' };
 
 let view = 'monitor', status = null, events = [], newest = '', evFilter = 'all', settingsCache = null;
-let devFilter = '', devQ = '', devPage = 1, audio;
+let devFilter = '', devQ = '', devPage = 1, devTotal = 0, audio;
 
 // ---------- Monitor ----------
 function evClass(e) { return e.direction === 'Active' ? 'ev-on' : e.server === 'Tn' ? 'ev-tn-off' : 'ev-apm-off'; }
@@ -54,7 +54,9 @@ function renderMonitor() {
     return '<section class="card alert-card sev-' + esc(a.severity) + '" role="alert"><div class="card-head"><h2>' + esc(a.message) + '</h2>' +
       (login ? '<button class="button" data-action="login">Open Chrome login</button>' : '') + '</div></section>';
   }).join('');
-  const tile = (label, n, f, cls = '') => '<button class="tile ' + cls + '" data-action="tile" data-filter="' + f + '"><span>' + esc(label) + '</span><strong>' + n + '</strong></button>';
+  const tile = (label, n, f, cls = '') => f
+    ? '<button class="tile ' + cls + '" data-action="tile" data-filter="' + f + '"><span>' + esc(label) + '</span><strong>' + n + '</strong></button>'
+    : '<div class="tile ' + cls + '"><span>' + esc(label) + '</span><strong>' + n + '</strong></div>';
   const hourAgo = Date.now() - 3600000;
   const list = events.filter(e => evFilter === 'all' || e.server === evFilter);
   const pinned = list.filter(e => e.server === 'Tn' && e.direction === 'Inactive' && new Date(e.confirmedAt).getTime() > hourAgo);
@@ -67,7 +69,7 @@ function renderMonitor() {
     ' · TN rotation ' + s.tnRotationMinutes + ' min · APM every ' + Math.round(ap.apmIntervalSeconds / 60 * 10) / 10 + ' min<br>Chrome ' + s.workers.alive + '/' + s.workers.configured +
     ' · TN session ' + (s.tnSession.ok ? '✓' : '✗') + ' · APM session ' + (s.apmSession.ok ? '✓' : '✗') + '</p>' + alerts +
     '<div class="tiles">' + tile('Devices', c.devices, '') + tile('TN active', c.tnActive, '') + tile('TN inactive', c.tnInactive, 'tn-inactive', 't-red') +
-    tile('APM active', c.apmActive, '') + tile('APM inactive', c.apmInactive, 'apm-inactive', 't-amber') + tile('Unknown (either server)', c.unknown, 'suspected', 't-blue') +
+    tile('APM active', c.apmActive, '') + tile('APM inactive', c.apmInactive, 'apm-inactive', 't-amber') + tile('Unknown (either server)', c.unknown, '', 't-blue') +
     tile('Went offline today', c.offlineToday, '', 't-red') + tile('Came online today', c.onlineToday, '') + '</div>' +
     '<div class="card"><div class="card-head"><h2>Live events</h2><select id="ev-filter" aria-label="Filter events"><option value="all">All</option><option value="Tn">TN</option><option value="Apm">APM</option></select></div><div class="feed">' + rows + '</div></div>';
   $('ev-filter').value = evFilter;
@@ -75,8 +77,17 @@ function renderMonitor() {
 
 // ---------- Polling ----------
 function beep() {
-  try { audio = audio || new AudioContext(); const o = audio.createOscillator(); o.frequency.value = 880; o.connect(audio.destination); o.start(); o.stop(audio.currentTime + .25); } catch (_) { /* no audio available */ }
+  try {
+    audio = audio || new AudioContext(); audio.resume();
+    if (audio.state === 'suspended' && !hinted) { hinted = true; toast('Click anywhere to enable alert sound.'); }
+    const o = audio.createOscillator(); o.frequency.value = 880; o.connect(audio.destination); o.start(); o.stop(audio.currentTime + .25);
+  } catch (_) { /* no audio available */ }
 }
+let hinted = false, initialLoaded = false;
+// Browsers only allow audio after a user gesture: unlock once on the first click/key.
+function unlockAudio() { try { audio = audio || new AudioContext(); audio.resume(); } catch (_) { /* no audio */ } }
+document.addEventListener('click', unlockAudio, { once: true });
+document.addEventListener('keydown', unlockAudio, { once: true });
 function addEvents(list, announce) {
   const seen = new Set(events.map(e => e.id)), fresh = list.filter(e => !seen.has(e.id));
   if (!fresh.length) return;
@@ -91,7 +102,7 @@ async function poll(first) {
   try {
     status = await api('/api/status');
     const evs = first || !newest ? await api('/api/events') : await api('/api/events?since=' + encodeURIComponent(newest));
-    addEvents(evs, !first && !!newest);
+    addEvents(evs, initialLoaded); initialLoaded = true;
     $('connection').textContent = 'Chrome ' + status.workers.alive + '/' + status.workers.configured + (status.running ? ' · monitoring' : ' · stopped');
     $('connection').className = 'connection' + (status.workers.alive < status.workers.configured ? ' offline' : '');
     if (view === 'monitor' && !document.activeElement?.matches('#ev-filter')) renderMonitor();
@@ -121,7 +132,7 @@ async function loadDevices() {
       '<td>' + esc(date(r.tn.lastCheckedAt)) + '</td><td>' + r.eventsToday + '</td>' +
       '<td><button class="button secondary" data-action="details" data-imei="' + esc(r.imei) + '">Details</button><button class="button danger" data-action="remove" data-imei="' + esc(r.imei) + '">Remove</button></td></tr>').join('') ||
       '<tr><td colspan="8"><div class="empty"><p>No devices match.</p></div></td></tr>';
-    const pages = Math.max(1, Math.ceil(d.total / 25));
+    devTotal = d.total; const pages = Math.max(1, Math.ceil(d.total / 25));
     $('dev-count').textContent = d.total + ' device(s) · page ' + d.page + ' of ' + pages;
   } catch (x) { toast(x.message, true); }
 }
@@ -240,7 +251,7 @@ document.addEventListener('click', async e => {
     else if (a === 'import') importDialog();
     else if (a === 'submit-import') await submitImport();
     else if (a === 'prev') { if (devPage > 1) { devPage--; loadDevices(); } }
-    else if (a === 'next') { devPage++; loadDevices(); }
+    else if (a === 'next') { if (devPage * 25 < devTotal) { devPage++; loadDevices(); } }
     else if (a === 'remove') { if (confirm('Stop watching ' + p.imei + '?')) { await api('/api/devices/' + encodeURIComponent(p.imei), undefined, 'DELETE'); toast('Device removed.'); loadDevices(); } }
     else if (a === 'range') { const d = istDay(p.r === 'today' ? Date.now() : Date.now() - 86400000); setRange(d, d); }
     else if (a === 'dl-xlsx') window.location.assign('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
