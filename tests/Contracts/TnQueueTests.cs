@@ -1,0 +1,64 @@
+using ApmIa;
+
+static class TnQueueTests
+{
+    public static void Run()
+    {
+        var now = DateTimeOffset.Parse("2026-12-12T10:00:00Z");
+        var imeis = new[] { "A", "B" };
+        Func<string, DateTimeOffset?> none = _ => null;
+        var five = TimeSpan.FromSeconds(300);
+
+        var q = new TnQueue();
+        q.Request("A", TnPriority.Confirm, now, avoidSlot: 0);
+        T.Null(q.Take(0, 3, now, Array.Empty<string>(), none, five), "avoid slot 0");
+        T.Equal("A", q.Take(1, 3, now, Array.Empty<string>(), none, five)?.Imei, "slot 1 takes");
+
+        q = new TnQueue();
+        q.Request("A", TnPriority.Confirm, now, avoidSlot: 0);
+        T.Equal("A", q.Take(0, 1, now, Array.Empty<string>(), none, five)?.Imei, "alive 1 ignores avoid");
+
+        q = new TnQueue();
+        T.Equal("B", q.Take(0, 2, now, imeis, i => i == "A" ? now.AddSeconds(-60) : null, five)?.Imei, "null first");
+        T.Null(q.Take(0, 2, now, new[] { "A" }, _ => now.AddSeconds(-60), five), "recent skipped");
+
+        q = new TnQueue();
+        q.Request("B", TnPriority.ApmChanged, now);
+        var w = q.Take(0, 2, now, imeis, none, five);
+        T.Equal("B", w?.Imei, "apm over rotation");
+        T.Equal(TnPriority.ApmChanged, w!.Priority, "priority");
+        T.Null(q.Take(1, 2, now, new[] { "B" }, none, five), "in flight not twice");
+        q.Done("B");
+        T.Equal("B", q.Take(1, 2, now, new[] { "B" }, none, five)?.Imei, "after Done");
+
+        q = new TnQueue();
+        q.Request("A", TnPriority.Confirm, now.AddSeconds(10));
+        T.Null(q.Take(0, 2, now, Array.Empty<string>(), none, five), "future notBefore");
+        T.Equal("A", q.Take(0, 2, now.AddSeconds(11), Array.Empty<string>(), none, five)?.Imei, "due");
+
+        q = new TnQueue();
+        q.Request("A", TnPriority.Rotation, now);
+        q.Request("A", TnPriority.Confirm, now, avoidSlot: 2, isCanary: true);
+        q.Request("A", TnPriority.WasInactive, now);
+        T.Equal(1, q.Pending().Count, "single pending");
+        T.Equal(TnPriority.Confirm, q.Pending()[0].Priority, "keeps higher");
+
+        q = new TnQueue();
+        q.Request("A", TnPriority.Confirm, now);
+        q.Request("C", TnPriority.Canary, now, isCanary: true);
+        var c = q.Take(0, 2, now, imeis, none, five);
+        T.True(c!.IsCanary && c.Imei == "C", "canary first");
+
+        q = new TnQueue();
+        q.Request("A", TnPriority.WasInactive, now);
+        T.Null(q.Take(0, 2, now, Array.Empty<string>(), _ => now.AddSeconds(-60), five), "minRecheck for non-confirm");
+
+        var t = new WorkerTrust();
+        T.False(t.Trusted(0, now), "untrusted initially");
+        t.MarkSuccess(0, now);
+        T.True(t.Trusted(0, now.AddMinutes(9)), "trusted +9");
+        T.False(t.Trusted(0, now.AddMinutes(11)), "untrusted +11");
+        t.MarkBroken(0); T.True(t.Broken(0), "broken");
+        t.ClearBroken(0); T.False(t.Broken(0), "cleared");
+    }
+}

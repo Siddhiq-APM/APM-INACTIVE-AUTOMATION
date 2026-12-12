@@ -5,4 +5,5 @@ StatusTests.Run();
 TransitionTests.Run();
 ReasonTests.Run();
 ApmTests.Run();
+TnQueueTests.Run();
 Console.WriteLine("ALL PASSED");

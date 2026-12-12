@@ -1,0 +1,200 @@
+"""Check one IMEI on the TN portal: tn_check.py <imei> <slot>.
+
+Attaches to the slot's Chrome over CDP. Logs go to stderr; exactly one JSON
+line (matching C# TnRaw) goes to stdout.
+"""
+import asyncio
+import json
+import re
+import sys
+import time
+
+import ia_config
+
+LAST_SEEN_RE = re.compile(
+    r"Date\s*&\s*Time\s*:\s*([0-9]{2,4}-[0-9]{2}-[0-9]{2,4}\s+[0-9]{2}:[0-9]{2}:[0-9]{2})", re.I)
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def parse_last_seen(info_text):
+    m = LAST_SEEN_RE.search(info_text or "")
+    return m.group(1).strip() if m else None
+
+
+def build_result(imei, ok=False, notAuthenticated=False, notFound=False, popup=None,
+                 lastSeenText=None, telemetryText=None, alertsText=None, error=None,
+                 durationSeconds=0.0) -> dict:
+    return {"imei": imei, "ok": ok, "notAuthenticated": notAuthenticated, "notFound": notFound,
+            "popup": popup, "lastSeenText": lastSeenText, "telemetryText": telemetryText,
+            "alertsText": alertsText, "error": error, "durationSeconds": round(durationSeconds, 2)}
+
+
+async def tn_page(context):
+    pages = [p for p in context.pages if ia_config.TN_HOST in (p.url or "").lower()]
+    for p in pages:
+        try:
+            if "login" not in (p.url or "").lower() and not await p.locator(
+                    "input[type='password']:visible, #captext:visible").count():
+                return p
+        except Exception:
+            continue
+    return pages[0] if pages else await context.new_page()
+
+
+async def dismiss_locate_modal(page) -> None:
+    if await page.locator("#info1:visible").first.count() == 0:
+        return
+    close = page.locator(
+        "#info1 button.close:visible, #info1 [data-dismiss='modal']:visible, "
+        ".modal:visible button.close, .modal:visible [data-dismiss='modal'], "
+        ".modal:visible button:has-text('Close')").first
+    try:
+        if await close.count():
+            await close.click(force=True, timeout=5000)
+        else:
+            await page.keyboard.press("Escape")
+        await page.locator("#info1:visible").first.wait_for(state="hidden", timeout=5000)
+    except Exception as e:
+        log(f"[TN] modal dismissal not confirmed: {e}")
+
+
+async def run(imei: str, slot: int, out: dict) -> None:
+    from playwright.async_api import async_playwright  # lazy: tests import this module without a browser
+    async with async_playwright() as pw:
+        browser = await pw.chromium.connect_over_cdp(
+            f"http://127.0.0.1:{ia_config.WORKER_PORTS[slot]}", timeout=10000)
+        if not browser.contexts:
+            raise RuntimeError("Chrome worker has no browser context")
+        page = await tn_page(browser.contexts[0])
+        page.set_default_timeout(35000)
+        dialogs = []
+
+        def on_dialog(dialog):
+            log(f"[TN DIALOG] {dialog.type}: {dialog.message}")
+            dialogs.append(dialog.message)
+
+            async def accept():
+                try:
+                    await dialog.accept()
+                except Exception as e:
+                    if "No dialog is showing" not in str(e):
+                        log(f"[TN DIALOG] already closed: {e}")
+            asyncio.create_task(accept())
+
+        page.on("dialog", on_dialog)
+        try:
+            await dismiss_locate_modal(page)
+            search_box = page.locator("#datatable_wrapper input[type='search']:visible").first
+            if await search_box.count() and await search_box.is_visible():
+                await search_box.fill("")
+                await asyncio.sleep(0.3)
+            else:
+                await page.goto(f"https://{ia_config.TN_HOST}/", wait_until="commit", timeout=40000)
+                await asyncio.sleep(2)
+                if "Sign In" in await page.content() and not await page.locator("text=VTU Tagging").is_visible():
+                    out["notAuthenticated"] = True
+                    return
+                await page.locator("text=VTU Tagging").first.click()
+                await asyncio.sleep(1)
+                await page.locator("a:visible:has-text('Vehicle List')").first.click()
+                await page.locator("#datatable_wrapper").wait_for(state="visible", timeout=30000)
+                search_box = page.locator("#datatable_wrapper input[type='search']:visible").first
+                await search_box.wait_for(state="visible", timeout=30000)
+                await page.locator("#datatable_wrapper #datatable tbody tr:visible").first.wait_for(
+                    state="visible", timeout=60000)
+
+            await search_box.fill(imei)
+            actions = page.locator("#datatable_wrapper .dt-search.dataTables_filter button:visible")
+            for i in range(await actions.count()):
+                if (await actions.nth(i).inner_text()).strip().lower() == "search":
+                    await actions.nth(i).click()  # never click Clear
+                    break
+            await asyncio.sleep(5)  # gap after each TN search
+
+            row = page.locator(f"#datatable_wrapper #datatable tbody tr:visible:has-text('{imei}')").first
+            try:
+                await row.wait_for(state="visible", timeout=60000)
+            except Exception:
+                out["notFound"] = True
+                out["ok"] = True  # completed lookup; IMEI not in the TN list
+                return
+
+            try:
+                headers = [t.strip().lower() for t in await page.locator("#datatable thead th").all_inner_texts()]
+                col = headers.index("imei") + 1
+            except Exception:
+                col = 4  # current TN layout
+            pattern = re.compile(rf"^\s*{re.escape(imei)}\s*$")
+            err = None
+            for attempt in range(3):
+                cell = page.locator(
+                    f"#datatable_wrapper #datatable tbody tr:visible td:nth-child({col})"
+                ).filter(has_text=pattern).first
+                try:
+                    await cell.click(force=True, timeout=10000)
+                    await page.locator(f"#datatable tbody tr.selected:has-text('{imei}')").wait_for(
+                        state="visible", timeout=5000)
+                    err = None
+                    break
+                except Exception as e:
+                    err = e
+                    log(f"[TN] row selection attempt {attempt + 1}/3 failed")
+                    await asyncio.sleep(1)
+            if err is not None:
+                raise err
+
+            await page.locator("button:has-text('Locate'), a:has-text('Locate'), #locate").first.click()
+            await asyncio.sleep(3)
+            try:
+                ok_btns = page.locator("button:has-text('OK'), button:has-text('Ok'), "
+                                       ".swal-button--confirm, .modal-footer button:has-text('OK')")
+                if await ok_btns.count() > 0 and await ok_btns.first.is_visible():
+                    await ok_btns.first.click()
+                    await asyncio.sleep(2)
+            except Exception as e:
+                log(f"[TN] HTML popup check: {e}")
+
+            try:
+                await page.locator("#info1").wait_for(state="visible", timeout=25000)
+            except Exception:
+                msg = dialogs[-1] if dialogs else ""
+                if "no vehicle details" in msg.lower() or "no data received" in msg.lower():
+                    out["popup"] = msg
+                    out["ok"] = True  # completed lookup; TN returned no telemetry
+                    return
+                raise
+            await asyncio.sleep(2)
+            info = await page.locator("#info1").inner_text()
+            alerts = (await page.locator("#alertinfo1").inner_text()
+                      if await page.locator("#alertinfo1").is_visible() else "None")
+            out.update(ok=True, telemetryText=info, alertsText=alerts, lastSeenText=parse_last_seen(info))
+            if dialogs:
+                out["popup"] = dialogs[-1]
+            await dismiss_locate_modal(page)
+        finally:
+            try:
+                page.remove_listener("dialog", on_dialog)
+            except Exception:
+                pass
+
+
+def main() -> int:
+    imei, slot = sys.argv[1], int(sys.argv[2])
+    start = time.monotonic()
+    out = build_result(imei)
+    try:
+        asyncio.run(run(imei, slot, out))
+    except Exception as e:
+        log(f"[TN] error: {e}")
+        out["ok"] = False
+        out["error"] = str(e)
+    out["durationSeconds"] = round(time.monotonic() - start, 2)
+    print(json.dumps(out), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

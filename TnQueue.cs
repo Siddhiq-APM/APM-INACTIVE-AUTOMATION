@@ -1,0 +1,55 @@
+namespace ApmIa;
+
+public enum TnPriority { Canary = -1, Confirm = 0, ApmChanged = 1, WasInactive = 2, Rotation = 3 }
+
+public sealed record TnWork(string Imei, TnPriority Priority, bool IsCanary);
+
+public sealed class TnQueue
+{
+    sealed record Req(string Imei, TnPriority Priority, DateTimeOffset NotBefore, int? AvoidSlot, bool IsCanary);
+
+    readonly object _gate = new();
+    readonly Dictionary<string, Req> _pending = new();
+    readonly HashSet<string> _inFlight = new();
+
+    public void Request(string imei, TnPriority p, DateTimeOffset notBefore, int? avoidSlot = null, bool isCanary = false)
+    {
+        lock (_gate)
+        {
+            if (_pending.TryGetValue(imei, out var old) && old.Priority <= p) return;
+            _pending[imei] = new Req(imei, p, notBefore, avoidSlot, isCanary);
+        }
+    }
+
+    public TnWork? Take(int slot, int aliveSlots, DateTimeOffset now, IReadOnlyList<string> imeis,
+        Func<string, DateTimeOffset?> lastTnCheck, TimeSpan minRecheck)
+    {
+        lock (_gate)
+        {
+            bool Old(string i) => lastTnCheck(i) is not { } t || now - t >= minRecheck;
+            var best = _pending.Values
+                .Where(r => r.NotBefore <= now && !_inFlight.Contains(r.Imei)
+                    && (aliveSlots == 1 || r.AvoidSlot != slot)
+                    && (r.Priority <= TnPriority.Confirm || Old(r.Imei)))
+                .OrderBy(r => r.Priority).ThenBy(r => r.NotBefore).FirstOrDefault();
+            if (best is not null)
+            {
+                _pending.Remove(best.Imei);
+                _inFlight.Add(best.Imei);
+                return new TnWork(best.Imei, best.Priority, best.IsCanary);
+            }
+            var rot = imeis.Where(i => !_inFlight.Contains(i) && Old(i))
+                .OrderBy(i => lastTnCheck(i) ?? DateTimeOffset.MinValue).FirstOrDefault();
+            if (rot is null) return null;
+            _inFlight.Add(rot);
+            return new TnWork(rot, TnPriority.Rotation, false);
+        }
+    }
+
+    public void Done(string imei) { lock (_gate) _inFlight.Remove(imei); }
+
+    public IReadOnlyList<(string Imei, TnPriority Priority)> Pending()
+    {
+        lock (_gate) return _pending.Values.Select(r => (r.Imei, r.Priority)).ToList();
+    }
+}
