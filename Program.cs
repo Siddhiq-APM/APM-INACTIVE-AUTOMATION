@@ -1,0 +1,63 @@
+using System.Net;
+using ApmIa;
+
+var builder = WebApplication.CreateBuilder(args);
+// Isolated test instances can use a different loopback port; production stays on 5188.
+var listenPort = 5188;
+if (builder.Environment.IsEnvironment("Testing") && int.TryParse(Environment.GetEnvironmentVariable("APM_IA_TEST_PORT"), out var testPort) && testPort is >= 1024 and <= 65535)
+    listenPort = testPort;
+// Windows Event Log is unavailable to normal users; keep diagnostics on the console.
+builder.Logging.ClearProviders();
+builder.Logging.AddConsole();
+// Bind explicitly: environment URL overrides cannot expose this app to the LAN.
+builder.WebHost.ConfigureKestrel(server =>
+{
+    server.Listen(IPAddress.Loopback, listenPort);
+    server.Limits.MaxRequestBodySize = 2_500_000;
+});
+builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
+var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    if (context.Request.Host.Host is not ("localhost" or "127.0.0.1") ||
+        context.Connection.RemoteIpAddress is not null && !IPAddress.IsLoopback(context.Connection.RemoteIpAddress))
+    { context.Response.StatusCode = 403; return; }
+    if (context.Request.Path.StartsWithSegments("/api"))
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var origin = context.Request.Headers.Origin.ToString();
+        if (origin.Length > 0 && origin != $"http://{context.Request.Host}" ||
+            context.Request.Headers["Sec-Fetch-Site"] == "cross-site")
+        { context.Response.StatusCode = 403; return; }
+        if (context.Request.Method != "GET" && context.Request.Headers["X-APM-Request"] != "local")
+        { context.Response.StatusCode = 403; await context.Response.WriteAsJsonAsync(new { error = "Local request header required." }); return; }
+    }
+    try { await next(context); }
+    catch (BadHttpRequestException)
+    { context.Response.StatusCode = 400; await context.Response.WriteAsJsonAsync(new { error = "Invalid request body." }); }
+    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
+    catch (Exception)
+    { context.Response.StatusCode = 500; await context.Response.WriteAsJsonAsync(new { error = "The operation could not be saved. Check local data access and try again." }); }
+});
+app.UseDefaultFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    // Never let a browser reuse an old UI shell or script after a rebuild.
+    OnPrepareResponse = context =>
+    {
+        var name = context.File.Name;
+        if (name.Equals("index.html", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("app.js", StringComparison.OrdinalIgnoreCase))
+        {
+            context.Context.Response.Headers.CacheControl = "no-store, max-age=0";
+            context.Context.Response.Headers["Pragma"] = "no-cache";
+            context.Context.Response.Headers["Expires"] = "0";
+        }
+    }
+});
+app.MapGet("/api/health", () => new { status = "ok", application = "APM-INACTIVE-AUTOMATION" });
+app.Run();

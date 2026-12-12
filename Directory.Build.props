@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'ApmIa.Desktop'">
+    <BaseIntermediateOutputPath>obj\desktop\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>
