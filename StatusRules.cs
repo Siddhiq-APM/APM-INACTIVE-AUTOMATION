@@ -29,7 +29,7 @@ public static class StatusRules
         var t = ParseTnTime(raw.LastSeenText);
         if (t is null) return (Status.Unknown, null);
         var st = Classify(t, s.TnCutoffHours, now);
-        return (st, t.Value.ToUniversalTime());
+        return (st, st == Status.Unknown ? null : t.Value.ToUniversalTime());
     }
 
     public static Status ClassifyApm(DateTimeOffset? latestDataAt, MonitorSettings s, DateTimeOffset now) =>
