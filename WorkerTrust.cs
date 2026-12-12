@@ -9,7 +9,8 @@ public sealed class WorkerTrust
 
     public void MarkSuccess(int slot, DateTimeOffset now) { lock (_gate) _success[slot] = now; }
     public bool Trusted(int slot, DateTimeOffset now) { lock (_gate) return _success.TryGetValue(slot, out var t) && now - t <= Window; }
-    public void MarkBroken(int slot) { lock (_gate) _broken.Add(slot); }
+    /// <summary>A broken session also loses its trust: after re-login it must prove itself again.</summary>
+    public void MarkBroken(int slot) { lock (_gate) { _broken.Add(slot); _success.Remove(slot); } }
     public bool Broken(int slot) { lock (_gate) return _broken.Contains(slot); }
     public void ClearBroken(int slot) { lock (_gate) _broken.Remove(slot); }
 }

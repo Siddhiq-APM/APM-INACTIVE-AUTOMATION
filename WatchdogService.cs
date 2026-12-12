@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 
@@ -183,16 +184,33 @@ public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, J
 
     async Task ClearSessionIfLoggedInAsync(CancellationToken ct)
     {
+        string json;
+        try { json = await File.ReadAllTextAsync(Path.Combine(env.ContentRootPath, "data", "profiles", "unified_profile", "login_status.json"), ct); }
+        catch (IOException) { json = ""; }
+        catch (UnauthorizedAccessException) { json = ""; }
+        var clear = SlotsLoggedInAgain(json, Enumerable.Range(0, Slots).Where(trust.Broken));
+        foreach (var s in clear) trust.ClearBroken(s);
+        // The session error stays until every broken slot is individually logged in again. The error is read
+        // before the slots, and cleared only if unchanged, so a slot that breaks meanwhile keeps its new error.
+        var error = monitor.TnSessionError;
+        var clearError = error is not null && !Enumerable.Range(0, Slots).Any(trust.Broken)
+            && ReferenceEquals(monitor.TnSessionError, error);
+        if (clearError) monitor.TnSessionError = null;
+        if (clear.Length > 0 || clearError)
+            await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "tn-session-cleared", slots = clear, errorCleared = clearError }, ct);
+    }
+
+    /// <summary>The broken 0-based slots whose own worker is logged in again, per login_status.json's
+    /// "workers" map (keys are 1-based worker numbers: {"1": true, ...}). The any-worker "tn" flag is ignored.</summary>
+    public static int[] SlotsLoggedInAgain(string loginStatusJson, IEnumerable<int> brokenSlots)
+    {
         try
         {
-            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(env.ContentRootPath, "data", "profiles", "unified_profile", "login_status.json"), ct));
-            if (!doc.RootElement.TryGetProperty("tn", out var tn) || tn.ValueKind != JsonValueKind.True) return;
+            using var doc = JsonDocument.Parse(loginStatusJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("workers", out var w) || w.ValueKind != JsonValueKind.Object) return [];
+            return [.. brokenSlots.Where(s => w.TryGetProperty((s + 1).ToString(CultureInfo.InvariantCulture), out var v) && v.ValueKind == JsonValueKind.True)];
         }
-        catch (Exception ex) when (ex is IOException or JsonException) { return; }
-        var broken = Enumerable.Range(0, Slots).Where(trust.Broken).ToArray();
-        if (monitor.TnSessionError is null && broken.Length == 0) return;
-        monitor.TnSessionError = null;
-        foreach (var s in broken) trust.ClearBroken(s);
-        await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "tn-session-cleared", slots = broken }, ct);
+        catch (JsonException) { return []; }
     }
 }

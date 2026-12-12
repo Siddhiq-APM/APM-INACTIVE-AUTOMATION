@@ -42,6 +42,21 @@ static class WatchdogTests
         T.Equal(0, Eval(noUseful: true, devices: 0).Count, "no devices, no stall");
         T.Equal("stopped", Eval(running: false, noUseful: true).Single().Category, "stopped never stalls");
 
+        // per-slot session clearing: only broken slots whose own worker entry is true (keys 1-based)
+        var status = """{"tn": true, "workers": {"1": false, "2": true, "4": true, "10": true}}""";
+        T.Equal("1,9", string.Join(",", WatchdogService.SlotsLoggedInAgain(status, [0, 1, 2, 9])), "slots logged in again");
+        T.Equal(0, WatchdogService.SlotsLoggedInAgain("""{"tn": true, "workers": {}}""", [0, 1]).Length, "any-worker tn flag ignored");
+        T.Equal(0, WatchdogService.SlotsLoggedInAgain("""{"tn": true}""", [0]).Length, "no workers map");
+        T.Equal(0, WatchdogService.SlotsLoggedInAgain("", [0]).Length, "unreadable file");
+        T.Equal(0, WatchdogService.SlotsLoggedInAgain("{\"workers\":{\"1\":tr", [0]).Length, "torn file");
+
+        var trust = new WorkerTrust();
+        trust.MarkSuccess(3, Now);
+        trust.MarkBroken(3);
+        T.False(trust.Trusted(3, Now), "broken revokes trust");
+        trust.ClearBroken(3);
+        T.False(trust.Trusted(3, Now), "clearing broken does not restore trust");
+
         var dir = Path.Combine(Path.GetTempPath(), "apmia-autostart-" + Guid.NewGuid().ToString("N"));
         try
         {
