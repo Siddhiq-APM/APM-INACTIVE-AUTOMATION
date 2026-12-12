@@ -250,6 +250,23 @@ static class MonitorTests
             T.True(q.Pending().Contains((Imei, TnPriority.ApmChanged)), "apm change requests tn");
         }
 
+        // a failed state save (file locked by antivirus etc.) must not lose the confirm request or the event
+        var lockedDir = Temp();
+        await using (var store = await Store(lockedDir, true))
+        {
+            var q = new TnQueue();
+            var m = Make(store, q, new FakeApm(() => rows));
+            await m.OnReadingAsync(Tn(Status.Active, now.AddMinutes(-1), 0), default);
+            var blocker = Path.Combine(lockedDir, "state.json.tmp");
+            Directory.CreateDirectory(blocker); // every save now fails
+            await m.OnReadingAsync(Tn(Status.Inactive, lastData, 0), default);
+            T.True(q.Pending().Contains((Imei, TnPriority.Confirm)), "confirm queued despite failed save");
+            await m.OnReadingAsync(Tn(Status.Inactive, lastData, 1), default);
+            var events = await new JournalStore(store).ReadEventsAsync(today, today, default);
+            T.Equal(1, events.Count, "event written despite failed save");
+            Directory.Delete(blocker);
+        }
+
         // evidence fetch failure still writes the event, as NoLogs
         await using (var store = await Store(Temp(), true))
         {

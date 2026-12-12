@@ -63,7 +63,17 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
         }, false, ct);
         if (u is null) return;
         var (res, settings) = (u.Res, u.Settings);
-        if (res.Transition is not null || res.NeedsConfirm) await store.FlushAsync(CancellationToken.None);
+        if (res.Transition is not null || res.NeedsConfirm)
+        {
+            // The change is already committed in memory and stays dirty, so the store retries the save on
+            // its next update; a locked state file must never cost the confirm request or the event.
+            try { await store.FlushAsync(CancellationToken.None); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+            {
+                log?.LogError(x, "State save failed; continuing so the event is still recorded.");
+                if (log is null) Console.Error.WriteLine("State save failed; continuing: " + x.Message);
+            }
+        }
 
         if (r.Server == Server.Tn && res.NeedsConfirm)
             queue.Request(r.Imei, TnPriority.Confirm, now.AddSeconds(settings.ConfirmDelaySeconds), avoidSlot: r.WorkerSlot);
@@ -106,7 +116,16 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
             log?.LogError(x, "Evidence file write failed; event recorded without evidence.");
             if (log is null) Console.Error.WriteLine("Evidence file write failed: " + x.Message);
         }
-        await journal.AppendEventAsync(e, CancellationToken.None);
+        // ponytail: 3 tries over ~3 s covers antivirus/indexer locks; a dead disk still loses the event (logged).
+        for (var attempt = 1; ; attempt++)
+        {
+            try { await journal.AppendEventAsync(e, CancellationToken.None); break; }
+            catch (Exception x) when (attempt < 3 && x is IOException or UnauthorizedAccessException)
+            {
+                log?.LogWarning(x, "Event append failed (attempt {Attempt}); retrying.", attempt);
+                await Task.Delay(1000 * attempt, CancellationToken.None);
+            }
+        }
         try { EventRaised?.Invoke(e); }
         catch (Exception x) { log?.LogError(x, "Event subscriber failed."); }
     }
