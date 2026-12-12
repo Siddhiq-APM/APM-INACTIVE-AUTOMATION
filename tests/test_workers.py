@@ -19,6 +19,49 @@ assert resolve_popup(info, "No vehicle details") is None
 assert parse_last_seen(info) == "12-12-26 11:00:00"
 assert resolve_popup("", "No vehicle details") == "No vehicle details"
 assert resolve_popup("  ", None) is None
+import asyncio
+from tn_check import login_form_visible, close_stale_modal
+
+
+class FakeLocator:
+    def __init__(self, page, sel):
+        self.page, self.sel, self.first = page, sel, self
+
+    async def count(self):
+        if self.page.raises:
+            raise RuntimeError("page gone")
+        return 1 if self.sel == "#info1:visible" and self.page.modal_open else 0
+
+    async def wait_for(self, state=None, timeout=None):
+        if self.page.modal_open:
+            raise TimeoutError("still visible")
+
+
+class FakeKeyboard:
+    def __init__(self, page):
+        self.page = page
+
+    async def press(self, key):
+        self.page.modal_open = self.page.modal_open and self.page.stuck
+
+
+class FakePage:
+    def __init__(self, raises=False, modal_open=False, stuck=False):
+        self.url, self.raises, self.modal_open, self.stuck = "https://tn/vehicles", raises, modal_open, stuck
+        self.keyboard = FakeKeyboard(self)
+
+    def locator(self, sel):
+        return FakeLocator(self, sel)
+
+
+assert asyncio.run(login_form_visible(FakePage(raises=True))) is True, "login check fails closed"
+assert asyncio.run(login_form_visible(FakePage())) is False
+asyncio.run(close_stale_modal(FakePage(modal_open=True)))  # closes via Escape: no error
+try:
+    asyncio.run(close_stale_modal(FakePage(modal_open=True, stuck=True)))
+    raise AssertionError("stale #info1 must raise")
+except RuntimeError:
+    pass
 import subprocess
 r = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "workers", "tn_check.py"), "12x", "99"], capture_output=True, text=True)
 j = json.loads(r.stdout.strip()); assert "\n" not in r.stdout.strip() and j["ok"] is False and j["error"]

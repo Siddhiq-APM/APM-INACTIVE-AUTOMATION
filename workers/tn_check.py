@@ -55,7 +55,7 @@ async def login_form_visible(page) -> bool:
         return "login" in (page.url or "").lower() or await page.locator(
             "input[type='password']:visible, #captext:visible").count() > 0
     except Exception:
-        return False
+        return True  # fail closed: an unreadable page must never let a popup count as a dead device
 
 
 async def dismiss_locate_modal(page) -> None:
@@ -73,6 +73,14 @@ async def dismiss_locate_modal(page) -> None:
         await page.locator("#info1:visible").first.wait_for(state="hidden", timeout=5000)
     except Exception as e:
         log(f"[TN] modal dismissal not confirmed: {e}")
+
+
+async def close_stale_modal(page) -> None:
+    """A #info1 left open from an earlier check would be read as this IMEI's telemetry: raise
+    (ok:false -> Unknown) when it cannot be closed."""
+    await dismiss_locate_modal(page)
+    if await page.locator("#info1:visible").first.count():
+        raise RuntimeError("stale #info1 modal could not be closed")
 
 
 async def run(imei: str, slot: int, out: dict) -> None:
@@ -100,7 +108,7 @@ async def run(imei: str, slot: int, out: dict) -> None:
 
         page.on("dialog", on_dialog)
         try:
-            await dismiss_locate_modal(page)
+            await close_stale_modal(page)
             search_box = page.locator("#datatable_wrapper input[type='search']:visible").first
             if await search_box.count() and await search_box.is_visible():
                 await search_box.fill("")
