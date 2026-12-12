@@ -19,6 +19,11 @@ async def run(slot: int) -> dict:
         if not pages:
             return {"ok": False, "notAuthenticated": False}
         page = pages[0]
+        for p in pages:
+            if "login" not in (p.url or "").lower() and not await p.locator(
+                    "input[type='password']:visible, #captext:visible").count():
+                page = p
+                break
         await page.reload(wait_until="commit")
         await asyncio.sleep(2)
         login = "login" in (page.url or "").lower() or await page.locator(

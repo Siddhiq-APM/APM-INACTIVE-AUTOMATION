@@ -38,7 +38,7 @@ public sealed class TnQueue
                 _inFlight.Add(best.Imei);
                 return new TnWork(best.Imei, best.Priority, best.IsCanary);
             }
-            var rot = imeis.Where(i => !_inFlight.Contains(i) && Old(i))
+            var rot = imeis.Where(i => !_inFlight.Contains(i) && !_pending.ContainsKey(i) && Old(i))
                 .OrderBy(i => lastTnCheck(i) ?? DateTimeOffset.MinValue).FirstOrDefault();
             if (rot is null) return null;
             _inFlight.Add(rot);

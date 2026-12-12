@@ -53,6 +53,10 @@ static class TnQueueTests
         q.Request("A", TnPriority.WasInactive, now);
         T.Null(q.Take(0, 2, now, Array.Empty<string>(), _ => now.AddSeconds(-60), five), "minRecheck for non-confirm");
 
+        q = new TnQueue();
+        q.Request("A", TnPriority.Confirm, now, avoidSlot: 0);
+        T.Null(q.Take(0, 3, now, new[] { "A" }, none, five), "pending avoided imei not taken as rotation");
+
         var t = new WorkerTrust();
         T.False(t.Trusted(0, now), "untrusted initially");
         t.MarkSuccess(0, now);

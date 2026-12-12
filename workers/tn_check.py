@@ -24,6 +24,12 @@ def parse_last_seen(info_text):
     return m.group(1).strip() if m else None
 
 
+def resolve_popup(info_text, dialog_message):
+    """TN can raise a no-data alert before rendering the real modal; the popup only
+    counts when the modal produced no text."""
+    return None if (info_text or "").strip() else (dialog_message or None)
+
+
 def build_result(imei, ok=False, notAuthenticated=False, notFound=False, popup=None,
                  lastSeenText=None, telemetryText=None, alertsText=None, error=None,
                  durationSeconds=0.0) -> dict:
@@ -42,6 +48,14 @@ async def tn_page(context):
         except Exception:
             continue
     return pages[0] if pages else await context.new_page()
+
+
+async def login_form_visible(page) -> bool:
+    try:
+        return "login" in (page.url or "").lower() or await page.locator(
+            "input[type='password']:visible, #captext:visible").count() > 0
+    except Exception:
+        return False
 
 
 async def dismiss_locate_modal(page) -> None:
@@ -118,6 +132,9 @@ async def run(imei: str, slot: int, out: dict) -> None:
             try:
                 await row.wait_for(state="visible", timeout=60000)
             except Exception:
+                if await login_form_visible(page):
+                    out["notAuthenticated"] = True
+                    return
                 out["notFound"] = True
                 out["ok"] = True  # completed lookup; IMEI not in the TN list
                 return
@@ -162,7 +179,10 @@ async def run(imei: str, slot: int, out: dict) -> None:
             except Exception:
                 msg = dialogs[-1] if dialogs else ""
                 if "no vehicle details" in msg.lower() or "no data received" in msg.lower():
-                    out["popup"] = msg
+                    if await login_form_visible(page):
+                        out["notAuthenticated"] = True
+                        return
+                    out["popup"] = resolve_popup("", msg)
                     out["ok"] = True  # completed lookup; TN returned no telemetry
                     return
                 raise
@@ -171,8 +191,7 @@ async def run(imei: str, slot: int, out: dict) -> None:
             alerts = (await page.locator("#alertinfo1").inner_text()
                       if await page.locator("#alertinfo1").is_visible() else "None")
             out.update(ok=True, telemetryText=info, alertsText=alerts, lastSeenText=parse_last_seen(info))
-            if dialogs:
-                out["popup"] = dialogs[-1]
+            out["popup"] = resolve_popup(info, dialogs[-1] if dialogs else None)
             await dismiss_locate_modal(page)
         finally:
             try:
@@ -182,10 +201,13 @@ async def run(imei: str, slot: int, out: dict) -> None:
 
 
 def main() -> int:
-    imei, slot = sys.argv[1], int(sys.argv[2])
     start = time.monotonic()
+    imei = sys.argv[1] if len(sys.argv) > 1 else ""
     out = build_result(imei)
     try:
+        slot = int(sys.argv[2])
+        if not imei.isdigit() or not 0 <= slot < len(ia_config.WORKER_PORTS):
+            raise ValueError("usage: tn_check.py <digits-only imei> <slot 0-9>")
         asyncio.run(run(imei, slot, out))
     except Exception as e:
         log(f"[TN] error: {e}")

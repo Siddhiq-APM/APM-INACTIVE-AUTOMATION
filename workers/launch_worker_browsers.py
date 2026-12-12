@@ -73,8 +73,8 @@ def launch_worker(slot: int, portal: str) -> None:
         if sock.connect_ex(("127.0.0.1", port)) == 0:
             raise RuntimeError(f"Worker {slot + 1} port {port} is already occupied by an unverified process.")
     # This host denies Chrome's GPU and renderer child processes access
-    # (0xC0000022). Start.cmd explicitly scopes the approved no-sandbox
-    # exception to these dedicated portal workers.
+    # (0xC0000022). The optional no-sandbox flag (env opt-in) applies only
+    # to these dedicated portal workers.
     args = [exe, f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1",
             "--remote-allow-origins=*", f"--user-data-dir={profile}", *WORKER_RUNTIME_FLAGS,
             "--no-first-run", "--no-default-browser-check", "--new-window", "--start-maximized",

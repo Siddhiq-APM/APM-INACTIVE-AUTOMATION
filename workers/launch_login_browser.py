@@ -15,8 +15,6 @@ import subprocess
 import sys
 import time
 import urllib.request
-import ctypes
-from ctypes import wintypes
 
 from playwright.async_api import async_playwright
 import ia_config
@@ -53,8 +51,7 @@ CDP_URL = f"http://127.0.0.1:{ALL_WORKER_PORTS[0]}"
 APM_RETURN_URL = "https://apmconnect.app/Report/Reports?reportView.ReportType=DeviceSerach"
 
 def load_credentials() -> dict:
-    # Prefer credentials supplied by the .NET launcher. This avoids a DPAPI
-    # user-context mismatch when the helper is started from an elevated app.
+    # Credentials come only from the launcher's environment (APM_IA_*).
     supplied = {}
     for portal in ("tn-suraksha", "apmconnect"):
         key = portal.replace("-", "_").upper()
@@ -62,16 +59,9 @@ def load_credentials() -> dict:
         password = os.environ.get(f"{ia_config.ENV_PREFIX}{key}_PASSWORD", "")
         if username and password:
             supplied[portal] = {"Username": username, "Password": password}
-    if supplied:
-        return supplied
-    path = ROOT / "data" / "credentials.dpapi"
-    if not path.exists(): return {}
-    class Blob(ctypes.Structure):
-        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_ubyte))]
-    raw = path.read_bytes(); src = Blob(len(raw), (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)); dst = Blob()
-    if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None, None, 0, ctypes.byref(dst)): return {}
-    try: return json.loads(ctypes.string_at(dst.pbData, dst.cbData).decode("utf-8"))
-    finally: ctypes.windll.kernel32.LocalFree(dst.pbData)
+    if not supplied:
+        print("Credentials were not supplied via environment; autofill disabled.", file=sys.stderr, flush=True)
+    return supplied
 
 async def tn_captcha_ready_for_manual_entry(page, user: str, secret: str) -> bool:
     """Avoid stealing focus after TN has rendered a populated login form."""
@@ -189,7 +179,7 @@ async def _autofill_locked(page, portal: str, credentials: dict) -> None:
                 print(f"Password verification failed for {portal}; submit skipped.", flush=True)
                 return
         except Exception as error:
-            print(f"Password verification failed for {portal}: {error}", flush=True)
+            print(f"Password verification failed for {portal}: {type(error).__name__}", flush=True)
             return
         if portal == "apmconnect":
             submit = page.locator("button[type='submit']:visible, input[type='submit']:visible").first
@@ -207,7 +197,7 @@ async def _autofill_locked(page, portal: str, credentials: dict) -> None:
         else:
             print(f"Autofilled {portal} credentials; CAPTCHA remains manual.", flush=True)
     except Exception as error:
-        print(f"Could not autofill {portal}: {error}", flush=True)
+        print(f"Could not autofill {portal}: {type(error).__name__}", flush=True)
 
 
 def write_status(tn_ok: bool, apm_ok: bool, apm_error: str | None = None,
@@ -249,7 +239,7 @@ def remember_worker_pid(pid: int) -> None:
         values = sorted({int(x) for x in current} | {int(pid)})
         PID_FILE.write_text(json.dumps(values), encoding="utf-8")
     except Exception as error:
-        print(f"Could not record Chrome worker PID: {error}", flush=True)
+        print(f"Could not record Chrome worker PID: {type(error).__name__}", flush=True)
 
 
 def start_chrome() -> None:
@@ -267,8 +257,7 @@ def start_chrome() -> None:
             continue
         primary_url = f"https://{ia_config.TN_HOST}/"
         portal_urls = [primary_url] + (["https://apmconnect.app/"] if INCLUDE_APM else [])
-        # Start.cmd scopes the approved no-sandbox exception to these dedicated
-        # portal workers when this host denies Chrome child-process access.
+        # The optional no-sandbox flag applies only to these dedicated workers.
         args = [str(exe), "--remote-debugging-address=127.0.0.1",
                 f"--remote-debugging-port={port}", "--remote-allow-origins=*",
                 f"--user-data-dir={profile}", *WORKER_RUNTIME_FLAGS,
@@ -325,7 +314,7 @@ async def restore_apm_report(page) -> bool:
             await page.goto(APM_RETURN_URL, wait_until="domcontentloaded", timeout=30000)
         return await authenticated(page, "apm")
     except Exception as error:
-        print(f"APM login verified but report URL could not be restored: {error}", flush=True)
+        print(f"APM login verified but report URL could not be restored: {type(error).__name__}", flush=True)
         return False
 
 async def apm_login_error(page) -> str | None:
@@ -370,7 +359,7 @@ def install_safe_dialog_handler(page) -> None:
             # The portal can close a dialog while another navigation callback
             # is processing it. That is harmless and must not crash Playwright.
             if "No dialog is showing" not in str(error):
-                print(f"[APM DIALOG] already closed: {error}", flush=True)
+                print(f"[APM DIALOG] already closed: {type(error).__name__}", flush=True)
 
     page.on("dialog", lambda dialog: asyncio.create_task(handle(dialog)))
 
@@ -416,13 +405,13 @@ async def main() -> None:
                 primary_url = f"https://{ia_config.TN_HOST}/"
                 await tn_page.goto(primary_url, wait_until="commit", timeout=25000)
             except Exception as error:
-                print(f"{primary_label} tab opened; navigation will be completed manually: {error}", flush=True)
+                print(f"{primary_label} tab opened; navigation will be completed manually: {type(error).__name__}", flush=True)
         if INCLUDE_APM and apm_page is None:
             apm_page = await context.new_page()
             try:
                 await apm_page.goto("https://apmconnect.app/", wait_until="commit", timeout=25000)
             except Exception as error:
-                print(f"APM tab opened; navigation will be completed manually: {error}", flush=True)
+                print(f"APM tab opened; navigation will be completed manually: {type(error).__name__}", flush=True)
         install_safe_dialog_handler(tn_page)
         if apm_page is not None:
             install_safe_dialog_handler(apm_page)
@@ -433,7 +422,7 @@ async def main() -> None:
         if apm_page is not None:
             await autofill_with_retries(apm_page, "apmconnect", credentials)
         # Keep the selected portal identity attached to every page. A previous
-        # hard-coded TN label caused MH workers to be refilled with TN
+        # hard-coded label could refill a page with the wrong portal's
         # credentials during the monitor loop.
         monitored_pages = [(tn_page, TARGET_PORTAL)] + ([(apm_page, "apmconnect")] if apm_page is not None else [])
         monitored_browsers = {ALL_WORKER_PORTS[0]: browser}
@@ -459,7 +448,7 @@ async def main() -> None:
             except asyncio.CancelledError:
                 raise
             except Exception as error:
-                print(f"Worker {worker_port} autofill skipped: {error}", flush=True)
+                print(f"Worker {worker_port} autofill skipped: {type(error).__name__}", flush=True)
         await asyncio.gather(*(attach_worker(port) for _, port in WORKERS if port != ALL_WORKER_PORTS[0]))
 
         deadline = time.monotonic() + 300
