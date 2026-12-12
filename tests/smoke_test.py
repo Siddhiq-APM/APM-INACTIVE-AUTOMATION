@@ -1,6 +1,9 @@
-"""Offline smoke test: starts the built app on loopback 5198 with a fake APM on 5199. No TN, APM or network."""
+"""Offline smoke test: starts the built app on loopback 5198 with a fake APM on 5199 and fake TN workers.
+No TN, APM or network. Flags: --keep (keep temp data dir), --hold (leave server up after pass until Ctrl+C)."""
+import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -9,6 +12,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -16,7 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "http://127.0.0.1:5198"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 IMEIS = ["861329084271502", "861329084271503", "861329084271504"]
+A = IMEIS[0]
 APM_DATA = {}  # imei -> response dict; the fake APM answers from this
+TN_TABLE = ROOT / "tests" / ".artifacts" / "fake_tn.json"  # fake_tn.py reads this
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 class FakeApm(BaseHTTPRequestHandler):
@@ -50,38 +58,168 @@ def call(path, body=None, method=None, headers=None, local=True):
         return response.status, (json.loads(text) if "application/json" in ctype and text else text)
 
 
+def fetch_bytes(path):
+    return HTTP.open(urllib.request.Request(BASE + path), timeout=15).read()
+
+
 def check(label, condition, detail=""):
     if not condition:
         raise AssertionError(f"{label} {detail}")
     print("ok  ", label)
 
 
-def main():
-    fake = HTTPServer(("127.0.0.1", 5199), FakeApm)
-    threading.Thread(target=fake.serve_forever, daemon=True).start()
-    data_dir = Path(tempfile.mkdtemp(prefix="apmia-smoke-"))
+def iso(t):
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def pvt(imei, when, power="1"):
+    f = [""] * 29
+    f[0:11] = ["$PVT", "ABC", "V1.0", "NR", "1", "L", imei, "TN01AB1234", "1", when.strftime("%d%m%Y"), when.strftime("%H%M%S")]
+    f[11:22] = ["12.9716", "N", "77.5946", "E", "0.0", "90", "9", "900", "1.2", "0.9", "Airtel"]
+    f[22:29] = ["1", power, "12.4", "4.1", "0", "C", "25"]
+    return ",".join(f) + "*"
+
+
+def apm_fresh(imei):
+    t = iso(datetime.now(timezone.utc) - timedelta(minutes=5))
+    APM_DATA[imei] = {"device": {"lastData": t}, "logs": [{"logAt": t, "data": "$HBT"}]}
+
+
+def apm_dead(imei):
+    now = datetime.now(timezone.utc)
+    then = now - timedelta(hours=3, minutes=1)
+    APM_DATA[imei] = {"device": {"lastData": iso(now - timedelta(hours=3))},
+                      "logs": [{"logAt": iso(then), "data": pvt(imei, then, power="0")}]}
+
+
+def tn_set(imei, popup=None):
+    try:
+        table = json.loads(TN_TABLE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        table = {}
+    seen = None if popup else datetime.now(IST).strftime("%d-%m-%y %H:%M:%S")
+    table[imei] = {"imei": imei, "ok": True, "notAuthenticated": False, "notFound": False, "popup": popup,
+                   "lastSeenText": seen, "telemetryText": None, "alertsText": None, "error": None, "durationSeconds": 0.1}
+    TN_TABLE.parent.mkdir(exist_ok=True)
+    tmp = TN_TABLE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(table), encoding="utf-8")
+    os.replace(tmp, TN_TABLE)  # atomic: a worker never reads a half-written table
+
+
+def wait_for(label, fn, timeout=60):
+    start = time.monotonic()
+    while True:
+        value = fn()
+        if value:
+            print(f"ok   {label} ({time.monotonic() - start:.0f}s)")
+            return value
+        if time.monotonic() - start > timeout:
+            raise AssertionError(f"timeout ({timeout}s): {label}")
+        time.sleep(1)
+
+
+def events(imei, server, direction):
+    return [e for e in call("/api/events")[1] if e["imei"] == imei and e["server"] == server and e["direction"] == direction]
+
+
+def readings_size(data_dir):
+    return sum(f.stat().st_size for f in (data_dir / "readings").glob("*.jsonl"))
+
+
+def launch(data_dir, log):
     env = os.environ.copy()
     env.update({
         "ASPNETCORE_ENVIRONMENT": "Testing", "APM_IA_TEST_PORT": "5198",
         "Monitor__DataDirectory": str(data_dir), "Monitor__TnWorkerScript": "tests/fake_tn.py",
         "Monitor__RequireChromeWorkers": "false", "Monitor__ApmApiUrl": "http://127.0.0.1:5199/apm",
     })
-    log = (data_dir / "server.log").open("w", encoding="utf-8")
     server = subprocess.Popen(["dotnet", str(ROOT / "bin" / "Release" / "net10.0" / "ApmIa.dll")],
                               cwd=ROOT, env=env, stdout=log, stderr=log)
+    deadline = time.monotonic() + 30
+    while True:
+        if server.poll() is not None:
+            raise RuntimeError("server exited: " + (data_dir / "server.log").read_text(errors="replace"))
+        try:
+            if call("/api/health")[0] == 200:
+                return server
+        except urllib.error.URLError:
+            pass
+        if time.monotonic() > deadline:
+            server.kill()
+            raise RuntimeError("server did not start")
+        time.sleep(0.3)
+
+
+def scenario(data_dir, restart):
+    day = datetime.now(IST).strftime("%Y-%m-%d")
+    settings = call("/api/settings")[1]
+    settings.update(apmIntervalSeconds=2, tnMinRecheckSeconds=2, confirmDelaySeconds=1, autoStart=False)
+    check("scenario settings", call("/api/settings", settings, "POST")[0] == 200)
+    check("re-import deleted device", call("/api/devices/import", {"text": IMEIS[2]})[1]["imported"] == 1)
+    for imei in IMEIS:
+        tn_set(imei)
+        apm_fresh(imei)
+    check("start", call("/api/monitor/start", {}, "POST")[1]["running"] is True)
+    wait_for("3 devices TN Active", lambda: call("/api/status")[1]["counts"]["tnActive"] == 3)
+    # Unknown -> first reading is a baseline, not a transition: APM must be baselined Active before it flips.
+    wait_for("3 devices APM Active", lambda: call("/api/status")[1]["counts"]["apmActive"] == 3)
+
+    # APM goes first so it is already Inactive when TN confirms; otherwise the TN event is (rightly)
+    # explained as a forwarding problem instead of the power cut.
+    apm_dead(A)
+    wait_for("A/Apm/Inactive event", lambda: events(A, "Apm", "Inactive"))
+    tn_set(A, popup="No Data Received")
+    evs = wait_for("A/Tn/Inactive event", lambda: events(A, "Tn", "Inactive"))
+    check("exactly one A/Tn/Inactive", len(evs) == 1, evs)
+    check("reason main power", evs[0]["primaryReason"] == "Main power disconnected", evs[0]["primaryReason"])
+    check("evidence file on disk", evs[0]["evidenceFile"] and (data_dir / evs[0]["evidenceFile"]).is_file(), evs[0])
+    check("evidence via API", call(f"/api/events/{evs[0]['id']}?day={day}")[0] == 200)
+    check("one A/Apm/Inactive", len(events(A, "Apm", "Inactive")) == 1)
+
+    tn_set(A)
+    apm_fresh(A)
+    wait_for("A/Tn/Active event", lambda: events(A, "Tn", "Active"))
+    wait_for("A/Apm/Active event", lambda: events(A, "Apm", "Active"))
+
+    restart()  # graceful exit + relaunch; start is NOT called again
+    body = call("/api/status")[1]
+    check("running after restart", body["running"] is True and body["counts"]["devices"] == 3, body)
+    check("events survive restart", len(call("/api/events")[1]) >= 4)
+
+    with zipfile.ZipFile(io.BytesIO(fetch_bytes(f"/api/reports/summary.xlsx?from={day}&to={day}"))) as z:
+        book, sheet = z.read("xl/workbook.xml").decode(), z.read("xl/worksheets/sheet1.xml").decode()
+    check("summary sheet name", 'name="Summary"' in book)
+    check("summary: TN went offline = 1", re.search(r"TN went offline</t></is></c><c[^>]*><is><t[^>]*>1</t>", sheet) is not None)
+    with zipfile.ZipFile(io.BytesIO(fetch_bytes(f"/api/reports/logs.zip?from={day}&to={day}"))) as z:
+        names = z.namelist()
+    jsons = [n for n in names if n.endswith(".json")]
+    total = len(call(f"/api/events?from={day}&to={day}")[1])
+    check("logs.zip has index.csv", "index.csv" in names, names)
+    check("logs.zip one json per event", len(jsons) == total, (jsons, total))
+
+    check("stop", call("/api/monitor/stop", {}, "POST")[1]["running"] is False)
+    time.sleep(2)  # a check already in flight may still land
+    size = readings_size(data_dir)
+    time.sleep(5)
+    check("no readings 5 s after stop", readings_size(data_dir) == size, (size, readings_size(data_dir)))
+
+
+def main():
+    hold, keep = "--hold" in sys.argv, "--keep" in sys.argv
+    fake = HTTPServer(("127.0.0.1", 5199), FakeApm)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    data_dir = Path(tempfile.mkdtemp(prefix="apmia-smoke-"))
+    log = (data_dir / "server.log").open("w", encoding="utf-8")
+    holder = []
+
+    def restart():
+        call("/api/app/exit", {}, "POST")
+        holder[0].wait(timeout=20)
+        (data_dir / "exit-requested").unlink(missing_ok=True)
+        holder[0] = launch(data_dir, log)
+
     try:
-        deadline = time.monotonic() + 30
-        while True:
-            if server.poll() is not None:
-                raise RuntimeError("server exited: " + (data_dir / "server.log").read_text(errors="replace"))
-            try:
-                if call("/api/health")[0] == 200:
-                    break
-            except urllib.error.URLError:
-                pass
-            if time.monotonic() > deadline:
-                raise RuntimeError("server did not start")
-            time.sleep(0.3)
+        holder.append(launch(data_dir, log))
 
         code, body = call("/api/health")
         check("health ok", code == 200 and body["status"] == "ok", body)
@@ -143,18 +281,33 @@ def main():
         check("cleanup", call("/api/storage/cleanup", {"olderThanDays": 7}, "POST")[0] == 200 and not old.exists())
         check("cleanup keeps credentials", (data_dir / "credentials.dpapi").exists())
 
+        scenario(data_dir, restart)
+
+        if hold:
+            print("SMOKE PASSED")
+            print(f"HOLD: server up at {BASE} (fakes running). Ctrl+C to stop.", flush=True)
+            try:
+                while True:
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                return
         code, _ = call("/api/app/exit", {}, "POST")
         check("exit", code == 200 and (data_dir / "exit-requested").exists())
-        server.wait(timeout=20)
+        holder[0].wait(timeout=20)
         print("SMOKE PASSED")
     finally:
-        if server.poll() is None:
+        server = holder[0] if holder else None
+        if server is not None and server.poll() is None:
             subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], check=False,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             server.wait(timeout=10)
         log.close()
         fake.shutdown()
-        shutil.rmtree(data_dir, ignore_errors=True)
+        TN_TABLE.unlink(missing_ok=True)
+        if keep:
+            print("kept", data_dir)
+        else:
+            shutil.rmtree(data_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
