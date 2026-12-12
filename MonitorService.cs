@@ -81,7 +81,9 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
         DateTimeOffset now, CancellationToken ct)
     {
         var (ev, window, from, to) = await evidence.CollectAsync(t, state, now, ct);
-        var reason = window.Ok ? ReasonEngine.Explain(ev, settings) : new ReasonResult(Reasons.NoLogs, [], []);
+        var reason = window.Ok ? ReasonEngine.Explain(ev, settings)
+            : new ReasonResult(t.Server == Server.Tn && t.To == Status.Inactive && state.Apm.Confirmed == Status.Active
+                && state.Apm.LastDataAt > t.LastDataAt ? Reasons.ForwardingToTn : Reasons.NoLogs, [], []);
         TimeSpan? duration = t.PreviousSince is { } ps ? (t.To == Status.Active ? t.ConfirmedAt : t.LastDataAt) - ps : null;
         var e = new MonitorEvent(Guid.NewGuid().ToString("N"), t.Imei, device.Vehicle, t.Server, t.To, t.LastDataAt,
             t.LastDataSource, t.DetectedAt, t.ConfirmedAt, t.PreviousSince, duration, reason.Primary, reason.Supporting, "");

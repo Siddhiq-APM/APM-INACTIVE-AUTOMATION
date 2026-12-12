@@ -25,7 +25,7 @@ static class StatusTests
         T.Null(fut.LastDataAt, "future last data");
         T.Equal(Status.Active, StatusRules.ClassifyTn(Raw("12-12-26 10:00:00"), s, now).Status, "exactly 2h");
         T.Equal(Status.Active, StatusRules.ClassifyTn(Raw("12-12-26 12:05:00"), s, now).Status, "exactly 5m ahead");
-        T.Equal(Status.Inactive, StatusRules.ClassifyApm(null, s, now), "apm null");
+        T.Equal(Status.Unknown, StatusRules.ClassifyApm(null, s, now), "apm null is unknown");
         T.Equal(Status.Active, StatusRules.ClassifyApm(now.AddHours(-1), s, now), "apm 1h");
         T.Equal(Status.Inactive, StatusRules.ClassifyApm(now.AddHours(-3), s, now), "apm 3h");
         T.Equal(Status.Unknown, StatusRules.ClassifyApm(now.AddHours(1), s, now), "apm future");

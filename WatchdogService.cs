@@ -154,6 +154,13 @@ public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, J
         catch (Exception ex) { log.LogWarning(ex, "Chrome worker {Slot} recovery failed.", slot + 1); }
     }
 
+    /// <summary>Stops the login monitor so the next tick respawns it with freshly saved credentials.</summary>
+    public void RestartLoginMonitor()
+    {
+        nextLoginStart = default;
+        try { if (loginMonitor is { HasExited: false } p) p.Kill(); } catch { } // Chrome children survive by design
+    }
+
     async Task EnsureLoginMonitorAsync(DateTimeOffset now, CancellationToken ct)
     {
         if (loginMonitor is { HasExited: false } || now < nextLoginStart) return;

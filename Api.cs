@@ -81,7 +81,8 @@ public static partial class Api
                     tnActive = states.Count(d => d.Tn.Confirmed == Status.Active), tnInactive = states.Count(d => d.Tn.Confirmed == Status.Inactive),
                     apmActive = states.Count(d => d.Apm.Confirmed == Status.Active), apmInactive = states.Count(d => d.Apm.Confirmed == Status.Inactive),
                     unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
-                    offlineToday = today.Count(e => e.Direction == Status.Inactive), onlineToday = today.Count(e => e.Direction == Status.Active)
+                    offlineToday = today.Where(e => e.Direction == Status.Inactive).Select(e => e.Imei).Distinct().Count(),
+                    onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
                 alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
@@ -141,7 +142,7 @@ public static partial class Api
             _ = int.TryParse(req.Query["page"], out var page);
             page = Math.Max(1, page);
             var s = store.Read();
-            // Today's events are read once per request (JournalStore holds its gate while scanning), not per row.
+            // Today's events are read once per request, not per row.
             var perDevice = (await TodayEvents(ct)).GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
             var rows = s.Devices.Select(d => (Device: d, State: s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei))).Where(x => filter switch
             {
@@ -228,7 +229,7 @@ public static partial class Api
 
         app.MapGet("/api/credentials", async (CredentialVault vault, CancellationToken ct) =>
             (await vault.ReadAsync(ct)).ToDictionary(x => x.Key, x => x.Value.Username));
-        app.MapPost("/api/credentials", async (CredentialRequest r, CredentialVault vault, CancellationToken ct) =>
+        app.MapPost("/api/credentials", async (CredentialRequest r, CredentialVault vault, WatchdogService watchdog, CancellationToken ct) =>
         {
             if (r.PortalId is not ("tn-suraksha" or "apmconnect") ||
                 string.IsNullOrWhiteSpace(r.Username) || r.Username.Length > 200 ||
@@ -238,10 +239,11 @@ public static partial class Api
             saved[r.PortalId] = new PortalCredential(r.Username.Trim(), r.Password);
             await vault.SaveAsync(saved, ct);
             if (r.PortalId == "apmconnect") monitor.ApmSessionError = null;
+            else watchdog.RestartLoginMonitor(); // the login monitor gets credentials only through its start environment
             return Results.Ok(new { saved = true, portalId = r.PortalId });
         });
 
-        app.MapPost("/api/credentials/test", async (PortalRequest r, ApmClient apm, ITnRunner tn, CancellationToken ct) =>
+        app.MapPost("/api/credentials/test", async (PortalRequest r, ApmClient apm, TnScheduler tn, CancellationToken ct) =>
         {
             if (r.PortalId == "apmconnect")
             {
@@ -251,8 +253,9 @@ public static partial class Api
             }
             if (r.PortalId == "tn-suraksha")
             {
-                var ok = await tn.KeepAliveAsync(0, ct);
-                return Results.Ok(new { ok, message = ok ? "TN session is alive." : "TN session is not logged in." });
+                // Reloads an idle worker only: reloading one mid-check would turn that check into a false result.
+                var ok = await tn.TestLoginAsync(ct);
+                return Results.Ok(new { ok = ok == true, message = ok is null ? "All TN workers are busy; try again in a minute." : ok.Value ? "TN session is alive." : "TN session is not logged in." });
             }
             return Bad("Unsupported portal.");
         });

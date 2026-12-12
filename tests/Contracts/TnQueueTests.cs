@@ -57,6 +57,21 @@ static class TnQueueTests
         q.Request("A", TnPriority.Confirm, now, avoidSlot: 0);
         T.Null(q.Take(0, 3, now, new[] { "A" }, none, five), "pending avoided imei not taken as rotation");
 
+        // rotation starved past 3 x minRecheck goes ahead of WasInactive, never ahead of Confirm
+        Func<string, DateTimeOffset?> ages = i => i == "B" ? now.AddMinutes(-16) : now.AddMinutes(-6);
+        q = new TnQueue();
+        q.Request("A", TnPriority.WasInactive, now);
+        T.Equal("B", q.Take(0, 2, now, imeis, ages, five)?.Imei, "overdue rotation beats P2");
+        q = new TnQueue();
+        q.Request("A", TnPriority.WasInactive, now);
+        T.Equal("A", q.Take(0, 2, now, imeis, i => now.AddMinutes(-6), five)?.Imei, "P2 first while rotation not overdue");
+        q = new TnQueue();
+        q.Request("A", TnPriority.Confirm, now);
+        T.Equal("A", q.Take(0, 2, now, imeis, ages, five)?.Imei, "confirm beats overdue rotation");
+        q = new TnQueue();
+        q.Request("A", TnPriority.ApmChanged, now);
+        T.Equal("A", q.Take(0, 2, now, imeis, ages, five)?.Imei, "apm-changed beats overdue rotation");
+
         var t = new WorkerTrust();
         T.False(t.Trusted(0, now), "untrusted initially");
         t.MarkSuccess(0, now);

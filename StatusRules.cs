@@ -33,7 +33,7 @@ public static class StatusRules
     }
 
     public static Status ClassifyApm(DateTimeOffset? latestDataAt, MonitorSettings s, DateTimeOffset now) =>
-        latestDataAt is null ? Status.Inactive : Classify(latestDataAt, s.ApmCutoffHours, now);
+        latestDataAt is null ? Status.Unknown : Classify(latestDataAt, s.ApmCutoffHours, now); // no timestamp = not found
 
     static Status Classify(DateTimeOffset? t, double cutoffHours, DateTimeOffset now)
     {

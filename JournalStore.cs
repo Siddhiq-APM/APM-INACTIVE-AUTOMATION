@@ -82,24 +82,20 @@ public sealed class JournalStore(StateStore store)
         return rows.Count > max ? rows.GetRange(rows.Count - max, max) : rows;
     }
 
-    // A crash can leave a torn last line; any line that does not parse is skipped.
-    private async Task<List<T>> ReadLinesAsync<T>(string path, CancellationToken ct)
+    // Readers never take the append gate, so a long scan cannot stall monitoring writes. A torn last line (a crash,
+    // or an append in progress) never parses, because a JSON object is only complete at its final brace: it is skipped.
+    private static async Task<List<T>> ReadLinesAsync<T>(string path, CancellationToken ct)
     {
         var rows = new List<T>();
         if (!File.Exists(path)) return rows;
-        await gate.WaitAsync(ct);
-        try
+        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(f, Encoding.UTF8);
+        while (await reader.ReadLineAsync(ct) is { } line)
         {
-            using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var reader = new StreamReader(f, Encoding.UTF8);
-            while (await reader.ReadLineAsync(ct) is { } line)
-            {
-                if (line.Length == 0) continue;
-                try { if (JsonSerializer.Deserialize<T>(line, StateStore.Json) is { } row) rows.Add(row); }
-                catch (JsonException) { }
-            }
+            if (line.Length == 0) continue;
+            try { if (JsonSerializer.Deserialize<T>(line, StateStore.Json) is { } row) rows.Add(row); }
+            catch (JsonException) { }
         }
-        finally { gate.Release(); }
         return rows;
     }
 }

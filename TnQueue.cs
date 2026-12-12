@@ -32,14 +32,17 @@ public sealed class TnQueue
                     && (aliveSlots == 1 || r.AvoidSlot != slot)
                     && (r.Priority <= TnPriority.Confirm || Old(r.Imei)))
                 .OrderBy(r => r.Priority).ThenBy(r => r.NotBefore).FirstOrDefault();
-            if (best is not null)
+            var rot = imeis.Where(i => !_inFlight.Contains(i) && !_pending.ContainsKey(i) && Old(i))
+                .OrderBy(i => lastTnCheck(i) ?? DateTimeOffset.MinValue).FirstOrDefault();
+            // A steady stream of WasInactive re-checks must not starve rotation: a device unchecked for
+            // 3 x minRecheck goes ahead of P2/P3 work (Canary, Confirm and ApmChanged still come first).
+            var overdue = rot is not null && (lastTnCheck(rot) is not { } last || now - last >= minRecheck * 3);
+            if (best is not null && !(overdue && best.Priority >= TnPriority.WasInactive))
             {
                 _pending.Remove(best.Imei);
                 _inFlight.Add(best.Imei);
                 return new TnWork(best.Imei, best.Priority, best.IsCanary);
             }
-            var rot = imeis.Where(i => !_inFlight.Contains(i) && !_pending.ContainsKey(i) && Old(i))
-                .OrderBy(i => lastTnCheck(i) ?? DateTimeOffset.MinValue).FirstOrDefault();
             if (rot is null) return null;
             _inFlight.Add(rot);
             return new TnWork(rot, TnPriority.Rotation, false);

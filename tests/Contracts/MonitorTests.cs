@@ -262,6 +262,18 @@ static class MonitorTests
             T.Equal(Reasons.NoLogs, events[0].PrimaryReason, "no logs reason");
         }
 
+        // log fetch failed, but APM is Active with data newer than TN's last data: forwarding problem
+        await using (var store = await Store(Temp(), true))
+        {
+            var m = Make(store, new TnQueue(), new FakeApm(() => throw new HttpRequestException("down")));
+            await m.OnReadingAsync(Apm(Status.Active, now.AddMinutes(-2)), default);
+            await m.OnReadingAsync(Tn(Status.Active, now.AddMinutes(-1), 0), default);
+            await m.OnReadingAsync(Tn(Status.Inactive, lastData, 0), default);
+            await m.OnReadingAsync(Tn(Status.Inactive, lastData, 1), default);
+            var events = await new JournalStore(store).ReadEventsAsync(today, today, default);
+            T.Equal(Reasons.ForwardingToTn, events.Single().PrimaryReason, "forwarding reason without logs");
+        }
+
         // only non-Unknown readings count as useful, per server
         await using (var store = await Store(Temp(), true))
         {
