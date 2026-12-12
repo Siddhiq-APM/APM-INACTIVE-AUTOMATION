@@ -47,7 +47,7 @@ Filename: "{app}\APM-IA.exe"; Description: "Launch APM Inactive Automation"; Fla
 
 [UninstallRun]
 ; Stop this install's supervisor and server (matched by install path only) before files are removed. Chrome workers are left alone.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""$a='{app}'; Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like ('*'+$a+'\Start-Supervisor.ps1*') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}; Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like ($a+'\server\*') -or $_.ExecutablePath -like ($a+'\runtime\*') -or $_.ExecutablePath -eq ($a+'\APM-IA.exe') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"""; Flags: runhidden; RunOnceId: "StopApmIa"
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""$a='{app}'; Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like ('*'+$a+'\Start-Supervisor.ps1*') } | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -like ($a+'\server\*') -or $_.ExecutablePath -like ($a+'\runtime\*') -or $_.ExecutablePath -eq ($a+'\APM-IA.exe') } | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"""; Flags: runhidden; RunOnceId: "StopApmIa"
 
 [Code]
 // Same file the app's own "start with Windows" setting writes (AutoStart.cs), so the toggle and installer agree.
