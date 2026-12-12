@@ -72,6 +72,14 @@ static class TnQueueTests
         q.Request("A", TnPriority.ApmChanged, now);
         T.Equal("A", q.Take(0, 2, now, imeis, ages, five)?.Imei, "apm-changed beats overdue rotation");
 
+        // fleet-size steady state: every device overdue; a WasInactive device that is the oldest
+        // must still be checked (rotation picks it and consumes its pending request)
+        Func<string, DateTimeOffset?> fleet = i => i == "A" ? now.AddMinutes(-30) : now.AddMinutes(-20);
+        q = new TnQueue();
+        q.Request("A", TnPriority.WasInactive, now);
+        T.Equal("A", q.Take(0, 2, now, imeis, fleet, five)?.Imei, "overdue rotation still reaches P2-pending device");
+        T.Equal(0, q.Pending().Count, "rotation take consumes the P2 request");
+
         var t = new WorkerTrust();
         T.False(t.Trusted(0, now), "untrusted initially");
         t.MarkSuccess(0, now);
