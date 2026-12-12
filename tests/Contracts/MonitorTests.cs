@@ -1,4 +1,5 @@
 using ApmIa;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 static class MonitorTests
@@ -10,6 +11,15 @@ static class MonitorTests
         public Task<ApmResult> GetAsync(string imei, DateTimeOffset from, DateTimeOffset to, bool includeLogs, CancellationToken ct)
             => Task.FromResult(result());
     }
+
+    sealed class FakeRunner(Func<string, int, TnRaw> check) : ITnRunner
+    {
+        public Task<TnRaw> CheckAsync(string imei, int slot, CancellationToken ct) => Task.FromResult(check(imei, slot));
+        public Task<bool> KeepAliveAsync(int slot, CancellationToken ct) => Task.FromResult(true);
+    }
+
+    static TnRaw Popup(string imei, string? lastSeen = null) =>
+        new(imei, true, false, false, "No data received", lastSeen, null, null, null, 1);
 
     static string Temp() => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".artifacts", "monitor-" + Guid.NewGuid().ToString("N")));
 
@@ -30,7 +40,69 @@ static class MonitorTests
     static Reading Apm(Status st, DateTimeOffset? lastData) =>
         new(Imei, Server.Apm, st, lastData, DateTimeOffset.UtcNow, null, false, null, null);
 
-    public static void Run() => RunAsync().GetAwaiter().GetResult();
+    public static void Run() { RunAsync().GetAwaiter().GetResult(); SchedulerAsync().GetAwaiter().GetResult(); }
+
+    static async Task SchedulerAsync()
+    {
+        const string Other = "861329084271503";
+        var now = DateTimeOffset.UtcNow;
+
+        // busy slots stay counted alive however long their check takes (Critical 1)
+        var ticks = new long[10];
+        var busy = new bool[10];
+        busy[0] = busy[1] = busy[2] = true;
+        ticks[3] = now.AddSeconds(-10).UtcTicks;
+        ticks[4] = now.AddSeconds(-90).UtcTicks;
+        T.Equal(4, TnScheduler.AliveSlots(ticks, busy, now), "busy slots counted alive");
+        T.Equal(1, TnScheduler.AliveSlots(new long[10], new bool[10], now), "never below one");
+
+        // (a) untrusted slot, popup even with a stale time, no canary: withheld, confirm re-requested
+        await using (var store = await Store(Temp(), true))
+        {
+            var q = new TnQueue();
+            var trust = new WorkerTrust();
+            var m = Make(store, q, new FakeApm(() => new(true, 200, null, null, [])));
+            await m.OnReadingAsync(Tn(Status.Active, now.AddMinutes(-1), 0), default);
+            var sched = new TnScheduler(m, store, new JournalStore(store), q, trust,
+                new FakeRunner((i, _) => Popup(i, now.AddHours(-5).ToOffset(TimeSpan.FromHours(5.5)).ToString("dd-MM-yy HH:mm:ss"))),
+                Options.Create(new MonitorOptions()), NullLogger<TnScheduler>.Instance);
+            q.Request(Imei, TnPriority.Confirm, now);
+            T.True(await sched.RunOneAsync(0, default), "work taken");
+            var tn = store.Read().Status[Imei].Tn;
+            T.Equal(Status.Active, tn.LastReading, "popup not reported");
+            T.False(tn.Suspected, "not suspected");
+            T.False((await new JournalStore(store).RecentReadingsAsync(Imei, 10, default)).Any(r => r.Status == Status.Inactive), "no inactive journaled");
+            T.True(q.Pending().Contains((Imei, TnPriority.Confirm)), "confirm re-requested");
+            T.False(trust.Trusted(0, DateTimeOffset.UtcNow), "popup never marks success");
+        }
+
+        // (b) canary also shows the popup: slot broken, session error, canary reading recorded as Unknown
+        await using (var store = await Store(Temp(), true))
+        {
+            await store.UpdateAsync(s => { s.Devices.Add(new Device(Other, "TN02", now)); return 0; }, true, default);
+            var q = new TnQueue();
+            var trust = new WorkerTrust();
+            var m = Make(store, q, new FakeApm(() => new(true, 200, null, null, [])));
+            await m.OnReadingAsync(Tn(Status.Active, now.AddMinutes(-1), 0), default);
+            await m.OnReadingAsync(new Reading(Other, Server.Tn, Status.Active, now.AddMinutes(-1), now, 0, false, null, null), default);
+            var checkedImeis = new List<string>();
+            var sched = new TnScheduler(m, store, new JournalStore(store), q, trust,
+                new FakeRunner((i, _) => { checkedImeis.Add(i); return Popup(i); }),
+                Options.Create(new MonitorOptions()), NullLogger<TnScheduler>.Instance);
+            q.Request(Imei, TnPriority.Confirm, now);
+            T.True(await sched.RunOneAsync(3, default), "work taken");
+            T.Equal(Other, checkedImeis.Last(), "canary checked on the same slot");
+            T.True(trust.Broken(3), "slot broken");
+            T.True(m.TnSessionError?.Contains("worker 4") == true, "session error names worker");
+            var canary = (await new JournalStore(store).RecentReadingsAsync(Other, 10, default)).Last();
+            T.Equal(Status.Unknown, canary.Status, "canary reading unknown");
+            T.Equal(Status.Active, store.Read().Status[Other].Tn.Confirmed, "canary still active");
+            T.False(store.Read().Status[Other].Tn.Suspected, "canary not suspected");
+            T.Equal(Status.Active, store.Read().Status[Imei].Tn.LastReading, "original not reported");
+            T.True(q.Pending().Contains((Imei, TnPriority.Confirm)), "original confirm re-requested");
+        }
+    }
+
 
     static async Task RunAsync()
     {

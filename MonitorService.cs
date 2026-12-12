@@ -80,13 +80,22 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
         TnRaw? tnReading = null;
         if (r.Server == Server.Tn && r.Raw is not null)
             try { tnReading = JsonSerializer.Deserialize<TnRaw>(r.Raw, Web); } catch (JsonException) { }
-        var file = await journal.WriteEvidenceAsync(e, new
+        try
         {
-            @event = e, tnReading,
-            apmWindow = new { from, to, ok = window.Ok, error = window.Error, rowCount = window.Logs.Count },
-            packets = ev.Before.Concat(ev.After), reason
-        }, CancellationToken.None);
-        e = e with { EvidenceFile = file };
+            var file = await journal.WriteEvidenceAsync(e, new
+            {
+                @event = e, tnReading,
+                apmWindow = new { from, to, ok = window.Ok, error = window.Error, rowCount = window.Logs.Count },
+                packets = ev.Before.Concat(ev.After), reason
+            }, CancellationToken.None);
+            e = e with { EvidenceFile = file };
+        }
+        // The event matters more than its evidence: record it with an empty EvidenceFile.
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException)
+        {
+            log?.LogError(x, "Evidence file write failed; event recorded without evidence.");
+            if (log is null) Console.Error.WriteLine("Evidence file write failed: " + x.Message);
+        }
         await journal.AppendEventAsync(e, CancellationToken.None);
         try { EventRaised?.Invoke(e); }
         catch (Exception x) { log?.LogError(x, "Event subscriber failed."); }
