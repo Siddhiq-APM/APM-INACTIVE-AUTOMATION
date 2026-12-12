@@ -2,4 +2,5 @@
 StoreTests.Run();
 ImportTests.Run();
 StatusTests.Run();
+TransitionTests.Run();
 Console.WriteLine("ALL PASSED");
