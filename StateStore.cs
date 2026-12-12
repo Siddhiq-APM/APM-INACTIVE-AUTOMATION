@@ -1,0 +1,91 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.Options;
+
+namespace ApmIa;
+
+/// <summary>Single-process JSON state with copy-on-write snapshots and atomic saves.</summary>
+public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnvironment environment) : IAsyncDisposable
+{
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+    private readonly SemaphoreSlim gate = new(1, 1);
+    private AppState state = new();
+    private volatile bool dirty, disposed;
+    private Timer? timer;
+    public string DirectoryPath { get; } = Path.GetFullPath(options.Value.DataDirectory, environment.ContentRootPath);
+    private string FilePath => Path.Combine(DirectoryPath, "state.json");
+
+    public async Task InitializeAsync(CancellationToken ct)
+    {
+        Directory.CreateDirectory(DirectoryPath);
+        if (File.Exists(FilePath))
+        {
+            await using var file = File.OpenRead(FilePath);
+            state = await JsonSerializer.DeserializeAsync<AppState>(file, Json, ct)
+                ?? throw new InvalidDataException("The application state file is empty.");
+        }
+    }
+
+    /// <summary>Published snapshots are never mutated; callers must treat the result as read-only.</summary>
+    public AppState Read() => state;
+
+    public async Task<T> UpdateAsync<T>(Func<AppState, T> action, bool flushNow, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            var next = new AppState
+            {
+                Devices = [.. state.Devices], Status = new(state.Status), Settings = state.Settings,
+                Running = state.Running, RunningSince = state.RunningSince
+            };
+            var result = action(next);
+            state = next;
+            if (flushNow) await SaveAsync(ct);
+            else
+            {
+                dirty = true;
+                timer ??= new Timer(_ => _ = TimerFlushAsync(), null, Timeout.Infinite, Timeout.Infinite);
+                timer.Change(2000, Timeout.Infinite);
+            }
+            return result;
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task FlushAsync(CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try { await SaveAsync(ct); } finally { gate.Release(); }
+    }
+
+    // ponytail: debounced saves. A crash in the <=2 s window can lose status updates but never events.
+    private async Task TimerFlushAsync()
+    {
+        if (disposed) return;
+        try { await FlushAsync(CancellationToken.None); } catch { /* retried by the next update or at dispose */ }
+    }
+
+    private async Task SaveAsync(CancellationToken ct)
+    {
+        dirty = false;
+        Directory.CreateDirectory(DirectoryPath);
+        var temporary = FilePath + ".tmp";
+        await using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
+            65536, FileOptions.Asynchronous | FileOptions.WriteThrough))
+        {
+            await JsonSerializer.SerializeAsync(file, state, Json, ct);
+            await file.FlushAsync(ct);
+        }
+        File.Move(temporary, FilePath, true);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (disposed) return;
+        disposed = true;
+        if (timer is not null) await timer.DisposeAsync();
+        if (dirty) await FlushAsync(CancellationToken.None);
+    }
+}

@@ -1,0 +1,37 @@
+namespace ApmIa;
+
+public enum Server { Tn, Apm }
+public enum Status { Unknown, Active, Inactive }
+public sealed record Device(string Imei, string Vehicle, DateTimeOffset AddedAt);
+public sealed record ServerState(Status Confirmed, DateTimeOffset? Since, DateTimeOffset? LastDataAt,
+    DateTimeOffset? LastCheckedAt, Status LastReading, bool Suspected, int? SuspectSlot, DateTimeOffset? SuspectedAt)
+{ public static ServerState New() => new(Status.Unknown, null, null, null, Status.Unknown, false, null, null); }
+public sealed record DeviceState(string Imei, ServerState Tn, ServerState Apm)
+{ public static DeviceState New(string imei) => new(imei, ServerState.New(), ServerState.New()); }
+public sealed record Reading(string Imei, Server Server, Status Status, DateTimeOffset? LastDataAt,
+    DateTimeOffset CheckedAt, int? WorkerSlot, bool Popup, string? Error, string? Raw);
+public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffHours = 2,
+    int ApmIntervalSeconds = 300, int TnMinRecheckSeconds = 300, int ConfirmDelaySeconds = 120,
+    int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true);
+public sealed record Transition(string Imei, Server Server, Status To, DateTimeOffset LastDataAt,
+    string LastDataSource /* "tn" | "apm" | "detected" */, DateTimeOffset DetectedAt,
+    DateTimeOffset ConfirmedAt, DateTimeOffset? PreviousSince);
+public sealed record ReasonResult(string Primary, string[] Supporting, string[] EvidenceLines);
+public sealed record MonitorEvent(string Id, string Imei, string Vehicle, Server Server, Status Direction,
+    DateTimeOffset LastDataAt, string LastDataSource, DateTimeOffset DetectedAt, DateTimeOffset ConfirmedAt,
+    DateTimeOffset? PreviousStatusSince, TimeSpan? DurationOfPreviousState, string PrimaryReason,
+    string[] SupportingReasons, string EvidenceFile);
+public sealed class AppState
+{
+    public List<Device> Devices { get; set; } = [];
+    public Dictionary<string, DeviceState> Status { get; set; } = [];
+    public MonitorSettings Settings { get; set; } = new();
+    public bool Running { get; set; }
+    public DateTimeOffset? RunningSince { get; set; }
+}
+public sealed record Result<T>(T? Value, string? Error)
+{
+    public bool IsSuccess => Error is null;
+    public static Result<T> Ok(T value) => new(value, null);
+    public static Result<T> Fail(string error) => new(default, error);
+}

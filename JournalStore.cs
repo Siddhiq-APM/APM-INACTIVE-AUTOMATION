@@ -1,0 +1,93 @@
+using System.Text;
+using System.Text.Json;
+
+namespace ApmIa;
+
+/// <summary>Append-only JSONL journals (events, readings) plus per-event evidence files, bucketed by IST day.</summary>
+public sealed class JournalStore(StateStore store)
+{
+    private static readonly TimeSpan Ist = TimeSpan.FromHours(5.5);
+    private static readonly JsonSerializerOptions Compact = new(StateStore.Json) { WriteIndented = false };
+    private readonly SemaphoreSlim gate = new(1, 1);
+
+    public static DateOnly IstDay(DateTimeOffset t) => DateOnly.FromDateTime(t.ToOffset(Ist).DateTime);
+    private static string Day(DateOnly d) => d.ToString("yyyy-MM-dd");
+    private string Dir(string name) => Path.Combine(store.DirectoryPath, name);
+
+    public Task AppendReadingAsync(Reading r, CancellationToken ct) =>
+        AppendAsync(Path.Combine(Dir("readings"), Day(IstDay(r.CheckedAt)) + ".jsonl"), r, ct);
+
+    public Task AppendEventAsync(MonitorEvent e, CancellationToken ct) =>
+        AppendAsync(Path.Combine(Dir("events"), Day(IstDay(e.ConfirmedAt)) + ".jsonl"), e, ct);
+
+    private async Task AppendAsync(string path, object row, CancellationToken ct)
+    {
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(row, row.GetType(), Compact) + "\n");
+        await gate.WaitAsync(ct);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await using var f = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+            await f.WriteAsync(bytes, ct);
+            f.Flush(true);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<string> WriteEvidenceAsync(MonitorEvent e, object evidence, CancellationToken ct)
+    {
+        var rel = $"logs/{Day(IstDay(e.ConfirmedAt))}/{e.Imei}/{e.Id}.json";
+        var full = Path.Combine(store.DirectoryPath, rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        await File.WriteAllTextAsync(full, JsonSerializer.Serialize(evidence, StateStore.Json), ct);
+        return rel;
+    }
+
+    public async Task<JsonDocument?> ReadEvidenceAsync(string relativePath, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
+            relativePath.Contains("..") || !relativePath.Replace('\\', '/').StartsWith("logs/")) return null;
+        var full = Path.Combine(store.DirectoryPath, relativePath);
+        if (!File.Exists(full)) return null;
+        await using var f = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return await JsonDocument.ParseAsync(f, cancellationToken: ct);
+    }
+
+    public async Task<List<MonitorEvent>> ReadEventsAsync(DateOnly fromIst, DateOnly toIst, CancellationToken ct)
+    {
+        var all = new List<MonitorEvent>();
+        for (var d = fromIst; d <= toIst; d = d.AddDays(1))
+            all.AddRange(await ReadLinesAsync<MonitorEvent>(Path.Combine(Dir("events"), Day(d) + ".jsonl"), ct));
+        return all;
+    }
+
+    public async Task<List<Reading>> RecentReadingsAsync(string imei, int max, CancellationToken ct)
+    {
+        var today = IstDay(DateTimeOffset.UtcNow);
+        var rows = new List<Reading>();
+        foreach (var d in new[] { today.AddDays(-1), today })
+            rows.AddRange((await ReadLinesAsync<Reading>(Path.Combine(Dir("readings"), Day(d) + ".jsonl"), ct)).Where(r => r.Imei == imei));
+        return rows.Count > max ? rows.GetRange(rows.Count - max, max) : rows;
+    }
+
+    // A crash can leave a torn last line; any line that does not parse is skipped.
+    private async Task<List<T>> ReadLinesAsync<T>(string path, CancellationToken ct)
+    {
+        var rows = new List<T>();
+        if (!File.Exists(path)) return rows;
+        await gate.WaitAsync(ct);
+        try
+        {
+            using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(f, Encoding.UTF8);
+            while (await reader.ReadLineAsync(ct) is { } line)
+            {
+                if (line.Length == 0) continue;
+                try { if (JsonSerializer.Deserialize<T>(line, StateStore.Json) is { } row) rows.Add(row); }
+                catch (JsonException) { }
+            }
+        }
+        finally { gate.Release(); }
+        return rows;
+    }
+}

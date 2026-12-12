@@ -16,7 +16,9 @@ builder.WebHost.ConfigureKestrel(server =>
     server.Limits.MaxRequestBodySize = 2_500_000;
 });
 builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
+builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
 var app = builder.Build();
+await app.Services.GetRequiredService<StateStore>().InitializeAsync(CancellationToken.None);
 app.Use(async (context, next) =>
 {
     context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
