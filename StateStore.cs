@@ -41,7 +41,7 @@ public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnviron
             var next = new AppState
             {
                 Devices = [.. state.Devices], Status = new(state.Status), Settings = state.Settings,
-                Running = state.Running, RunningSince = state.RunningSince
+                Info = new(state.Info), Running = state.Running, RunningSince = state.RunningSince
             };
             var result = action(next);
             state = next;

@@ -56,5 +56,18 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
         await sink.OnReadingAsync(r.Ok
             ? new Reading(imei, Server.Apm, StatusRules.ClassifyApm(r.LatestDataAt, settings, checkedAt), r.LatestDataAt, checkedAt, null, false, null, null)
             : new Reading(imei, Server.Apm, Status.Unknown, null, checkedAt, null, false, r.Error, null), ct);
+        if (r.Ok && r.LatestDataAt is { } latest) await RefreshInfo(imei, latest, ct);
+    }
+
+    // The routine poll carries no packets. Fetch the window around the last packet only when the stored
+    // details are missing or 10+ min behind it: once per inactive device, about every 10 min per active one.
+    async Task RefreshInfo(string imei, DateTimeOffset latest, CancellationToken ct)
+    {
+        if (store.Read().Info.GetValueOrDefault(imei) is { } have && have.At >= latest.AddMinutes(-10)) return;
+        var r = await client.GetAsync(imei, latest.AddMinutes(-10), latest.AddMinutes(1), true, ct);
+        if (!r.Ok) return;
+        var info = r.Logs.Select(l => Ais140.Info(l.LogAt, l.Data)).FirstOrDefault(i => i is not null); // logs are newest first
+        if (info is null) return;
+        await store.UpdateAsync(s => { if (s.Devices.Any(d => d.Imei == imei)) s.Info[imei] = info; return 0; }, false, ct);
     }
 }

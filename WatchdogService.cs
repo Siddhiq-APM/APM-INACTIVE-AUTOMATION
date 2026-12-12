@@ -91,13 +91,14 @@ public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, J
             for (var s = 0; s < Slots; s++)
             {
                 if (up[s]) { seen[s] = true; misses[s] = 0; continue; }
-                if (!seen[s] || ++misses[s] < 3 || now < retryAfter[s] || recoveries[s] is { IsCompleted: false }) continue;
+                if (!running || !seen[s] || ++misses[s] < 3 || now < retryAfter[s] || recoveries[s] is { IsCompleted: false }) continue;
                 retryAfter[s] = now.AddMinutes(2);
                 recoveries[s] = RecoverAsync(s, ct);
             }
             var net = await Task.WhenAll(new[] { "https://stavlts.tn.gov.in/", ApmBase(o.ApmApiUrl) }.Select(u => Reachable(u, ct, false)));
             network = net.All(x => !x);
-            await EnsureLoginMonitorAsync(now, ct);
+            // Chrome opens only once monitoring is started (or via Settings > Open Chrome login), never on app startup.
+            if (running) await EnsureLoginMonitorAsync(now, ct);
             await ClearSessionIfLoggedInAsync(ct);
         }
         var dims = await Reachable("http://127.0.0.1:5187/api/health", ct, true);

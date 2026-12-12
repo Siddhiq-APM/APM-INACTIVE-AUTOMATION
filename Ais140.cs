@@ -46,6 +46,18 @@ public static class Ais140
             Num(28) is { } g ? (int)g : null, tamper.Length == 0 ? null : tamper);
     }
 
+    /// <summary>AIS-140 PVT: [2] firmware, [21] network operator, [24] main volts, [25] internal battery volts, [28] GSM CSQ.
+    /// Some firmware shifts the operator one field right, so the first non-numeric of [21]/[22] is taken.</summary>
+    public static DeviceInfo? Info(DateTimeOffset logAt, string packet)
+    {
+        var v = (packet ?? "").Trim().TrimEnd('\\').TrimEnd('*').Split(',');
+        if (v.Length < 29 || !v[0].Trim().Equals("$PVT", StringComparison.OrdinalIgnoreCase)) return null;
+        double? Num(int i) => double.TryParse(v[i].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
+        string? Text(int i) => v[i].Trim() is { Length: > 0 } t ? t : null;
+        var sim = new[] { 21, 22 }.Select(Text).FirstOrDefault(t => t is not null && !double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out _));
+        return new DeviceInfo(logAt, Num(28) is { } g ? (int)g : null, Num(24), Num(25), sim, Text(2));
+    }
+
     public static string[] AlertIds(string raw)
     {
         raw ??= "";

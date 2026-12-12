@@ -4,6 +4,12 @@ static class ApmTests
 {
     public static void Run()
     {
+        var at = DateTimeOffset.Parse("2026-12-12T10:00:00Z");
+        var info = Ais140.Info(at, ReasonTests.Pvt(battery: "3.9", gsm: "22"));
+        T.NotNull(info, "pvt info parsed");
+        T.Equal(22, info!.Csq, "csq"); T.Equal(12.4, info.MainVolts, "main volts"); T.Equal(3.9, info.BatteryVolts, "battery volts");
+        T.Equal("Airtel", info.Sim, "sim"); T.Equal("V1.0", info.Firmware, "firmware");
+        T.Null(Ais140.Info(at, "$HEL,APMG,1.6.4,861329084301192,079"), "non-pvt ignored");
         var sample = """
         {"success":true,"logs":[{"logAt":"2026-12-12T05:00:00Z","data":"a"},{"logAt":"2026-12-12T05:30:00Z","data":"b"}],
          "device":{"lastData":"0001-01-01T00:00:00"},"item1":{"deviceTime":"2026-12-12T05:20:00Z"}}

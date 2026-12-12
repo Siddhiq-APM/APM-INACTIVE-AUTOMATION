@@ -2,7 +2,7 @@
 // APM Inactive Automation dashboard. No inline scripts/styles (CSP script-src 'self').
 const $ = id => document.getElementById(id);
 const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const date = x => { if (!x || String(x).startsWith('0001-01-01')) return 'Not available'; const d = new Date(x); return Number.isNaN(d.getTime()) ? 'Not available' : new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(d); };
+const date = x => { if (!x || String(x).startsWith('0001-01-01')) return 'Not available'; const d = new Date(x); return Number.isNaN(d.getTime()) ? 'Not available' : new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(d) + ' IST'; };
 const istDay = x => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(x));
 const badge = (x, t = 'neutral') => '<span class="pill ' + t + '">' + esc(x) + '</span>';
 const stBadge = s => badge(s || 'Unknown', s === 'Active' ? 'low' : s === 'Inactive' ? 'high' : 'neutral');
@@ -43,6 +43,7 @@ function evRow(e, pinned) {
   return '<div class="ev ' + evClass(e) + '"><div class="ev-main"><b>' + esc(date(e.confirmedAt)) + '</b> · <span class="mono">' + esc(e.imei) + '</span> ' + esc(e.vehicle) +
     ' · <b>' + esc(SRV[e.server] || e.server) + ' → ' + esc(String(e.direction).toUpperCase()) + '</b>' + (pinned ? '<span class="pin">PINNED</span>' : '') +
     ' · last data ' + esc(date(e.lastDataAt)) + est + off +
+    (e.now ? '<span class="ev-likely">Now: TN ' + esc(e.now.tn.confirmed) + ' (last data ' + esc(date(e.now.tn.lastDataAt)) + ') · APM ' + esc(e.now.apm.confirmed) + ' (last data ' + esc(date(e.now.apm.lastDataAt)) + ')</span>' : '') +
     '<span class="ev-likely">Likely: ' + esc(likely || 'Unknown') + '</span></div>' +
     '<button class="button secondary" data-action="logs" data-imei="' + esc(e.imei) + '" data-id="' + esc(e.id) + '">View logs</button></div>';
 }
@@ -61,14 +62,14 @@ function renderMonitor() {
   const list = events.filter(e => evFilter === 'all' || e.server === evFilter);
   const pinned = list.filter(e => e.server === 'Tn' && e.direction === 'Inactive' && new Date(e.confirmedAt).getTime() > hourAgo);
   const rest = list.filter(e => !pinned.includes(e));
-  const rows = [...pinned.map(e => evRow(e, true)), ...rest.map(e => evRow(e, false))].slice(0, 100).join('') || '<div class="empty"><p>No events yet today.</p></div>';
+  const rows = [...pinned.map(e => evRow(e, true)), ...rest.map(e => evRow(e, false))].slice(0, 100).join('') || '<div class="empty"><p>No status changes yet today. An event appears here when a device changes between active and inactive after its first check' + (running ? '' : ' (monitoring is stopped)') + '. To see devices that are inactive now, click the TN inactive or APM inactive tile.</p></div>';
   $('content').innerHTML =
     '<div class="page-head"><div><div class="eyebrow">LIVE MONITOR</div><h1>APM Inactive Automation</h1></div>' +
     '<button id="monitor-toggle" class="button monitor-btn ' + (running ? 'danger' : '') + '" data-action="toggle">' + (running ? '■ STOP MONITORING' : '▶ START MONITORING') + '</button></div>' +
     '<p class="statusline"><span class="dot ' + (running ? 'on' : '') + '"></span>' + (running ? 'Running since ' + esc(date(s.runningSince)) : 'Stopped') +
     ' · TN rotation ' + s.tnRotationMinutes + ' min · APM every ' + Math.round(ap.apmIntervalSeconds / 60 * 10) / 10 + ' min<br>Chrome ' + s.workers.alive + '/' + s.workers.configured +
     ' · TN session ' + (s.tnSession.ok ? '✓' : '✗') + ' · APM session ' + (s.apmSession.ok ? '✓' : '✗') + '</p>' + alerts +
-    '<div class="tiles">' + tile('Devices', c.devices, '') + tile('TN active', c.tnActive, '') + tile('TN inactive', c.tnInactive, 'tn-inactive', 't-red') +
+    '<div class="tiles">' + tile('Devices', c.devices, '') + tile('TN active', c.tnActive, 'tn-active') + tile('TN inactive', c.tnInactive, 'tn-inactive', 't-red') +
     tile('APM active', c.apmActive, '') + tile('APM inactive', c.apmInactive, 'apm-inactive', 't-amber') + tile('Unknown (either server)', c.unknown, '', 't-blue') +
     tile('Went offline today', c.offlineToday, '', 't-red') + tile('Came online today', c.onlineToday, '') + '</div>' +
     '<div class="card"><div class="card-head"><h2>Live events</h2><select id="ev-filter" aria-label="Filter events"><option value="all">All</option><option value="Tn">TN</option><option value="Apm">APM</option></select></div><div class="feed">' + rows + '</div></div>';
@@ -90,8 +91,9 @@ document.addEventListener('click', unlockAudio, { once: true });
 document.addEventListener('keydown', unlockAudio, { once: true });
 function addEvents(list, announce) {
   const seen = new Set(events.map(e => e.id)), fresh = list.filter(e => !seen.has(e.id));
+  // The full list is re-read every poll so each event's "Now" state stays current.
+  events = list.slice().sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt)).slice(0, 100);
   if (!fresh.length) return;
-  events = [...fresh, ...events].sort((a, b) => b.confirmedAt.localeCompare(a.confirmedAt)).slice(0, 100);
   newest = events[0].confirmedAt;
   if (announce) {
     const tnOff = fresh.filter(e => e.server === 'Tn' && e.direction === 'Inactive');
@@ -101,7 +103,7 @@ function addEvents(list, announce) {
 async function poll(first) {
   try {
     status = await api('/api/status');
-    const evs = first || !newest ? await api('/api/events') : await api('/api/events?since=' + encodeURIComponent(newest));
+    const evs = await api('/api/events');
     addEvents(evs, initialLoaded); initialLoaded = true;
     $('connection').textContent = 'Chrome ' + status.workers.alive + '/' + status.workers.configured + (status.running ? ' · monitoring' : ' · stopped');
     $('connection').className = 'connection' + (status.workers.alive < status.workers.configured ? ' offline' : '');
@@ -115,12 +117,19 @@ window.addEventListener('focus', () => poll());
 function renderDevices() {
   $('content').innerHTML =
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1></div><button class="button" data-action="import">Upload IMEIs</button></div>' +
-    '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="mismatch">TN ≠ APM</option><option value="suspected">Suspected</option></select>' +
+    '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-active">TN active</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="mismatch">TN ≠ APM</option><option value="suspected">Suspected</option></select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"></div>' +
-    '<div class="table-wrap"><table><thead><tr><th>IMEI / vehicle</th><th>TN status</th><th>TN last data</th><th>APM status</th><th>APM last data</th><th>Last TN check</th><th>Events today</th><th></th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
+    '<div class="table-wrap"><table><thead><tr><th>IMEI / vehicle</th><th>TN status</th><th>TN last data</th><th>APM status</th><th>APM last data</th><th>CSQ</th><th>Main batt</th><th>Int batt</th><th>SIM</th><th>Firmware</th><th>Last TN check</th><th>Events today</th><th></th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
     '<div class="page-footer"><span id="dev-count"></span><span class="actions"><button class="button secondary" data-action="prev">Previous</button><button class="button secondary" data-action="next">Next</button></span></div></div>';
   $('dev-filter').value = devFilter; $('dev-q').value = devQ;
   loadDevices();
+}
+// APM packet details; the title shows when they were reported.
+function infoCells(i) {
+  if (!i) return '<td colspan="5"><small>Waiting for APM packet</small></td>';
+  const n = (v, u = '') => v === null || v === undefined ? '—' : esc(String(v)) + u;
+  const t = ' title="Reported ' + esc(date(i.at)) + '"';
+  return '<td' + t + '>' + n(i.csq) + '</td><td' + t + '>' + n(i.mainVolts, ' V') + '</td><td' + t + '>' + n(i.batteryVolts, ' V') + '</td><td' + t + '>' + n(i.sim) + '</td><td' + t + '>' + n(i.firmware) + '</td>';
 }
 async function loadDevices() {
   try {
@@ -129,9 +138,9 @@ async function loadDevices() {
     $('dev-body').innerHTML = d.rows.map(r => '<tr><td><span class="imei">' + esc(r.imei) + '</span><small>' + esc(r.vehicle) + '</small></td>' +
       '<td>' + stBadge(r.tn.confirmed) + (r.tn.suspected ? ' ' + badge('suspected', 'review') : '') + since(r.tn) + '</td><td>' + esc(date(r.tn.lastDataAt)) + '</td>' +
       '<td>' + stBadge(r.apm.confirmed) + (r.apm.suspected ? ' ' + badge('suspected', 'review') : '') + since(r.apm) + '</td><td>' + esc(date(r.apm.lastDataAt)) + '</td>' +
-      '<td>' + esc(date(r.tn.lastCheckedAt)) + '</td><td>' + r.eventsToday + '</td>' +
+      infoCells(r.info) + '<td>' + esc(date(r.tn.lastCheckedAt)) + '</td><td>' + r.eventsToday + '</td>' +
       '<td><button class="button secondary" data-action="details" data-imei="' + esc(r.imei) + '">Details</button><button class="button danger" data-action="remove" data-imei="' + esc(r.imei) + '">Remove</button></td></tr>').join('') ||
-      '<tr><td colspan="8"><div class="empty"><p>No devices match.</p></div></td></tr>';
+      '<tr><td colspan="13"><div class="empty"><p>No devices match.</p></div></td></tr>';
     devTotal = d.total; const pages = Math.max(1, Math.ceil(d.total / 25));
     $('dev-count').textContent = d.total + ' device(s) · page ' + d.page + ' of ' + pages;
   } catch (x) { toast(x.message, true); }

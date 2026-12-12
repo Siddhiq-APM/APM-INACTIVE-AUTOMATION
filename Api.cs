@@ -131,7 +131,7 @@ public static partial class Api
         app.MapDelete("/api/devices/{imei}", async (string imei, CancellationToken ct) =>
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
-            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
+            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
             return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
         });
 
@@ -147,6 +147,7 @@ public static partial class Api
             var rows = s.Devices.Select(d => (Device: d, State: s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei))).Where(x => filter switch
             {
                 "tn-inactive" => x.State.Tn.Confirmed == Status.Inactive,
+                "tn-active" => x.State.Tn.Confirmed == Status.Active,
                 "apm-inactive" => x.State.Apm.Confirmed == Status.Inactive,
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
@@ -156,7 +157,7 @@ public static partial class Api
             {
                 total = rows.Count, page,
                 rows = rows.Skip((page - 1) * PageSize).Take(PageSize).Select(x => new
-                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei) })
+                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Info.GetValueOrDefault(x.Device.Imei) })
             };
         });
 
@@ -172,7 +173,7 @@ public static partial class Api
             return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings });
         });
 
-        app.MapGet("/api/events", async (HttpRequest req, CancellationToken ct) =>
+        app.MapGet("/api/events", async (HttpRequest req, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>
         {
             var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
             DateOnly from = today, to = today;
@@ -189,8 +190,15 @@ public static partial class Api
             if (req.Query["since"].ToString() is { Length: > 0 } sinceText)
             { if (!DateTimeOffset.TryParse(sinceText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t)) return Bad("since must be an ISO time."); since = t; }
             var events = await journal.ReadEventsAsync(from, to, ct);
+            // Each event also carries the device's current TN and APM state, so the feed answers "what does the other server say now?".
+            var status = store.Read().Status;
             return Results.Ok(events.Where(e => (server is null || e.Server == server) && (direction is null || e.Direction == direction) && (since is null || e.ConfirmedAt > since))
-                .OrderByDescending(e => e.ConfirmedAt).Take(MaxEvents));
+                .OrderByDescending(e => e.ConfirmedAt).Take(MaxEvents).Select(e =>
+                {
+                    var node = System.Text.Json.JsonSerializer.SerializeToNode(e, json.Value.SerializerOptions)!.AsObject();
+                    node["now"] = System.Text.Json.JsonSerializer.SerializeToNode(status.GetValueOrDefault(e.Imei) ?? DeviceState.New(e.Imei), json.Value.SerializerOptions);
+                    return node;
+                }));
         });
 
         app.MapGet("/api/events/{id}", async (string id, HttpRequest req, CancellationToken ct) =>
