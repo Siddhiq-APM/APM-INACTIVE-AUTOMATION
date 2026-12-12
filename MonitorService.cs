@@ -13,6 +13,10 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
     public string? ApmSessionError { get; set; }
     public string? TnSessionError { get; set; }
     public DateTimeOffset? LastReadingAt { get; private set; }
+    /// <summary>Last non-Unknown reading per server: Unknown readings (failed checks) prove nothing is being monitored.</summary>
+    public DateTimeOffset? LastUsefulTnAt { get; private set; }
+    public DateTimeOffset? LastUsefulApmAt { get; private set; }
+    public int DeviceCount => store.Read().Devices.Count;
     public event Action<MonitorEvent>? EventRaised;
 
     public async Task StartAsync(CancellationToken ct)
@@ -43,6 +47,10 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
     {
         await journal.AppendReadingAsync(r, ct);
         LastReadingAt = r.CheckedAt;
+        if (r.Status != Status.Unknown)
+        {
+            if (r.Server == Server.Tn) LastUsefulTnAt = r.CheckedAt; else LastUsefulApmAt = r.CheckedAt;
+        }
         var now = DateTimeOffset.UtcNow;
         var u = await store.UpdateAsync(s =>
         {

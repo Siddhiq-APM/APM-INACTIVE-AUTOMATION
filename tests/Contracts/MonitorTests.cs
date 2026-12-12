@@ -169,6 +169,20 @@ static class MonitorTests
             T.Equal(Reasons.NoLogs, events[0].PrimaryReason, "no logs reason");
         }
 
+        // only non-Unknown readings count as useful, per server
+        await using (var store = await Store(Temp(), true))
+        {
+            var m = Make(store, new TnQueue(), new FakeApm(() => rows));
+            await m.OnReadingAsync(Tn(Status.Unknown, null, 0), default);
+            await m.OnReadingAsync(Apm(Status.Unknown, null), default);
+            T.NotNull(m.LastReadingAt, "unknown still counts as a reading");
+            T.Null(m.LastUsefulTnAt, "unknown tn not useful"); T.Null(m.LastUsefulApmAt, "unknown apm not useful");
+            await m.OnReadingAsync(Apm(Status.Active, now.AddMinutes(-1)), default);
+            T.NotNull(m.LastUsefulApmAt, "apm useful"); T.Null(m.LastUsefulTnAt, "apm does not refresh tn");
+            await m.OnReadingAsync(Tn(Status.Active, now.AddMinutes(-1), 0), default);
+            T.NotNull(m.LastUsefulTnAt, "tn useful");
+        }
+
         // start/stop persist the running flag
         var sdir = Temp();
         await using (var store = await Store(sdir, false))

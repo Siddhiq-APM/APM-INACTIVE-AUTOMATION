@@ -8,8 +8,14 @@ public sealed record HealthAlert(string Category, string Severity, string Messag
 
 public static class Health
 {
+    static readonly TimeSpan UsefulStall = TimeSpan.FromMinutes(15);
+
+    /// <summary>lastUsefulTn/Apm: last non-Unknown reading of that server (null: none yet). runningSince: when this
+    /// run started, so a value from an earlier run never raises an alert the moment monitoring restarts.</summary>
     public static IReadOnlyList<HealthAlert> Evaluate(bool running, int aliveWorkers, int configuredWorkers,
-        string? tnSessionError, string? apmSessionError, DateTimeOffset? lastReadingAt, bool apmDimsRunning, bool networkDown, DateTimeOffset now)
+        string? tnSessionError, string? apmSessionError, DateTimeOffset? lastReadingAt,
+        DateTimeOffset? lastUsefulTn, DateTimeOffset? lastUsefulApm, DateTimeOffset? runningSince, int devices,
+        bool apmDimsRunning, bool networkDown, DateTimeOffset now)
     {
         if (!running) return [new("stopped", "info", "Monitoring is stopped", now)];
         var a = new List<HealthAlert>();
@@ -19,9 +25,23 @@ public static class Health
         if (!string.IsNullOrEmpty(apmSessionError)) a.Add(new("apm-session", "critical", apmSessionError, now));
         if (lastReadingAt is { } t && now - t > TimeSpan.FromMinutes(10))
             a.Add(new("stalled", "critical", $"No reading for {(int)(now - t).TotalMinutes} minutes while monitoring is running.", now));
+        if (devices > 0)
+        {
+            if (Starved(lastUsefulTn, runningSince, now) is { } tnMin)
+                a.Add(new("tn-stalled", "critical", $"No usable TN results for {tnMin} min — check Chrome workers / TN site", now));
+            if (Starved(lastUsefulApm, runningSince, now) is { } apmMin)
+                a.Add(new("apm-stalled", "critical", $"No usable APM results for {apmMin} min — check APM credentials / APM Connect", now));
+        }
         if (apmDimsRunning) a.Add(new("apm-dims", "high", "APM-DIMS is running. Close it before monitoring, because both use the same TN login.", now));
         if (networkDown) a.Add(new("network", "critical", "The TN and APM portals are both unreachable. Check the network connection.", now));
         return a;
+    }
+
+    /// <summary>Minutes without a usable result, or null while within the 15-minute allowance.</summary>
+    static int? Starved(DateTimeOffset? lastUseful, DateTimeOffset? runningSince, DateTimeOffset now)
+    {
+        var since = lastUseful is { } u && (runningSince is not { } r || u > r) ? u : runningSince;
+        return since is { } t && now - t > UsefulStall ? (int)(now - t).TotalMinutes : null;
     }
 }
 
@@ -81,7 +101,9 @@ public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, J
         }
         var dims = await Reachable("http://127.0.0.1:5187/api/health", ct, true);
         var last = monitor.LastReadingAt ?? (runningSince == default ? null : runningSince);
-        current = Health.Evaluate(running, alive, Slots, monitor.TnSessionError, monitor.ApmSessionError, last, dims, network, now);
+        DateTimeOffset? since = runningSince == default ? null : runningSince;
+        current = Health.Evaluate(running, alive, Slots, monitor.TnSessionError, monitor.ApmSessionError, last,
+            monitor.LastUsefulTnAt, monitor.LastUsefulApmAt, since, monitor.DeviceCount, dims, network, now);
         var sig = string.Join('|', current.Select(a => a.Category + ":" + a.Severity));
         if (sig != lastSignature)
         {

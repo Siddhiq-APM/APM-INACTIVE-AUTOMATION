@@ -5,8 +5,11 @@ static class WatchdogTests
     static readonly DateTimeOffset Now = new(2026, 12, 12, 10, 0, 0, TimeSpan.Zero);
 
     static IReadOnlyList<HealthAlert> Eval(bool running = true, int alive = 10, string? tn = null, string? apm = null,
-        DateTimeOffset? last = null, bool dims = false, bool net = false) =>
-        Health.Evaluate(running, alive, 10, tn, apm, last ?? Now.AddMinutes(-1), dims, net, Now);
+        DateTimeOffset? last = null, bool dims = false, bool net = false, DateTimeOffset? usefulTn = null,
+        DateTimeOffset? usefulApm = null, DateTimeOffset? since = null, int devices = 5, bool noUseful = false) =>
+        Health.Evaluate(running, alive, 10, tn, apm, last ?? Now.AddMinutes(-1),
+            noUseful ? null : usefulTn ?? Now.AddMinutes(-1), noUseful ? null : usefulApm ?? Now.AddMinutes(-1),
+            since ?? Now.AddHours(-1), devices, dims, net, Now);
 
     public static void Run()
     {
@@ -25,6 +28,19 @@ static class WatchdogTests
         T.Equal("critical", Eval(tn: "e").Single(a => a.Category == "tn-session").Severity, "tn");
         T.Equal("critical", Eval(apm: "e").Single(a => a.Category == "apm-session").Severity, "apm");
         T.Equal("critical", Eval(net: true).Single(a => a.Category == "network").Severity, "network");
+
+        // useful-result stalls: Unknown-only readings keep lastReadingAt fresh but must still alert
+        var tnStall = Eval(usefulTn: Now.AddMinutes(-16)).Single();
+        T.Equal("tn-stalled", tnStall.Category, "tn stalled"); T.Equal("critical", tnStall.Severity, "tn stalled severity");
+        T.Equal("No usable TN results for 16 min — check Chrome workers / TN site", tnStall.Message, "tn stalled text");
+        T.Equal("apm-stalled", Eval(usefulApm: Now.AddMinutes(-20)).Single().Category, "apm stalled");
+        T.Equal(0, Eval(usefulTn: Now.AddMinutes(-14), usefulApm: Now.AddMinutes(-14)).Count, "within 15 min");
+        var never = Eval(noUseful: true, since: Now.AddMinutes(-16));
+        T.True(never.Any(a => a.Category == "tn-stalled") && never.Any(a => a.Category == "apm-stalled"), "null after 15 min running");
+        T.Equal(0, Eval(noUseful: true, since: Now.AddMinutes(-10)).Count, "null but just started");
+        T.Equal(0, Eval(usefulTn: Now.AddHours(-2), since: Now.AddMinutes(-5)).Count, "old value from an earlier run");
+        T.Equal(0, Eval(noUseful: true, devices: 0).Count, "no devices, no stall");
+        T.Equal("stopped", Eval(running: false, noUseful: true).Single().Category, "stopped never stalls");
 
         var dir = Path.Combine(Path.GetTempPath(), "apmia-autostart-" + Guid.NewGuid().ToString("N"));
         try
