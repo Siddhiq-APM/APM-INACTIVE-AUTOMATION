@@ -4,4 +4,5 @@ ImportTests.Run();
 StatusTests.Run();
 TransitionTests.Run();
 ReasonTests.Run();
+ApmTests.Run();
 Console.WriteLine("ALL PASSED");

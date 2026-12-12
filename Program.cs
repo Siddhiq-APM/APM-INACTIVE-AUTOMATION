@@ -17,6 +17,8 @@ builder.WebHost.ConfigureKestrel(server =>
 });
 builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
+builder.Services.AddHttpClient<ApmClient>()
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
 var app = builder.Build();
 await app.Services.GetRequiredService<StateStore>().InitializeAsync(CancellationToken.None);
 app.Use(async (context, next) =>

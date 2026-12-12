@@ -1,0 +1,32 @@
+using ApmIa;
+
+static class ApmTests
+{
+    public static void Run()
+    {
+        var sample = """
+        {"success":true,"logs":[{"logAt":"2026-12-12T05:00:00Z","data":"a"},{"logAt":"2026-12-12T05:30:00Z","data":"b"}],
+         "device":{"lastData":"0001-01-01T00:00:00"},"item1":{"deviceTime":"2026-12-12T05:20:00Z"}}
+        """;
+        var r = ApmClient.Parse(200, sample);
+        T.True(r.Ok, "parse ok");
+        T.Equal(DateTimeOffset.Parse("2026-12-12T05:30:00Z"), r.LatestDataAt!.Value, "latest");
+        T.Equal(DateTimeOffset.Parse("2026-12-12T05:30:00Z"), r.Logs[0].LogAt, "newest first");
+        var naive = ApmClient.Parse(200, """{"item1":{"deviceTime":"2026-12-12T05:20:00"}}""");
+        T.Equal(DateTimeOffset.Parse("2026-12-12T05:20:00Z"), naive.LatestDataAt!.Value, "offset-less is UTC");
+        var none = ApmClient.Parse(200, """{"device":{"lastData":"0001-01-01T00:00:00"}}""");
+        T.True(none.Ok && none.LatestDataAt is null, "no data");
+        var a = ApmClient.Parse(401, "");
+        T.False(a.Ok, "401 not ok"); T.Equal(401, a.HttpStatus!.Value, "401 status");
+        T.False(ApmClient.Parse(200, "not json").Ok, "bad json");
+
+        var now = DateTimeOffset.Parse("2026-12-12T06:00:00Z");
+        string[] imeis = ["a", "b", "c", "d"];
+        var none2 = new Dictionary<string, DateTimeOffset?>();
+        var iv = TimeSpan.FromSeconds(300);
+        T.Equal("a", string.Join(",", ApmSchedule.Due(imeis, none2, now, now, iv)), "due at start");
+        T.Equal("a,b,c", string.Join(",", ApmSchedule.Due(imeis, none2, now.AddSeconds(151), now, iv)), "due at 151s");
+        var lc = new Dictionary<string, DateTimeOffset?> { ["a"] = now.AddSeconds(151 - 299) };
+        T.False(ApmSchedule.Due(imeis, lc, now.AddSeconds(151), now, iv).Contains("a"), "not due");
+    }
+}
