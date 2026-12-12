@@ -1,17 +1,20 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace ApmIa;
 
 /// <summary>Single-process JSON state with copy-on-write snapshots and atomic saves.</summary>
-public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnvironment environment) : IAsyncDisposable
+public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnvironment environment,
+    ILogger<StateStore>? logger = null) : IAsyncDisposable
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
     private readonly SemaphoreSlim gate = new(1, 1);
     private AppState state = new();
     private volatile bool dirty, disposed;
+    private bool armed;
     private Timer? timer;
     public string DirectoryPath { get; } = Path.GetFullPath(options.Value.DataDirectory, environment.ContentRootPath);
     private string FilePath => Path.Combine(DirectoryPath, "state.json");
@@ -42,16 +45,21 @@ public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnviron
             };
             var result = action(next);
             state = next;
+            dirty = true;
             if (flushNow) await SaveAsync(ct);
-            else
-            {
-                dirty = true;
-                timer ??= new Timer(_ => _ = TimerFlushAsync(), null, Timeout.Infinite, Timeout.Infinite);
-                timer.Change(2000, Timeout.Infinite);
-            }
+            else Arm();
             return result;
         }
         finally { gate.Release(); }
+    }
+
+    // Fixed delay from the first dirty update: continuous updates must not starve the save.
+    private void Arm()
+    {
+        if (armed || disposed) return;
+        armed = true;
+        timer ??= new Timer(_ => _ = TimerFlushAsync(), null, Timeout.Infinite, Timeout.Infinite);
+        timer.Change(2000, Timeout.Infinite);
     }
 
     public async Task FlushAsync(CancellationToken ct)
@@ -64,12 +72,24 @@ public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnviron
     private async Task TimerFlushAsync()
     {
         if (disposed) return;
-        try { await FlushAsync(CancellationToken.None); } catch { /* retried by the next update or at dispose */ }
+        await gate.WaitAsync();
+        try
+        {
+            armed = false;
+            if (!dirty) return;
+            await SaveAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogError(ex, "State save failed; will retry.");
+            if (logger is null) Console.Error.WriteLine("State save failed; will retry: " + ex.Message);
+            Arm();
+        }
+        finally { gate.Release(); }
     }
 
     private async Task SaveAsync(CancellationToken ct)
     {
-        dirty = false;
         Directory.CreateDirectory(DirectoryPath);
         var temporary = FilePath + ".tmp";
         await using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None,
@@ -79,6 +99,7 @@ public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnviron
             await file.FlushAsync(ct);
         }
         File.Move(temporary, FilePath, true);
+        dirty = false; // only after a successful save, so failures are retried
     }
 
     public async ValueTask DisposeAsync()

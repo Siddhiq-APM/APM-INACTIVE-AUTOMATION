@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -11,7 +12,7 @@ public sealed class JournalStore(StateStore store)
     private readonly SemaphoreSlim gate = new(1, 1);
 
     public static DateOnly IstDay(DateTimeOffset t) => DateOnly.FromDateTime(t.ToOffset(Ist).DateTime);
-    private static string Day(DateOnly d) => d.ToString("yyyy-MM-dd");
+    private static string Day(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     private string Dir(string name) => Path.Combine(store.DirectoryPath, name);
 
     public Task AppendReadingAsync(Reading r, CancellationToken ct) =>
@@ -27,7 +28,14 @@ public sealed class JournalStore(StateStore store)
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await using var f = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
+            await using var f = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+            // A torn last line (crash mid-write) must not swallow this row: start on a fresh line.
+            if (f.Length > 0)
+            {
+                f.Seek(-1, SeekOrigin.End);
+                if (f.ReadByte() != (int)'\n') await f.WriteAsync("\n"u8.ToArray(), ct);
+            }
+            f.Seek(0, SeekOrigin.End);
             await f.WriteAsync(bytes, ct);
             f.Flush(true);
         }
@@ -47,8 +55,9 @@ public sealed class JournalStore(StateStore store)
     {
         if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath) ||
             relativePath.Contains("..") || !relativePath.Replace('\\', '/').StartsWith("logs/")) return null;
-        var full = Path.Combine(store.DirectoryPath, relativePath);
-        if (!File.Exists(full)) return null;
+        var full = Path.GetFullPath(Path.Combine(store.DirectoryPath, relativePath));
+        if (!full.StartsWith(Path.GetFullPath(Path.Combine(store.DirectoryPath, "logs")) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(full)) return null;
         await using var f = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         return await JsonDocument.ParseAsync(f, cancellationToken: ct);
     }
