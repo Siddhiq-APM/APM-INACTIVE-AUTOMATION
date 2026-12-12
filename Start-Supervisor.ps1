@@ -1,0 +1,39 @@
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$url = 'http://127.0.0.1:5188'
+$dll = Join-Path $root 'bin\Release\net10.0\ApmIa.dll'
+$flag = Join-Path $root 'data\exit-requested'
+$interactiveInput = -not [Console]::IsInputRedirected
+$stopWorkers = $false
+$server = $null
+
+function Start-Server { Start-Process dotnet -ArgumentList @($dll, '--urls', $url) -WorkingDirectory $root -PassThru }
+
+try {
+    Remove-Item $flag -ErrorAction SilentlyContinue
+    $server = Start-Server
+    $opened = $false
+    Write-Host 'APM Inactive Automation supervisor running. Press Y to stop the server and its worker Chrome windows. Ctrl+C preserves workers.'
+    while ($true) {
+        if (-not $opened) {
+            try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$url/api/health" | Out-Null; Start-Process $url | Out-Null; $opened = $true } catch { }
+        }
+        if ($interactiveInput -and [Console]::KeyAvailable) {
+            if ([Console]::ReadKey($true).Key -eq [ConsoleKey]::Y) { $stopWorkers = $true; break }
+        }
+        if ($server.HasExited) {
+            if (Test-Path $flag) { Remove-Item $flag -ErrorAction SilentlyContinue; break }  # deliberate exit: stop for good
+            Write-Host 'Server exited unexpectedly; restarting in 5 s.'
+            Start-Sleep -Seconds 5
+            $server = Start-Server
+            continue
+        }
+        Start-Sleep -Milliseconds 200
+    }
+} catch {
+    Write-Host $_.Exception.Message
+} finally {
+    if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+    if ($stopWorkers) { & python (Join-Path $root 'workers\stop_worker_browsers.py'); Write-Host 'APM Inactive Automation and its worker Chrome trees have been stopped.' }
+    else { Write-Host 'APM Inactive Automation stopped; Chrome worker sessions were preserved.' }
+}

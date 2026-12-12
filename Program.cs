@@ -23,7 +23,7 @@ builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<Ap
     .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
     .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
     .AddSingleton<IReadingSink>(sp => sp.GetRequiredService<MonitorService>());
-builder.Services.AddHostedService<ApmPoller>().AddHostedService<TnScheduler>();
+builder.Services.AddHostedService<ApmPoller>().AddHostedService<TnScheduler>().AddHostedService<WatchdogService>();
 var app = builder.Build();
 var store = app.Services.GetRequiredService<StateStore>();
 await store.InitializeAsync(CancellationToken.None);

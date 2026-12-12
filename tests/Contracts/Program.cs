@@ -7,4 +7,5 @@ ReasonTests.Run();
 ApmTests.Run();
 TnQueueTests.Run();
 MonitorTests.Run();
+WatchdogTests.Run();
 Console.WriteLine("ALL PASSED");

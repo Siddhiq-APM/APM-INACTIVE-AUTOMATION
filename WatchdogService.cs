@@ -1,0 +1,176 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.Extensions.Options;
+
+namespace ApmIa;
+
+public sealed record HealthAlert(string Category, string Severity, string Message, DateTimeOffset At);
+
+public static class Health
+{
+    public static IReadOnlyList<HealthAlert> Evaluate(bool running, int aliveWorkers, int configuredWorkers,
+        string? tnSessionError, string? apmSessionError, DateTimeOffset? lastReadingAt, bool apmDimsRunning, bool networkDown, DateTimeOffset now)
+    {
+        if (!running) return [new("stopped", "info", "Monitoring is stopped", now)];
+        var a = new List<HealthAlert>();
+        if (aliveWorkers <= 0) a.Add(new("chrome", "critical", $"No Chrome workers are reachable (0/{configuredWorkers}).", now));
+        else if (aliveWorkers < configuredWorkers) a.Add(new("chrome", "high", $"Only {aliveWorkers}/{configuredWorkers} Chrome workers are reachable.", now));
+        if (!string.IsNullOrEmpty(tnSessionError)) a.Add(new("tn-session", "critical", tnSessionError, now));
+        if (!string.IsNullOrEmpty(apmSessionError)) a.Add(new("apm-session", "critical", apmSessionError, now));
+        if (lastReadingAt is { } t && now - t > TimeSpan.FromMinutes(10))
+            a.Add(new("stalled", "critical", $"No reading for {(int)(now - t).TotalMinutes} minutes while monitoring is running.", now));
+        if (apmDimsRunning) a.Add(new("apm-dims", "high", "APM-DIMS is running. Close it before monitoring, because both use the same TN login.", now));
+        if (networkDown) a.Add(new("network", "critical", "The TN and APM portals are both unreachable. Check the network connection.", now));
+        return a;
+    }
+}
+
+/// <summary>Every 15 s: probes workers and the network, relaunches dead workers, keeps the TN login monitor alive,
+/// clears session errors once the login is good again, and journals state changes.</summary>
+public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, JournalStore journal, CredentialVault vault,
+    IOptions<MonitorOptions> options, IWebHostEnvironment env, ILogger<WatchdogService> log) : BackgroundService
+{
+    const int Slots = 10;
+    readonly HttpClient http = new(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(8) };
+    readonly int[] misses = new int[Slots];
+    readonly bool[] seen = new bool[Slots];
+    readonly DateTimeOffset[] retryAfter = new DateTimeOffset[Slots];
+    readonly Task?[] recoveries = new Task?[Slots];
+    volatile IReadOnlyList<HealthAlert> current = [];
+    Process? loginMonitor;
+    DateTimeOffset nextLoginStart, runningSince;
+    string lastSignature = "";
+
+    public IReadOnlyList<HealthAlert> Current => current;
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try { await TickAsync(ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception ex) { log.LogWarning(ex, "Watchdog tick failed."); }
+            try { await Task.Delay(TimeSpan.FromSeconds(15), ct); } catch (OperationCanceledException) { break; }
+        }
+        try { if (loginMonitor is { HasExited: false }) loginMonitor.Kill(); } catch { } // Chrome children survive by design
+    }
+
+    async Task TickAsync(CancellationToken ct)
+    {
+        var o = options.Value;
+        var now = DateTimeOffset.UtcNow;
+        var running = monitor.Running;
+        if (!running) runningSince = default; else if (runningSince == default) runningSince = now;
+        var alive = Slots;
+        var network = false;
+        if (o.RequireChromeWorkers)
+        {
+            var up = await Task.WhenAll(Enumerable.Range(0, Slots).Select(s => Reachable($"http://127.0.0.1:{9323 + s}/json/version", ct, true)));
+            alive = up.Count(x => x);
+            for (var s = 0; s < Slots; s++)
+            {
+                if (up[s]) { seen[s] = true; misses[s] = 0; continue; }
+                if (!seen[s] || ++misses[s] < 3 || now < retryAfter[s] || recoveries[s] is { IsCompleted: false }) continue;
+                retryAfter[s] = now.AddMinutes(2);
+                recoveries[s] = RecoverAsync(s, ct);
+            }
+            var net = await Task.WhenAll(new[] { "https://stavlts.tn.gov.in/", ApmBase(o.ApmApiUrl) }.Select(u => Reachable(u, ct, false)));
+            network = net.All(x => !x);
+            await EnsureLoginMonitorAsync(now, ct);
+            await ClearSessionIfLoggedInAsync(ct);
+        }
+        var dims = await Reachable("http://127.0.0.1:5187/api/health", ct, true);
+        var last = monitor.LastReadingAt ?? (runningSince == default ? null : runningSince);
+        current = Health.Evaluate(running, alive, Slots, monitor.TnSessionError, monitor.ApmSessionError, last, dims, network, now);
+        var sig = string.Join('|', current.Select(a => a.Category + ":" + a.Severity));
+        if (sig != lastSignature)
+        {
+            lastSignature = sig;
+            await journal.AppendWatchdogAsync(new { at = now, kind = "alerts", alive, alerts = current.Select(a => new { a.Category, a.Severity, a.Message }) }, ct);
+        }
+    }
+
+    static string ApmBase(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) + "/" : url;
+
+    /// <summary>strictOk: need a 2xx. Otherwise any HTTP answer below 500 proves the network path (login pages redirect or 401).</summary>
+    async Task<bool> Reachable(string url, CancellationToken ct, bool strictOk)
+    {
+        try { using var r = await http.GetAsync(url, ct); return strictOk ? r.IsSuccessStatusCode : (int)r.StatusCode < 500; }
+        catch (Exception) when (!ct.IsCancellationRequested) { return false; }
+    }
+
+    ProcessStartInfo Python(params string[] args)
+    {
+        var p = new ProcessStartInfo(options.Value.PythonExecutable)
+        {
+            WorkingDirectory = env.ContentRootPath, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        foreach (var a in args) p.ArgumentList.Add(a);
+        return p;
+    }
+
+    static void Drain(Process p)
+    {
+        p.OutputDataReceived += (_, _) => { }; p.ErrorDataReceived += (_, _) => { };
+        p.BeginOutputReadLine(); p.BeginErrorReadLine();
+        try { p.StandardInput.Close(); } catch { }
+    }
+
+    async Task RecoverAsync(int slot, CancellationToken ct)
+    {
+        try
+        {
+            using var p = Process.Start(Python(Path.Combine(env.ContentRootPath, "workers", "worker_recovery.py"),
+                "--slot", (slot + 1).ToString(), "--portal", "tn-suraksha")) ?? throw new InvalidOperationException("Could not start worker recovery.");
+            Drain(p);
+            await p.WaitForExitAsync(ct);
+            await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "worker-recovery", slot, exitCode = p.ExitCode }, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { log.LogWarning(ex, "Chrome worker {Slot} recovery failed.", slot + 1); }
+    }
+
+    async Task EnsureLoginMonitorAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        if (loginMonitor is { HasExited: false } || now < nextLoginStart) return;
+        loginMonitor?.Dispose(); loginMonitor = null;
+        nextLoginStart = now.AddMinutes(1); // a script that dies at once must not respawn every tick
+        var start = Python("-u", Path.Combine(env.ContentRootPath, "workers", "launch_login_browser.py"), "tn-suraksha", "both", "--monitor");
+        try
+        {
+            // Credentials go only through the child's environment, never argv or logs.
+            foreach (var (key, c) in await vault.ReadAsync(ct))
+            {
+                var name = key.Replace("-", "_", StringComparison.Ordinal).ToUpperInvariant();
+                if (name == "TNSURAKSHA") name = "TN_SURAKSHA";
+                start.Environment[$"APM_IA_{name}_USERNAME"] = c.Username;
+                start.Environment[$"APM_IA_{name}_PASSWORD"] = c.Password;
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning(ex, "Credential read failed; login monitor starts without autofill."); }
+        try
+        {
+            var p = Process.Start(start);
+            if (p is null) return;
+            Drain(p); loginMonitor = p;
+            await journal.AppendWatchdogAsync(new { at = now, kind = "login-monitor-started" }, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning(ex, "Could not start the TN login monitor."); }
+    }
+
+    async Task ClearSessionIfLoggedInAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(env.ContentRootPath, "data", "profiles", "unified_profile", "login_status.json"), ct));
+            if (!doc.RootElement.TryGetProperty("tn", out var tn) || tn.ValueKind != JsonValueKind.True) return;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException) { return; }
+        var broken = Enumerable.Range(0, Slots).Where(trust.Broken).ToArray();
+        if (monitor.TnSessionError is null && broken.Length == 0) return;
+        monitor.TnSessionError = null;
+        foreach (var s in broken) trust.ClearBroken(s);
+        await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "tn-session-cleared", slots = broken }, ct);
+    }
+}
