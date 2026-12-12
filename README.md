@@ -12,7 +12,7 @@ Watches a list of GPS devices on two sources (the TN server through Chrome, and 
 
 ## Install and start
 
-Run the installer (needs administrator rights; it installs to `Program Files\APM Inactive Automation`). Optional ticked task: start with Windows. Start it from the Start menu or desktop shortcut. From source: run `Start.cmd`.
+Run the installer (needs administrator rights; it installs to `Program Files\APM Inactive Automation`). Optional ticked task "Start automatically at login" writes the same per-user Startup entry as the in-app Settings toggle (one mechanism; the toggle turns it off). A single-instance lock keeps only one supervisor running. Single operator: credentials are encrypted per Windows user (DPAPI), so use one Windows account. Start it from the Start menu or desktop shortcut. From source: run `Start.cmd`.
 
 ## First run
 
@@ -51,3 +51,5 @@ powershell -File installer\build.ps1    # installer; see below
 ```
 
 `installer\build.ps1` needs Inno Setup 6, the NuGet packages for self-contained publish and WebView2 in the local cache, and the official Python 3.14.3 embeddable zip (downloaded on the build machine only, if not already at `%TEMP%\apm-dims-python-3.14.3-embed-amd64.zip`; its SHA-256 is checked). `playwright` and `openpyxl` are copied from the build machine's Python. `installer\APM-IA.ico` is currently a placeholder.
+
+The repo's `NuGet.Config` clears all package sources, so it builds offline from the local NuGet cache (the `Microsoft.Web.WebView2` and runtime packs must already be cached).

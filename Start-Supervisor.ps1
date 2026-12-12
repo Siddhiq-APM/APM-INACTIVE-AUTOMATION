@@ -1,5 +1,9 @@
 param([switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
+# Single instance: held for the life of this script (before any exit-requested cleanup).
+$mutex = [Threading.Mutex]::new($false, 'Global\ApmIaSupervisor')
+try { $got = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $got = $true }
+if (-not $got) { exit 0 }
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $url = 'http://127.0.0.1:5188'
 $dll = Join-Path $root 'bin\Release\net10.0\ApmIa.dll'

@@ -1,4 +1,7 @@
-param([string]$PythonArchive = (Join-Path $env:TEMP 'apm-dims-python-3.14.3-embed-amd64.zip'))
+param([string]$PythonArchive = (Join-Path $env:TEMP 'apm-ia-python-3.14.3-embed-amd64.zip'))
+# Fallback: reuse a copy cached under the old (APM-DIMS) name so no download happens.
+$legacy = Join-Path $env:TEMP 'apm-dims-python-3.14.3-embed-amd64.zip'
+if (-not (Test-Path -LiteralPath $PythonArchive) -and (Test-Path -LiteralPath $legacy)) { $PythonArchive = $legacy }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $tempBuild = Join-Path $env:TEMP ('apm-ia-build-' + [guid]::NewGuid().ToString('N'))

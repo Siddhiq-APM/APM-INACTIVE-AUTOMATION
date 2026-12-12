@@ -152,6 +152,8 @@ internal sealed class MainForm : Form
     {
         try { using var health = await http.GetAsync("/api/health"); if (health.IsSuccessStatusCode) return; }
         catch { }
+        // A supervisor already holds the single-instance mutex (server still starting): do not spawn another.
+        if (Mutex.TryOpenExisting("Global\\ApmIaSupervisor", out var existing)) { existing.Dispose(); return; }
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         // Installed layout has the script beside the exe; the development layout is a few levels up.
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Start-Supervisor.ps1"))) dir = dir.Parent;

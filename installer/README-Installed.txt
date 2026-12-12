@@ -11,6 +11,10 @@ Closing the window does not stop monitoring: the server keeps running under the 
 Stop pauses monitoring. Exit application (Settings) stops the server; Chrome worker windows
 are preserved so the TN login survives.
 
+Start automatically at login (installer option or Settings) uses one per-user Startup entry; the
+installer and the Settings toggle share it. Credentials are encrypted per Windows user, so one
+operator account should be used.
+
 Do not run APM-DIMS at the same time: both use the same TN login.
 
 Data (settings, journal, credentials, Chrome profiles) is stored in the "data" folder inside
