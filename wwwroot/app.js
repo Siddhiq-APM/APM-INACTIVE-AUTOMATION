@@ -2,10 +2,38 @@
 // APM Inactive Automation dashboard. No inline scripts/styles (CSP script-src 'self').
 const $ = id => document.getElementById(id);
 const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const date = x => { if (!x || String(x).startsWith('0001-01-01')) return 'Not available'; const d = new Date(x); return Number.isNaN(d.getTime()) ? 'Not available' : new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(d) + ' IST'; };
-const istDay = x => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(x));
+
+// ---------- Time (all IST; the header says so once) ----------
+const IST = 'Asia/Kolkata';
+const fmt = (d, o) => new Intl.DateTimeFormat('en-IN', { timeZone: IST, ...o }).format(d);
+const istDay = x => new Intl.DateTimeFormat('en-CA', { timeZone: IST }).format(new Date(x));
+function valid(x) { if (!x || String(x).startsWith('0001-01-01')) return null; const d = new Date(x); return Number.isNaN(d.getTime()) ? null : d; }
+const time = x => { const d = valid(x); return d ? fmt(d, { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase() : '—'; };
+// Today: "10:26 pm"; other days: "11 Dec, 10:26 pm"; other years add the year.
+function date(x) {
+  const d = valid(x); if (!d) return 'Not available';
+  if (istDay(d) === istDay(Date.now())) return time(d);
+  const sameYear = fmt(d, { year: 'numeric' }) === fmt(new Date(), { year: 'numeric' });
+  return fmt(d, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }) + ', ' + time(d);
+}
+const fullDate = x => { const d = valid(x); return d ? fmt(d, { dateStyle: 'medium', timeStyle: 'short' }) + ' IST' : 'Not available'; };
+const dayLabel = x => fmt(new Date(x), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+function ago(x) {
+  const d = valid(x); if (!d) return '';
+  const m = Math.max(0, Math.round((Date.now() - d) / 60000)), h = Math.floor(m / 60), dd = Math.floor(h / 24);
+  return dd ? dd + 'd ' + (h % 24) + 'h' : h ? h + 'h ' + (m % 60) + 'm' : m + 'm';
+}
+// .NET TimeSpan "d.hh:mm:ss" -> "1d 3h 12m"
+function dur(t) {
+  const m = /^(?:(\d+)\.)?(\d+):(\d+):(\d+)/.exec(t || ''); if (!m) return '';
+  const d = +(m[1] || 0), h = +m[2], mi = +m[3];
+  return (d ? d + 'd ' : '') + (d || h ? h + 'h ' : '') + mi + 'm';
+}
+
 const badge = (x, t = 'neutral') => '<span class="pill ' + t + '">' + esc(x) + '</span>';
 const stBadge = s => badge(s || 'Unknown', s === 'Active' ? 'low' : s === 'Inactive' ? 'high' : 'neutral');
+const SRV = { Tn: 'TN', Apm: 'APM' };
+
 let toastTimer;
 function toast(x, error = false) {
   const e = $('detail').open ? $('dialog-toast') : $('toast');
@@ -23,60 +51,150 @@ async function api(path, body, method) {
   return data;
 }
 function arrayBufferToBase64(buffer) { let b = ''; const u = new Uint8Array(buffer); for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b); }
-// .NET TimeSpan "d.hh:mm:ss" -> "1d 3h 12m"
-function dur(t) {
-  const m = /^(?:(\d+)\.)?(\d+):(\d+):(\d+)/.exec(t || ''); if (!m) return '';
-  const d = +(m[1] || 0), h = +m[2], mi = +m[3];
-  return (d ? d + 'd ' : '') + (d || h ? h + 'h ' : '') + mi + 'm';
-}
-const SRV = { Tn: 'TN', Apm: 'APM' };
 
-let view = 'monitor', status = null, events = [], newest = '', evFilter = 'all', settingsCache = null;
-let devFilter = '', devQ = '', devPage = 1, devTotal = 0, audio;
+let view = 'monitor', status = null, events = [], newest = '', attention = null, settingsCache = null, credsCache = {};
+let evFilter = 'all', evDir = 'all', devFilter = '', devQ = '', devPage = 1, devTotal = 0, audio, sTab = 'logins';
+const openEv = new Set(), closedGroups = new Set();
+
+// ---------- Shared pieces ----------
+const chip = (label, bad, title) => '<span class="chip' + (bad ? ' bad' : '') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + (bad ? '⚠ ' : '') + esc(label) + '</span>';
+// Health chips from the latest APM packet: power, CSQ, GPS, battery; problems in red.
+function healthChips(i, withSub = true) {
+  if (!i) return '<span class="sub">No APM packet yet</span>';
+  const s = status?.settings || {}, weak = s.gsmWeakBelow ?? 10, low = s.batteryLowVolts ?? 3.6;
+  const chips = [
+    i.mainVolts == null ? chip('Power —') : chip(i.mainVolts < 7 ? 'Power cut ' + i.mainVolts + ' V' : 'Power ' + i.mainVolts + ' V', i.mainVolts < 7),
+    i.csq == null ? chip('CSQ —') : chip(i.csq < weak ? 'Weak CSQ ' + i.csq : 'CSQ ' + i.csq, i.csq < weak),
+    i.gpsFix == null ? '' : chip(i.gpsFix ? 'GPS fixed' : 'GPS not fixed', !i.gpsFix),
+    i.batteryVolts == null ? '' : chip(i.batteryVolts < low ? 'Battery low ' + i.batteryVolts + ' V' : 'Battery ' + i.batteryVolts + ' V', i.batteryVolts < low),
+  ].join('');
+  const sub = [i.sim, i.firmware && 'FW ' + i.firmware, 'packet ' + date(i.at)].filter(Boolean).join(' · ');
+  return '<span class="chips">' + chips + '</span>' + (withSub ? '<small class="sub">' + esc(sub) + '</small>' : '');
+}
+function srvPill(name, s) {
+  if (!s) return '';
+  const cls = s.confirmed === 'Active' ? 'ok' : s.confirmed === 'Inactive' ? 'bad' : 'unk';
+  return '<span class="spill ' + cls + '"><b>' + name + '</b> ' + esc(s.confirmed) + ' · ' + esc(date(s.lastDataAt)) + '</span>';
+}
+
+// ---------- Header health bar (every page) ----------
+const hp = (cls, text, title) => '<span class="hpill ' + cls + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(text) + '</span>';
+function renderHealth(error) {
+  const box = $('healthbar'); if (!box) return;
+  if (error || !status) { box.innerHTML = hp('bad', error ? 'Disconnected from the app' : 'Connecting…'); return; }
+  const s = status, run = s.running, w = s.workers, sound = s.settings?.sound;
+  const chrome = !run ? 'idle' : w.alive === w.configured ? 'ok' : w.alive ? 'warn' : 'bad';
+  box.innerHTML =
+    hp(run ? 'ok' : 'bad', run ? '● Monitoring' : '■ Stopped', run ? 'Running since ' + fullDate(s.runningSince) : 'Devices are not being checked') +
+    '<button class="hbtn ' + (run ? 'stop' : 'start') + '" data-action="toggle">' + (run ? 'Stop' : '▶ Start monitoring') + '</button>' +
+    hp(chrome, 'Chrome ' + w.alive + '/' + w.configured) +
+    hp(s.tnSession.ok ? 'ok' : 'bad', 'TN login ' + (s.tnSession.ok ? '✓' : '✗'), s.tnSession.error || '') +
+    hp(s.apmSession.ok ? 'ok' : 'bad', 'APM login ' + (s.apmSession.ok ? '✓' : '✗'), s.apmSession.error || '') +
+    '<button class="hpill ' + (sound ? 'ok' : 'warn') + '" data-action="sound" title="Alert sound for TN inactive">' + (sound ? '🔔 Sound on' : '🔕 Sound off') + '</button>' +
+    '<span class="hnote">Times in IST</span>';
+}
 
 // ---------- Monitor ----------
-function evClass(e) { return e.direction === 'Active' ? 'ev-on' : e.server === 'Tn' ? 'ev-tn-off' : 'ev-apm-off'; }
-function evRow(e, pinned) {
-  const likely = [e.primaryReason, ...(e.supportingReasons || [])].filter(Boolean).join('; ');
-  const est = e.lastDataSource === 'detected' ? ' (est.)' : '';
-  // TN's own gap: from its last data before, to now. Flag gaps that began before monitoring started.
+const CAUSE = {
+  'tn-server': ['⇄', 'Device is sending to APM but TN is not getting it. Check TN forwarding / TN server, not the device.'],
+  'power': ['⚡', 'Last packet showed main power cut. Check vehicle wiring or battery.'],
+  'signal': ['📶', 'Last packet had weak GSM signal. Likely a no-network area.'],
+  'gps': ['⌖', 'Last packet had no GPS fix.'],
+  'battery': ['🔋', 'Internal battery low. The device may have shut down after a power cut.'],
+  'no-data': ['⏻', 'Both servers are silent and the last packet looked healthy: device off, removed, or no network.'],
+  'apm-server': ['⇄', 'TN is receiving but APM is not. Check APM side.'],
+};
+const CAUSE_ORDER = Object.keys(CAUSE);
+function renderAttention() {
+  if (!attention) return '<p class="sub pad">Loading…</p>';
+  if (!attention.length) return '<div class="empty"><p>✓ Every device is active on both servers.</p></div>';
+  const groups = CAUSE_ORDER.map(k => [k, attention.filter(a => a.cause === k)]).filter(g => g[1].length);
+  return groups.map(([k, list]) => {
+    const [icon, hint] = CAUSE[k];
+    const rows = list.map(a => '<div class="arow"><button class="link mono" data-action="details" data-imei="' + esc(a.imei) + '">' + esc(a.imei) + '</button>' +
+      '<span class="sub">' + esc(a.vehicle || '') + '</span>' +
+      '<span class="adown">down ' + esc(ago(a.since)) + ' <span class="sub">since ' + esc(date(a.since)) + '</span></span>' +
+      '<span class="aserv">' + srvPill('TN', a.tn) + srvPill('APM', a.apm) + '</span>' +
+      '<span class="ahealth">' + healthChips(a.info, false) + '</span></div>').join('');
+    return '<details class="agroup c-' + k + '" data-group="' + k + '"' + (closedGroups.has(k) ? '' : ' open') + '><summary><span class="aicon">' + icon + '</span><b>' + esc(list[0].label) +
+      '</b><span class="acount">' + list.length + '</span><span class="ahint">' + esc(hint) + '</span></summary><div class="arows">' + rows + '</div></details>';
+  }).join('');
+}
+
+// Short headline for a finding, e.g. "TN not receiving, APM is live".
+function shortIssue(f) {
+  const v = f.value || '';
+  switch (f.item) {
+    case 'Server': return v.startsWith('TN not receiving') ? 'TN not receiving, APM is live' : v.split('.')[0];
+    case 'APM during outage': return v.startsWith('Device sent in bursts') ? 'Device was sleeping, sent in bursts' : v.startsWith('APM kept receiving') ? 'TN missed data that APM received' : 'Device off or no network (APM silent too)';
+    case 'Main power': return 'Main power disconnected';
+    case 'Signal': return v.replace('WEAK, ', 'Weak signal, ');
+    case 'GPS': return 'GPS not fixed';
+    case 'Internal battery': return 'Internal battery low';
+    case 'Tamper': return 'Tamper / box opened';
+    case 'APM logs': return 'No APM logs for this period';
+    case 'No data': return 'APM was silent too';
+    case 'Telemetry': return 'No location packet';
+    default: return f.item + ': ' + v.split(' (')[0];
+  }
+}
+const nowOf = e => e.now ? (e.server === 'Tn' ? e.now.tn : e.now.apm) : null;
+const isResolved = e => e.direction === 'Inactive' && nowOf(e)?.confirmed === 'Active';
+const HEALTH_ITEMS = ['Main power', 'Signal', 'GPS', 'Internal battery', 'Ignition'];
+function evCard(e) {
+  const srv = SRV[e.server] || e.server, off = e.direction === 'Inactive', resolved = isResolved(e), nowS = nowOf(e);
+  const probs = (e.findings || []).filter(f => f.problem), fine = (e.findings || []).filter(f => !f.problem);
+  const issue = (off ? '' : 'Outage cause: ') + (probs.length ? shortIssue(probs[0]) : (e.primaryReason || 'unknown'));
+  const cls = resolved ? 'resolved' : off ? (e.server === 'Tn' ? 'off-tn' : 'off-apm') : 'on';
+  const tag = resolved ? '<span class="tag ok">✓ Recovered ' + esc(date(nowS.since)) + '</span>' : off ? '<span class="tag bad">Still offline</span>' : '';
   const early = e.previousStatusSince && status?.runningSince && e.previousStatusSince < status.runningSince ? ', already offline when monitoring started' : '';
-  const off = e.direction === 'Active' && e.durationOfPreviousState ? ' · ' + esc(SRV[e.server] || e.server) + ' had no data for ' + esc(dur(e.durationOfPreviousState)) + (e.previousStatusSince ? ' (since ' + esc(date(e.previousStatusSince)) + early + ')' : '') : '';
-  return '<div class="ev ' + evClass(e) + '"><div class="ev-main"><b>' + esc(date(e.confirmedAt)) + '</b> · <span class="mono">' + esc(e.imei) + '</span> ' + esc(e.vehicle) +
-    ' · <b>' + esc(SRV[e.server] || e.server) + ' → ' + esc(String(e.direction).toUpperCase()) + '</b>' + (pinned ? '<span class="pin">PINNED</span>' : '') +
-    ' · last data ' + esc(date(e.lastDataAt)) + est + off +
-    (e.now ? '<span class="ev-likely">Now: TN ' + esc(e.now.tn.confirmed) + ' (last data ' + esc(date(e.now.tn.lastDataAt)) + ') · APM ' + esc(e.now.apm.confirmed) + ' (last data ' + esc(date(e.now.apm.lastDataAt)) + ')</span>' : '') +
-    (e.info ? '<span class="ev-likely">Latest from APM (' + esc(date(e.info.at)) + '): ' + infoText(e.info) + '</span>' : '') +
-    (e.findings && e.findings.length ? '<span class="ev-findings">' + e.findings.map(f => '<span class="finding' + (f.problem ? ' problem' : '') + '">' + (f.problem ? '⚠ ' : '') + '<b>' + esc(f.item) + ':</b> ' + esc(f.value) + '</span>').join('') + '</span>' : '') +
-    '<span class="ev-likely">Likely: ' + esc(likely || 'Unknown') + '</span></div>' +
-    '<button class="button secondary" data-action="logs" data-imei="' + esc(e.imei) + '" data-id="' + esc(e.id) + '">View logs</button></div>';
+  const gap = !off && e.durationOfPreviousState ? '<div class="evc-gap">' + srv + ' had no data for <b>' + esc(dur(e.durationOfPreviousState)) + '</b>' +
+    (e.previousStatusSince ? ' (since ' + esc(date(e.previousStatusSince)) + esc(early) + ')' : '') + '</div>' : '';
+  const health = fine.filter(f => HEALTH_ITEMS.includes(f.item)).map(f => chip((f.item === 'Internal battery' ? 'Battery' : f.item) + ': ' + f.value)).join('');
+  const chips = probs.slice(1).map(f => chip(shortIssue(f), true)).join('') + health;
+  const more = '<details class="evc-more" data-ev="' + esc(e.id) + '"' + (openEv.has(e.id) ? ' open' : '') + '><summary>More details</summary><div class="evc-more-body">' +
+    probs.map(f => '<p class="bad-text">⚠ <b>' + esc(f.item) + ':</b> ' + esc(f.value) + '</p>').join('') +
+    fine.filter(f => !HEALTH_ITEMS.includes(f.item)).map(f => '<p><b>' + esc(f.item) + ':</b> ' + esc(f.value) + '</p>').join('') +
+    (e.info ? '<p><b>Latest from APM</b> (' + esc(date(e.info.at)) + '): ' + healthChips(e.info) + '</p>' : '') +
+    '<p><b>Likely:</b> ' + esc([e.primaryReason, ...(e.supportingReasons || [])].filter(Boolean).join('; ')) + '</p>' +
+    '<p class="sub">Detected ' + esc(fullDate(e.confirmedAt)) + ' · last data ' + esc(fullDate(e.lastDataAt)) + (e.lastDataSource === 'detected' ? ' (estimated)' : '') + '</p></div></details>';
+  return '<article class="evc ' + cls + '"><div class="evc-main">' +
+    '<div class="evc-head"><span class="evc-dir">' + (off ? '▼ ' + srv + ' went offline' : '▲ ' + srv + ' back online') + '</span>' + tag + '<span class="evc-time">' + esc(date(e.confirmedAt)) + '</span></div>' +
+    '<div class="evc-issue">' + esc(issue) + '</div>' +
+    (chips ? '<div class="chips">' + chips + '</div>' : '') +
+    '<div class="evc-meta"><button class="link mono" data-action="details" data-imei="' + esc(e.imei) + '">' + esc(e.imei) + '</button>' + (e.vehicle ? ' · ' + esc(e.vehicle) : '') +
+    ' · last data ' + esc(date(e.lastDataAt)) + (e.lastDataSource === 'detected' ? ' (est.)' : '') + '<span class="evc-now">Now ' + srvPill('TN', e.now?.tn) + srvPill('APM', e.now?.apm) + '</span></div>' +
+    gap + more + '</div><button class="button secondary small" data-action="logs" data-imei="' + esc(e.imei) + '" data-id="' + esc(e.id) + '">View logs</button></article>';
 }
 function renderMonitor() {
   if (!status) { $('content').innerHTML = '<p>Loading…</p>'; return; }
-  const s = status, c = s.counts, running = s.running, ap = s.settings;
+  const s = status, c = s.counts, ap = s.settings;
   const alerts = (s.alerts || []).filter(a => ['critical', 'high', 'info'].includes(a.severity)).map(a => {
     const login = a.category === 'tn-session' || a.category === 'apm-session';
     return '<section class="card alert-card sev-' + esc(a.severity) + '" role="alert"><div class="card-head"><h2>' + esc(a.message) + '</h2>' +
       (login ? '<button class="button" data-action="login">Open Chrome login</button>' : '') + '</div></section>';
   }).join('');
-  const tile = (label, n, f, cls = '') => f
-    ? '<button class="tile ' + cls + '" data-action="tile" data-filter="' + f + '"><span>' + esc(label) + '</span><strong>' + n + '</strong></button>'
-    : '<div class="tile ' + cls + '"><span>' + esc(label) + '</span><strong>' + n + '</strong></div>';
-  const hourAgo = Date.now() - 3600000;
-  const list = events.filter(e => evFilter === 'all' || e.server === evFilter);
-  const pinned = list.filter(e => e.server === 'Tn' && e.direction === 'Inactive' && new Date(e.confirmedAt).getTime() > hourAgo);
-  const rest = list.filter(e => !pinned.includes(e));
-  const rows = [...pinned.map(e => evRow(e, true)), ...rest.map(e => evRow(e, false))].slice(0, 100).join('') || '<div class="empty"><p>No status changes yet today. An event appears here when a device changes between active and inactive after its first check' + (running ? '' : ' (monitoring is stopped)') + '. To see devices that are inactive now, click the TN inactive or APM inactive tile.</p></div>';
+  const tile = (label, n, action, filter, cls, hint) => '<button class="tile2 ' + cls + '" data-action="' + action + '" data-filter="' + filter + '"><span class="t-label">' + esc(label) +
+    '</span><strong>' + n + '</strong><span class="t-hint">' + esc(hint) + ' →</span></button>';
+  const list = events.filter(e => (evFilter === 'all' || e.server === evFilter) && (evDir === 'all' || e.direction === evDir));
+  const open = list.filter(e => e.server === 'Tn' && e.direction === 'Inactive' && !isResolved(e));
+  const rows = [...open, ...list.filter(e => !open.includes(e))].slice(0, 100).map(evCard).join('') ||
+    '<div class="empty"><p>No status changes match. An event appears when a device changes between active and inactive after its first check' + (s.running ? '' : ' (monitoring is stopped)') + '.</p></div>';
+  const seg = (v, label) => '<button class="seg-btn' + (evDir === v ? ' on' : '') + '" data-action="evdir" data-v="' + v + '">' + label + '</button>';
   $('content').innerHTML =
-    '<div class="page-head"><div><div class="eyebrow">LIVE MONITOR</div><h1>APM Inactive Automation</h1></div>' +
-    '<button id="monitor-toggle" class="button monitor-btn ' + (running ? 'danger' : '') + '" data-action="toggle">' + (running ? '■ STOP MONITORING' : '▶ START MONITORING') + '</button></div>' +
-    '<p class="statusline"><span class="dot ' + (running ? 'on' : '') + '"></span>' + (running ? 'Running since ' + esc(date(s.runningSince)) : 'Stopped') +
-    ' · TN rotation ' + s.tnRotationMinutes + ' min · APM every ' + Math.round(ap.apmIntervalSeconds / 60 * 10) / 10 + ' min<br>Chrome ' + s.workers.alive + '/' + s.workers.configured +
-    ' · TN session ' + (s.tnSession.ok ? '✓' : '✗') + ' · APM session ' + (s.apmSession.ok ? '✓' : '✗') + '</p>' + alerts +
-    '<div class="tiles">' + tile('Devices', c.devices, '') + tile('TN active', c.tnActive, 'tn-active') + tile('TN inactive', c.tnInactive, 'tn-inactive', 't-red') +
-    tile('APM active', c.apmActive, '') + tile('APM inactive', c.apmInactive, 'apm-inactive', 't-amber') + tile('Unknown (either server)', c.unknown, '', 't-blue') +
-    tile('Went offline today', c.offlineToday, '', 't-red') + tile('Came online today', c.onlineToday, '') + '</div>' +
-    '<div class="card"><div class="card-head"><h2>Live events</h2><select id="ev-filter" aria-label="Filter events"><option value="all">All</option><option value="Tn">TN</option><option value="Apm">APM</option></select></div><div class="feed">' + rows + '</div></div>';
+    '<div class="page-head"><div><div class="eyebrow">LIVE MONITOR</div><h1>Live monitor</h1><p class="sub">' +
+    (s.running ? 'Running since ' + esc(fullDate(s.runningSince)) : 'Monitoring is stopped. Press Start monitoring at the top.') +
+    ' · TN full pass every ' + s.tnRotationMinutes + ' min · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</p></div></div>' + alerts +
+    '<div class="tiles-main">' + tile('TN inactive', c.tnInactive, 'tile', 'tn-inactive', 't-red big', 'Priority · view devices') +
+    tile('APM inactive', c.apmInactive, 'tile', 'apm-inactive', 't-amber', 'View devices') +
+    tile('Went offline today', c.offlineToday, 'evtile', 'Inactive', 't-red-soft', 'Show events') +
+    tile('Came online today', c.onlineToday, 'evtile', 'Active', 't-green', 'Show events') + '</div>' +
+    '<div class="tiles-sub">' + tile('All devices', c.devices, 'tile', '', 't-plain', 'View') + tile('TN active', c.tnActive, 'tile', 'tn-active', 't-plain', 'View') +
+    tile('APM active', c.apmActive, 'tile', 'apm-active', 't-plain', 'View') + tile('Unknown', c.unknown, 'tile', 'unknown', 't-blue', 'Not checked yet') + '</div>' +
+    '<section class="card attention"><div class="card-head"><h2>Needs attention now <span class="acount big">' + (attention ? attention.length : '…') + '</span></h2><span class="sub">Devices down right now, grouped by cause</span></div>' +
+    '<div class="card-body">' + renderAttention() + '</div></section>' +
+    '<section class="card" id="feed"><div class="card-head"><h2>Live events</h2><div class="feed-controls"><div class="seg">' + seg('all', 'All') + seg('Inactive', '▼ Went offline') + seg('Active', '▲ Came online') + '</div>' +
+    '<select id="ev-filter" aria-label="Filter events by server"><option value="all">Both servers</option><option value="Tn">TN only</option><option value="Apm">APM only</option></select></div></div><div class="feed2">' + rows + '</div></section>';
   $('ev-filter').value = evFilter;
 }
 
@@ -104,15 +222,17 @@ function addEvents(list, announce) {
     if (tnOff.length) { toast('TN inactive: ' + tnOff.map(e => e.imei).join(', '), true); if (status?.settings?.sound) beep(); }
   }
 }
+// Re-rendering must not fight the user: skip while a control on the page has focus or text is selected.
+const busy = () => document.activeElement?.matches?.('#content select, #content input, #content textarea') || String(getSelection?.() || '').length > 0;
 async function poll(first) {
   try {
     status = await api('/api/status');
-    const evs = await api('/api/events');
+    const [evs, att] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention)]);
+    attention = att;
     addEvents(evs, initialLoaded); initialLoaded = true;
-    $('connection').textContent = 'Chrome ' + status.workers.alive + '/' + status.workers.configured + (status.running ? ' · monitoring' : ' · stopped');
-    $('connection').className = 'connection' + (status.workers.alive < status.workers.configured ? ' offline' : '');
-    if (view === 'monitor' && !document.activeElement?.matches('#ev-filter')) renderMonitor();
-  } catch (x) { $('connection').textContent = 'Disconnected'; $('connection').className = 'connection offline'; }
+    renderHealth();
+    if (view === 'monitor' && !busy()) renderMonitor();
+  } catch (x) { renderHealth(true); }
 }
 setInterval(poll, 5000);
 window.addEventListener('focus', () => poll());
@@ -120,41 +240,24 @@ window.addEventListener('focus', () => poll());
 // ---------- Devices ----------
 function renderDevices() {
   $('content').innerHTML =
-    '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1></div><button class="button" data-action="import">Upload IMEIs</button></div>' +
-    '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-active">TN active</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="mismatch">TN ≠ APM</option><option value="suspected">Suspected</option></select>' +
-    '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"></div>' +
-    '<div class="table-wrap"><table><thead><tr><th>IMEI / vehicle</th><th>TN status</th><th>TN last data</th><th>APM status</th><th>APM last data</th><th>CSQ</th><th>Main batt</th><th>Int batt</th><th>SIM</th><th>Firmware</th><th>Last TN check</th><th>Events today</th><th></th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
-    '<div class="page-footer"><span id="dev-count"></span><span class="actions"><button class="button secondary" data-action="prev">Previous</button><button class="button secondary" data-action="next">Next</button></span></div></div>';
+    '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div><button class="button" data-action="import">Upload IMEIs</button></div>' +
+    '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option>' +
+    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="suspected">Being confirmed</option></select>' +
+    '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
+    '<div class="table-wrap"><table class="devtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
+    '<div class="page-footer"><span id="dev-pages" class="sub"></span><span class="actions"><button class="button secondary" data-action="prev">← Previous</button><button class="button secondary" data-action="next">Next →</button></span></div></div>';
   $('dev-filter').value = devFilter; $('dev-q').value = devQ;
   loadDevices();
 }
-// Latest APM packet details as one line; weak CSQ / no main power / low battery in bold red.
-function infoText(i) {
-  const s = status?.settings || {}, warn = t => '<b class="warn">' + t + '</b>';
-  const csq = i.csq == null ? 'CSQ —' : (i.csq < (s.gsmWeakBelow ?? 10) ? warn('CSQ ' + i.csq + ' weak') : 'CSQ ' + i.csq);
-  const main = i.mainVolts == null ? 'Main —' : (i.mainVolts < 7 ? warn('Main power ' + i.mainVolts + ' V (disconnected)') : 'Main power ' + i.mainVolts + ' V');
-  const bat = i.batteryVolts == null ? 'Battery —' : (i.batteryVolts < (s.batteryLowVolts ?? 3.6) ? warn('Battery ' + i.batteryVolts + ' V low') : 'Battery ' + i.batteryVolts + ' V');
-  return [csq, main, bat, 'SIM ' + esc(i.sim || '—'), 'FW ' + esc(i.firmware || '—')].join(' · ');
-}
-// APM packet details; the title shows when they were reported.
-function infoCells(i) {
-  if (!i) return '<td colspan="5"><small>Waiting for APM packet</small></td>';
-  const n = (v, u = '') => v === null || v === undefined ? '—' : esc(String(v)) + u;
-  const t = ' title="Reported ' + esc(date(i.at)) + '"';
-  return '<td' + t + '>' + n(i.csq) + '</td><td' + t + '>' + n(i.mainVolts, ' V') + '</td><td' + t + '>' + n(i.batteryVolts, ' V') + '</td><td' + t + '>' + n(i.sim) + '</td><td' + t + '>' + n(i.firmware) + '</td>';
-}
+const srvCell = s => stBadge(s.confirmed) + (s.suspected ? ' ' + badge('confirming', 'review') : '') + '<small class="sub">last data ' + esc(date(s.lastDataAt)) + '</small>';
 async function loadDevices() {
   try {
     const d = await api('/api/devices?filter=' + encodeURIComponent(devFilter) + '&q=' + encodeURIComponent(devQ) + '&page=' + devPage);
-    const since = s => s.since ? '<small>since ' + esc(date(s.since)) + '</small>' : '';
-    $('dev-body').innerHTML = d.rows.map(r => '<tr><td><span class="imei">' + esc(r.imei) + '</span><small>' + esc(r.vehicle) + '</small></td>' +
-      '<td>' + stBadge(r.tn.confirmed) + (r.tn.suspected ? ' ' + badge('suspected', 'review') : '') + since(r.tn) + '</td><td>' + esc(date(r.tn.lastDataAt)) + '</td>' +
-      '<td>' + stBadge(r.apm.confirmed) + (r.apm.suspected ? ' ' + badge('suspected', 'review') : '') + since(r.apm) + '</td><td>' + esc(date(r.apm.lastDataAt)) + '</td>' +
-      infoCells(r.info) + '<td>' + esc(date(r.tn.lastCheckedAt)) + '</td><td>' + r.eventsToday + '</td>' +
-      '<td><button class="button secondary" data-action="details" data-imei="' + esc(r.imei) + '">Details</button><button class="button danger" data-action="remove" data-imei="' + esc(r.imei) + '">Remove</button></td></tr>').join('') ||
-      '<tr><td colspan="13"><div class="empty"><p>No devices match.</p></div></td></tr>';
+    $('dev-body').innerHTML = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td><span class="imei">' + esc(r.imei) + '</span><small class="sub">' + esc(r.vehicle) + '</small></td>' +
+      '<td>' + srvCell(r.tn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + healthChips(r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
+      '<tr><td colspan="5"><div class="empty"><p>No devices match.</p></div></td></tr>';
     devTotal = d.total; const pages = Math.max(1, Math.ceil(d.total / 25));
-    $('dev-count').textContent = d.total + ' device(s) · page ' + d.page + ' of ' + pages;
+    $('dev-count').textContent = d.total + ' device(s)'; $('dev-pages').textContent = 'Page ' + d.page + ' of ' + pages;
   } catch (x) { toast(x.message, true); }
 }
 
@@ -175,20 +278,35 @@ async function submitImport() {
 }
 
 // ---------- Device detail ----------
+function srvBlock(name, s) {
+  return '<div class="sblock"><div class="sblock-head"><b>' + name + '</b>' + stBadge(s.confirmed) + '</div><dl>' +
+    '<dt>Last data</dt><dd>' + esc(date(s.lastDataAt)) + (s.lastDataAt ? ' <span class="sub">(' + esc(ago(s.lastDataAt)) + ' ago)</span>' : '') + '</dd>' +
+    '<dt>' + esc(s.confirmed) + ' since</dt><dd>' + esc(date(s.since)) + '</dd><dt>Last checked</dt><dd>' + esc(date(s.lastCheckedAt)) + '</dd></dl></div>';
+}
 async function openDetail(imei, focusId) {
   try {
     const d = await api('/api/devices/' + encodeURIComponent(imei));
     const evs = d.events.map(e => {
       const likely = [e.primaryReason, ...(e.supportingReasons || [])].filter(Boolean);
-      return '<details class="ev-detail" data-id="' + esc(e.id) + '" data-day="' + istDay(e.confirmedAt) + '"' + (e.id === focusId ? ' open' : '') + '><summary>' + esc(date(e.confirmedAt)) + ' · <b>' + esc(SRV[e.server] || e.server) + ' → ' + esc(String(e.direction).toUpperCase()) +
-        '</b> · ' + esc(e.primaryReason) + '</summary><div class="ev-body"><p>Last data ' + esc(date(e.lastDataAt)) + (e.lastDataSource === 'detected' ? ' (est.)' : '') +
+      return '<details class="ev-detail" data-id="' + esc(e.id) + '" data-day="' + istDay(e.confirmedAt) + '"' + (e.id === focusId ? ' open' : '') + '><summary>' + esc(date(e.confirmedAt)) + ' · <b>' + (e.direction === 'Inactive' ? '▼ ' : '▲ ') + esc(SRV[e.server] || e.server) + ' ' + (e.direction === 'Inactive' ? 'went offline' : 'back online') +
+        '</b> · ' + esc(e.primaryReason) + '</summary><div class="ev-body"><p>Last data ' + esc(fullDate(e.lastDataAt)) + (e.lastDataSource === 'detected' ? ' (est.)' : '') +
         (likely.length > 1 ? '<br>Supporting: ' + esc(likely.slice(1).join('; ')) : '') + '</p><div class="evidence">Loading evidence…</div></div></details>';
-    }).join('') || '<p>No events in the last 90 days.</p>';
-    const reads = [...d.readings].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt)).map(r => '<tr><td>' + esc(date(r.checkedAt)) + '</td><td>' + esc(SRV[r.server] || r.server) + '</td><td>' + stBadge(r.status) + '</td><td>' + esc(date(r.lastDataAt)) + '</td><td>' + (r.popup ? 'popup' : '') + esc(r.error || '') + '</td></tr>').join('');
-    $('detail-content').innerHTML = '<h2>' + esc(d.device.imei) + '</h2><p>' + esc(d.device.vehicle) + '</p><div class="actions">TN ' + stBadge(d.state.tn.confirmed) + ' APM ' + stBadge(d.state.apm.confirmed) + '</div>' +
-      '<h3 class="details-title">Events (newest first)</h3>' + evs + '<h3 class="details-title">Last 20 readings</h3><div class="table-wrap"><table><thead><tr><th>Checked</th><th>Server</th><th>Status</th><th>Last data</th><th>Note</th></tr></thead><tbody>' + (reads || '<tr><td colspan="5">No readings.</td></tr>') + '</tbody></table></div>';
+    }).join('') || '<p class="sub">No events in the last 90 days.</p>';
+    let lastDay = '';
+    const reads = [...d.readings].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt)).map(r => {
+      const day = istDay(r.checkedAt), head = day !== lastDay ? '<tr class="date-row"><td colspan="5">' + esc(dayLabel(r.checkedAt)) + '</td></tr>' : '';
+      lastDay = day;
+      return head + '<tr><td>' + esc(time(r.checkedAt)) + '</td><td>' + esc(SRV[r.server] || r.server) + '</td><td>' + stBadge(r.status) + '</td><td>' + esc(date(r.lastDataAt)) + '</td><td>' + (r.popup ? 'TN popup ' : '') + esc(r.error || '') + '</td></tr>';
+    }).join('');
+    $('detail-content').innerHTML = '<div class="dlg-head"><div><h2 class="mono">' + esc(d.device.imei) + '</h2>' + (d.device.vehicle ? '<p class="sub">' + esc(d.device.vehicle) + '</p>' : '') + '</div></div>' +
+      '<div class="sblocks">' + srvBlock('TN', d.state.tn) + srvBlock('APM', d.state.apm) + '</div>' +
+      '<h3 class="details-title">Latest APM packet</h3><div class="dlg-health">' + healthChips(d.info) + '</div>' +
+      '<h3 class="details-title">Events (newest first)</h3>' + evs +
+      '<h3 class="details-title">Last 20 readings</h3><div class="table-wrap"><table class="compact"><thead><tr><th>Checked</th><th>Server</th><th>Status</th><th>Last data</th><th>Note</th></tr></thead><tbody>' + (reads || '<tr><td colspan="5">No readings.</td></tr>') + '</tbody></table></div>' +
+      '<div class="dlg-danger"><span class="sub">Stop watching this device. Its saved events stay in reports.</span><button class="button danger" data-action="remove" data-imei="' + esc(d.device.imei) + '">Remove device</button></div>';
     $('dialog-toast').hidden = true; if (!$('detail').open) $('detail').showModal();
-    const open = $('detail-content').querySelector('details[open]'); if (open) loadEvidence(open);
+    $('detail').scrollTop = 0;
+    const open = $('detail-content').querySelector('details[open]'); if (open) { loadEvidence(open); open.scrollIntoView({ block: 'start' }); }
   } catch (x) { toast(x.message, true); }
 }
 const yn = v => v == null ? '—' : v ? 'Yes' : 'No';
@@ -197,47 +315,71 @@ async function loadEvidence(el) {
   try {
     const ev = await api('/api/events/' + encodeURIComponent(el.dataset.id) + '?day=' + encodeURIComponent(el.dataset.day));
     const lines = (ev.reason?.evidenceLines || []).map(l => '<li>' + esc(l) + '</li>').join('');
-    const pk = (ev.packets || []).map(p => { const v = p.pvt || {}; return '<tr><td>' + esc(date(p.logAt)) + '</td><td>' + yn(v.mainPowerConnected) + (v.mainVoltage != null ? ' (' + esc(v.mainVoltage) + ' V)' : '') + '</td><td>' + esc(v.batteryVoltage ?? '—') + '</td><td>' + esc(v.gsm ?? '—') + '</td><td>' + yn(v.ignition) + '</td><td>' + esc((p.alertIds || []).join(', ') || '—') + '</td><td class="mono">' + esc(p.raw) + '</td></tr>'; }).join('');
-    box.innerHTML = (lines ? '<ul>' + lines + '</ul>' : '') + (pk ? '<div class="table-wrap"><table class="packets"><thead><tr><th>Time</th><th>Power</th><th>Battery</th><th>GSM</th><th>Ignition</th><th>Alerts</th><th>Raw</th></tr></thead><tbody>' + pk + '</tbody></table></div>' : '<p>No packets recorded.</p>');
+    const pk = (ev.packets || []).map(p => { const v = p.pvt || {}; return '<tr><td>' + esc(date(p.logAt)) + '</td><td>' + yn(v.mainPowerConnected) + (v.mainVoltage != null ? ' (' + esc(v.mainVoltage) + ' V)' : '') + '</td><td>' + esc(v.batteryVoltage ?? '—') + '</td><td>' + esc(v.gsm ?? '—') + '</td><td>' + yn(v.gpsFix) + '</td><td>' + yn(v.ignition) + '</td><td>' + esc((p.alertIds || []).join(', ') || '—') + '</td><td class="mono">' + esc(p.raw) + '</td></tr>'; }).join('');
+    box.innerHTML = (lines ? '<ul>' + lines + '</ul>' : '') + (pk ? '<div class="table-wrap"><table class="packets"><thead><tr><th>Time</th><th>Main power</th><th>Battery (V)</th><th>CSQ</th><th>GPS fix</th><th>Ignition</th><th>Alerts</th><th>Raw</th></tr></thead><tbody>' + pk + '</tbody></table></div>' : '<p>No packets recorded.</p>');
   } catch (x) { box.textContent = x.message; }
 }
-document.addEventListener('toggle', e => { if (e.target.matches?.('details.ev-detail') && e.target.open) loadEvidence(e.target); }, true);
+document.addEventListener('toggle', e => {
+  const t = e.target;
+  if (t.matches?.('details.ev-detail') && t.open) loadEvidence(t);
+  else if (t.matches?.('details.evc-more')) t.open ? openEv.add(t.dataset.ev) : openEv.delete(t.dataset.ev);
+  else if (t.matches?.('details.agroup')) t.open ? closedGroups.delete(t.dataset.group) : closedGroups.add(t.dataset.group);
+}, true);
 
 // ---------- Reports ----------
 let rFrom = '', rTo = '';
+const prettyDay = d => fmt(new Date(d + 'T12:00:00+05:30'), { day: 'numeric', month: 'short', year: 'numeric' });
 function renderReports() {
   rFrom = rFrom || istDay(Date.now()); rTo = rTo || rFrom;
-  $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">REPORTS</div><h1>Reports</h1></div></div><div class="card"><div class="card-body stack">' +
-    '<div class="actions"><button class="button secondary" data-action="range" data-r="today">Today</button><button class="button secondary" data-action="range" data-r="yesterday">Yesterday</button></div>' +
+  $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">REPORTS</div><h1>Reports</h1><p class="sub">Excel summary (who went offline / came online and why) and a ZIP of every event\'s logs.</p></div></div>' +
+    '<div class="card"><div class="card-body stack">' +
+    '<div class="actions"><button class="button secondary" data-action="range" data-r="today">Today</button><button class="button secondary" data-action="range" data-r="yesterday">Yesterday</button><button class="button secondary" data-action="range" data-r="week">Last 7 days</button></div>' +
     '<div class="form-grid"><div class="field"><label for="r-from">From</label><input id="r-from" type="date"></div><div class="field"><label for="r-to">To</label><input id="r-to" type="date"></div></div>' +
-    '<div id="r-preview">Loading…</div><div class="actions"><button class="button" data-action="dl-xlsx">Download summary (Excel)</button><button class="button secondary" data-action="dl-zip">Download logs (ZIP)</button></div></div></div>';
+    '<p class="range-label" id="r-label"></p><div id="r-preview">Loading…</div>' +
+    '<div class="actions"><button class="button" data-action="dl-xlsx">⬇ Download summary (Excel)</button><button class="button secondary" data-action="dl-zip">⬇ Download logs (ZIP)</button></div></div></div>';
   $('r-from').value = rFrom; $('r-to').value = rTo; loadPreview();
 }
 async function loadPreview() {
+  $('r-label').textContent = 'Period: ' + (rFrom === rTo ? prettyDay(rFrom) : prettyDay(rFrom) + ' to ' + prettyDay(rTo));
   try {
     const e = await api('/api/events?from=' + rFrom + '&to=' + rTo), n = (s, d) => e.filter(x => x.server === s && x.direction === d).length;
-    $('r-preview').innerHTML = '<div class="kv"><div><span>TN went offline</span><strong>' + n('Tn', 'Inactive') + '</strong></div><div><span>TN came online</span><strong>' + n('Tn', 'Active') + '</strong></div><div><span>APM went offline</span><strong>' + n('Apm', 'Inactive') + '</strong></div><div><span>APM came online</span><strong>' + n('Apm', 'Active') + '</strong></div></div>' + (e.length >= 500 ? '<p>Preview shows the newest 500 events; the downloads contain all of them.</p>' : '');
+    const offAll = e.filter(x => x.direction === 'Inactive');
+    const off = offAll.slice(0, 15).map(x => {
+      const p = (x.findings || []).find(f => f.problem);
+      return '<tr><td>' + esc(date(x.confirmedAt)) + '</td><td class="mono">' + esc(x.imei) + '</td><td>' + esc(SRV[x.server]) + '</td><td>' + esc(date(x.lastDataAt)) + '</td><td>' + esc(p ? shortIssue(p) : x.primaryReason) + '</td><td>' + (isResolved(x) ? badge('Recovered', 'low') : badge('Offline', 'high')) + '</td></tr>';
+    }).join('');
+    $('r-preview').innerHTML = '<div class="kv"><div><span>▼ TN went offline</span><strong>' + n('Tn', 'Inactive') + '</strong></div><div><span>▲ TN came online</span><strong>' + n('Tn', 'Active') + '</strong></div><div><span>▼ APM went offline</span><strong>' + n('Apm', 'Inactive') + '</strong></div><div><span>▲ APM came online</span><strong>' + n('Apm', 'Active') + '</strong></div></div>' +
+      (off ? '<h3 class="details-title">Went offline (newest ' + Math.min(15, offAll.length) + ' of ' + offAll.length + ')</h3><div class="table-wrap"><table class="compact"><thead><tr><th>Detected</th><th>IMEI</th><th>Server</th><th>Last data</th><th>Issue</th><th>Now</th></tr></thead><tbody>' + off + '</tbody></table></div>' : '<p class="sub">No devices went offline in this period.</p>') +
+      (e.length >= 500 ? '<p class="sub">Preview shows the newest 500 events; the downloads contain all of them.</p>' : '');
   } catch (x) { $('r-preview').textContent = x.message; }
 }
 function setRange(from, to) { if (!from || !to || to < from) return; rFrom = from; rTo = to; $('r-from').value = from; $('r-to').value = to; loadPreview(); }
 
 // ---------- Settings ----------
+const mask = u => u ? '•'.repeat(Math.max(3, u.length - 3)) + u.slice(-3) : '';
 async function renderSettings() {
   $('content').innerHTML = '<p>Loading…</p>';
   try {
     const [s, cr, st] = await Promise.all([api('/api/settings'), api('/api/credentials'), api('/api/storage')]);
-    settingsCache = s;
-    const num = (id, label, v, min, max) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="number" step="any" min="' + min + '" max="' + max + '" value="' + v + '"></div>';
-    const cred = (id, name) => '<div class="cred-row"><strong>' + name + '</strong><input id="u-' + id + '" placeholder="Username" autocomplete="off" value="' + esc(cr[id] || '') + '" aria-label="' + name + ' username"><input id="p-' + id + '" type="password" placeholder="Password" autocomplete="new-password" aria-label="' + name + ' password"><div class="actions"><button class="button" data-action="save-cred" data-p="' + id + '">Save</button><button class="button secondary" data-action="test-cred" data-p="' + id + '">Test login</button></div></div>';
-    $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">SETTINGS</div><h1>Settings &amp; connection</h1></div></div>' +
-      '<div class="card"><div class="card-head"><h2>Portal logins</h2><button class="button secondary" data-action="login">Open Chrome login</button></div><div class="card-body">' + cred('tn-suraksha', 'TN server') + cred('apmconnect', 'APM Connect') + '</div></div>' +
-      '<div class="card"><div class="card-head"><h2>Monitoring</h2></div><div class="card-body"><div class="set-grid">' +
-      num('s-tnc', 'TN cut-off (hours)', s.tnCutoffHours, 0.5, 24) + num('s-apmc', 'APM cut-off (hours)', s.apmCutoffHours, 0.5, 24) +
-      num('s-apmi', 'APM poll interval (minutes)', s.apmIntervalSeconds / 60, 1, 60) + num('s-tnr', 'TN minimum re-check (minutes)', s.tnMinRecheckSeconds / 60, 1, 60) +
-      num('s-conf', 'Confirm delay (minutes)', s.confirmDelaySeconds / 60, 0.5, 10) + num('s-gsm', 'GSM weak below', s.gsmWeakBelow, 1, 31) + num('s-bat', 'Battery low below (V)', s.batteryLowVolts, 2, 5) +
-      '</div><div class="actions"><label class="check"><input id="s-auto" type="checkbox"' + (s.autoStart ? ' checked' : '') + '> Auto-start at sign-in</label><label class="check"><input id="s-sound" type="checkbox"' + (s.sound ? ' checked' : '') + '> Sound on TN inactive</label><button class="button" data-action="save-settings">Save settings</button></div></div></div>' +
-      '<div class="card"><div class="card-head"><h2>Storage</h2></div><div class="card-body"><p>Used: ' + (st.bytes / 1048576).toFixed(1) + ' MB · oldest day: ' + esc(st.oldestDay || 'none') + '</p><div class="actions"><label for="s-days">Delete data older than</label><input id="s-days" type="number" min="7" value="90"> days <button class="button danger" data-action="cleanup">Delete</button></div></div></div>' +
-      '<div class="card"><div class="card-body"><button class="button danger" data-action="exit">Exit application</button></div></div>';
+    settingsCache = s; credsCache = cr;
+    const num = (id, label, v, min, max, help) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="number" step="any" min="' + min + '" max="' + max + '" value="' + v + '">' + (help ? '<small class="sub">' + help + '</small>' : '') + '</div>';
+    const cred = (id, name) => '<div class="cred-row"><strong>' + name + '</strong><input id="u-' + id + '" autocomplete="off" placeholder="' + esc(cr[id] ? 'Saved: ' + mask(cr[id]) + ' (type to change)' : 'Username') + '" aria-label="' + name + ' username">' +
+      '<input id="p-' + id + '" type="password" placeholder="Password" autocomplete="new-password" aria-label="' + name + ' password"><div class="actions"><button class="button" data-action="save-cred" data-p="' + id + '">Save</button><button class="button secondary" data-action="test-cred" data-p="' + id + '">Test login</button></div></div>';
+    const tab = (v, label) => '<button class="seg-btn' + (sTab === v ? ' on' : '') + '" data-action="stab" data-v="' + v + '">' + label + '</button>';
+    const body = {
+      logins: '<div class="card"><div class="card-head"><h2>Portal logins</h2><button class="button secondary" data-action="login">Open Chrome login</button></div><div class="card-body"><p class="sub">Saved logins are hidden. Type a new username only to change it.</p>' + cred('tn-suraksha', 'TN server') + cred('apmconnect', 'APM Connect') + '</div></div>',
+      monitoring: '<div class="card"><div class="card-head"><h2>Monitoring</h2></div><div class="card-body"><div class="set-grid">' +
+        num('s-tnc', 'TN cut-off (hours)', s.tnCutoffHours, 0.5, 24, 'No TN data for this long = inactive') + num('s-apmc', 'APM cut-off (hours)', s.apmCutoffHours, 0.5, 24, 'No APM data for this long = inactive') +
+        num('s-apmi', 'APM check every (minutes)', s.apmIntervalSeconds / 60, 1, 60) + num('s-tnr', 'TN re-check at least every (minutes)', s.tnMinRecheckSeconds / 60, 1, 60) +
+        num('s-conf', 'Confirm delay (minutes)', s.confirmDelaySeconds / 60, 0.5, 10, 'Second TN check before an inactive alert') + num('s-gsm', 'Weak signal below (CSQ)', s.gsmWeakBelow, 1, 31) + num('s-bat', 'Battery low below (V)', s.batteryLowVolts, 2, 5) +
+        '</div><div class="actions"><label class="check"><input id="s-auto" type="checkbox"' + (s.autoStart ? ' checked' : '') + '> Start automatically when Windows signs in</label><label class="check"><input id="s-sound" type="checkbox"' + (s.sound ? ' checked' : '') + '> Sound on TN inactive</label><button class="button" data-action="save-settings">Save settings</button></div></div></div>',
+      storage: '<div class="card"><div class="card-head"><h2>Storage</h2></div><div class="card-body"><p>Used: <b>' + (st.bytes / 1048576).toFixed(1) + ' MB</b> · oldest day kept: ' + esc(st.oldestDay ? prettyDay(st.oldestDay) : 'none') + '</p>' +
+        '<p class="sub">Deleting removes saved readings, event logs and evidence files older than the number of days below. Those events will no longer appear in reports or ZIP exports. The device list and logins are kept. This cannot be undone.</p>' +
+        '<div class="actions"><label for="s-days">Delete data older than</label><input id="s-days" type="number" min="7" value="90"> days <button class="button danger" data-action="cleanup">Delete old data</button></div></div></div>',
+      app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
+    };
+    $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">SETTINGS</div><h1>Settings &amp; connection</h1></div><div class="seg">' +
+      tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('storage', 'Storage') + tab('app', 'Application') + '</div></div>' + body[sTab];
   } catch (x) { $('content').innerHTML = '<p>' + esc(x.message) + '</p>'; }
 }
 async function saveSettings() {
@@ -245,7 +387,7 @@ async function saveSettings() {
   // POST replaces the whole record: start from the last GET.
   const next = { ...settingsCache, tnCutoffHours: v('s-tnc'), apmCutoffHours: v('s-apmc'), apmIntervalSeconds: Math.round(v('s-apmi') * 60), tnMinRecheckSeconds: Math.round(v('s-tnr') * 60),
     confirmDelaySeconds: Math.round(v('s-conf') * 60), gsmWeakBelow: Math.round(v('s-gsm')), batteryLowVolts: v('s-bat'), autoStart: $('s-auto').checked, sound: $('s-sound').checked };
-  settingsCache = await api('/api/settings', next); toast('Settings saved.');
+  settingsCache = await api('/api/settings', next); toast('Settings saved.'); poll();
 }
 
 // ---------- Navigation and actions ----------
@@ -254,44 +396,56 @@ function setView(v) {
   view = v; $('breadcrumb').textContent = titles[v];
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
   ({ monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings })[v]();
+  if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {
   const nav = e.target.closest('[data-view]'); if (nav) { setView(nav.dataset.view); return; }
   if (e.target.id === 'close-detail') { $('detail').close(); return; }
   if (e.target.id === 'toast') { e.target.hidden = true; return; }
+  if (e.target.closest('summary')) return; // expanding a section, not an action
   const t = e.target.closest('[data-action]'); if (!t) return;
   const a = t.dataset.action, p = t.dataset;
   try {
     if (a === 'tile') { devFilter = p.filter; devPage = 1; devQ = ''; setView('devices'); }
+    else if (a === 'evtile') { evDir = p.filter; renderMonitor(); $('feed')?.scrollIntoView({ behavior: 'smooth' }); }
+    else if (a === 'evdir') { evDir = p.v; renderMonitor(); }
     else if (a === 'toggle') {
       if (status?.running && !confirm('Stop monitoring? Devices will no longer be checked.')) return;
       t.disabled = true; await api(status?.running ? '/api/monitor/stop' : '/api/monitor/start', {}); await poll();
     }
+    else if (a === 'sound') { const s = await api('/api/settings'); await api('/api/settings', { ...s, sound: !s.sound }); toast(s.sound ? 'Alert sound off.' : 'Alert sound on.'); await poll(); }
     else if (a === 'login') { const r = await api('/api/portals/login', {}); toast(r.message || 'Chrome login opened. Sign in to both tabs and leave Chrome open.'); }
     else if (a === 'logs' || a === 'details') openDetail(p.imei, p.id);
     else if (a === 'import') importDialog();
     else if (a === 'submit-import') await submitImport();
     else if (a === 'prev') { if (devPage > 1) { devPage--; loadDevices(); } }
     else if (a === 'next') { if (devPage * 25 < devTotal) { devPage++; loadDevices(); } }
-    else if (a === 'remove') { if (confirm('Stop watching ' + p.imei + '?')) { await api('/api/devices/' + encodeURIComponent(p.imei), undefined, 'DELETE'); toast('Device removed.'); loadDevices(); } }
-    else if (a === 'range') { const d = istDay(p.r === 'today' ? Date.now() : Date.now() - 86400000); setRange(d, d); }
+    else if (a === 'remove') {
+      if (confirm('Stop watching ' + p.imei + '? It will no longer be checked. Its saved events stay in reports.')) {
+        await api('/api/devices/' + encodeURIComponent(p.imei), undefined, 'DELETE'); if ($('detail').open) $('detail').close(); toast('Device removed.'); if (view === 'devices') loadDevices(); else poll();
+      }
+    }
+    else if (a === 'range') { const day = k => istDay(Date.now() - k * 86400000); if (p.r === 'today') setRange(day(0), day(0)); else if (p.r === 'yesterday') setRange(day(1), day(1)); else setRange(day(6), day(0)); }
     else if (a === 'dl-xlsx') window.location.assign('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'stab') { sTab = p.v; renderSettings(); }
     else if (a === 'save-cred') {
-      const id = p.p; await api('/api/credentials', { portalId: id, username: $('u-' + id).value, password: $('p-' + id).value }); $('p-' + id).value = ''; toast('Credentials saved.');
+      const id = p.p, username = $('u-' + id).value.trim() || credsCache[id] || '';
+      await api('/api/credentials', { portalId: id, username, password: $('p-' + id).value }); toast('Login saved.'); renderSettings();
     }
     else if (a === 'test-cred') { t.disabled = true; const r = await api('/api/credentials/test', { portalId: p.p }); toast(r.message || (r.ok ? 'OK' : 'Failed'), !r.ok); }
     else if (a === 'save-settings') await saveSettings();
     else if (a === 'cleanup') {
       const n = parseInt($('s-days').value, 10);
-      if (confirm('Permanently delete event, reading and log data older than ' + n + ' days?')) { const r = await api('/api/storage/cleanup', { olderThanDays: n }); toast('Deleted ' + r.deleted + ' item(s).'); renderSettings(); }
+      if (confirm('Permanently delete readings, event logs and evidence older than ' + n + ' days? This cannot be undone.')) { const r = await api('/api/storage/cleanup', { olderThanDays: n }); toast('Deleted ' + r.deleted + ' item(s).'); renderSettings(); }
     }
     else if (a === 'exit') { if (confirm('Exit the application? Monitoring will stop.')) { await api('/api/app/exit', {}); toast('Application is exiting.'); } }
   } catch (x) { toast(x.message, true); }
   finally { if (a === 'toggle' || a === 'test-cred') t.disabled = false; }
 });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('tr.row-click')) openDetail(e.target.dataset.imei); });
 document.addEventListener('change', e => {
-  if (e.target.id === 'ev-filter') { evFilter = e.target.value; renderMonitor(); }
+  if (e.target.id === 'ev-filter') { evFilter = e.target.value; e.target.blur(); renderMonitor(); }
   else if (e.target.id === 'dev-filter') { devFilter = e.target.value; devPage = 1; loadDevices(); }
   else if (e.target.id === 'r-from' || e.target.id === 'r-to') setRange($('r-from').value, $('r-to').value);
 });

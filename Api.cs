@@ -66,6 +66,21 @@ public static partial class Api
         return list;
     }
 
+    /// <summary>Why a device is down right now: server side first (one server still receives), then what its
+    /// last APM packet shows. Order is the order the dashboard groups them in.</summary>
+    public static (string Key, string Label)? Cause(DeviceState st, DeviceInfo? i, MonitorSettings s)
+    {
+        bool tnOff = st.Tn.Confirmed == Status.Inactive, apmOff = st.Apm.Confirmed == Status.Inactive;
+        if (!tnOff && !apmOff) return null;
+        if (tnOff && st.Apm.Confirmed == Status.Active) return ("tn-server", "TN not receiving, APM is live");
+        if (apmOff && st.Tn.Confirmed == Status.Active) return ("apm-server", "APM not receiving, TN is live");
+        if (i?.MainVolts is < 7) return ("power", "Main power disconnected");
+        if (i?.Csq is { } c && c < s.GsmWeakBelow) return ("signal", "Weak signal (CSQ below " + s.GsmWeakBelow + ")");
+        if (i?.GpsFix == false) return ("gps", "GPS not fixed");
+        if (i?.BatteryVolts is { } b && b < s.BatteryLowVolts) return ("battery", "Internal battery low");
+        return ("no-data", "No data on any server (device off or no network)");
+    }
+
     public static void Map(WebApplication app)
     {
         var env = app.Environment;
@@ -170,6 +185,8 @@ public static partial class Api
             {
                 "tn-inactive" => x.State.Tn.Confirmed == Status.Inactive,
                 "tn-active" => x.State.Tn.Confirmed == Status.Active,
+                "apm-active" => x.State.Apm.Confirmed == Status.Active,
+                "unknown" => x.State.Tn.Confirmed == Status.Unknown || x.State.Apm.Confirmed == Status.Unknown,
                 "apm-inactive" => x.State.Apm.Confirmed == Status.Inactive,
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
@@ -185,6 +202,20 @@ public static partial class Api
             };
         });
 
+        app.MapGet("/api/attention", () =>
+        {
+            var s = store.Read();
+            return s.Devices.Select(d =>
+            {
+                var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
+                var info = s.Info.GetValueOrDefault(d.Imei);
+                if (Cause(st, info, s.Settings) is not { } c) return null;
+                var since = new[] { st.Tn.Confirmed == Status.Inactive ? st.Tn.LastDataAt ?? st.Tn.Since : null,
+                    st.Apm.Confirmed == Status.Inactive ? st.Apm.LastDataAt ?? st.Apm.Since : null }.Where(t => t is not null).Min();
+                return new { imei = d.Imei, vehicle = d.Vehicle, cause = c.Key, label = c.Label, since, tn = st.Tn, apm = st.Apm, info };
+            }).Where(x => x is not null).OrderByDescending(x => x!.since).ToList();
+        });
+
         app.MapGet("/api/devices/{imei}", async (string imei, CancellationToken ct) =>
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
@@ -194,7 +225,7 @@ public static partial class Api
             var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
             var events = (await journal.ReadEventsAsync(today.AddDays(-90), today, ct)).Where(e => e.Imei == imei).OrderByDescending(e => e.ConfirmedAt).ToList();
             var readings = (await journal.RecentReadingsAsync(imei, 20, ct)).AsEnumerable().Reverse().ToList();
-            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings });
+            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Info.GetValueOrDefault(imei) });
         });
 
         app.MapGet("/api/events", async (HttpRequest req, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>

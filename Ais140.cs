@@ -55,7 +55,8 @@ public static class Ais140
         double? Num(int i) => double.TryParse(v[i].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : null;
         string? Text(int i) => v[i].Trim() is { Length: > 0 } t ? t : null;
         var sim = new[] { 21, 22 }.Select(Text).FirstOrDefault(t => t is not null && !double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out _));
-        return new DeviceInfo(logAt, Num(28) is { } g ? (int)g : null, Num(24), Num(25), sim, Text(2));
+        var fix = v[8].Trim() == "1" ? true : v[8].Trim() == "0" ? false : (bool?)null;
+        return new DeviceInfo(logAt, Num(28) is { } g ? (int)g : null, Num(24), Num(25), sim, Text(2), fix);
     }
 
     public static string[] AlertIds(string raw)
