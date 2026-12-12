@@ -46,6 +46,7 @@ function evRow(e, pinned) {
     ' · <b>' + esc(SRV[e.server] || e.server) + ' → ' + esc(String(e.direction).toUpperCase()) + '</b>' + (pinned ? '<span class="pin">PINNED</span>' : '') +
     ' · last data ' + esc(date(e.lastDataAt)) + est + off +
     (e.now ? '<span class="ev-likely">Now: TN ' + esc(e.now.tn.confirmed) + ' (last data ' + esc(date(e.now.tn.lastDataAt)) + ') · APM ' + esc(e.now.apm.confirmed) + ' (last data ' + esc(date(e.now.apm.lastDataAt)) + ')</span>' : '') +
+    (e.info ? '<span class="ev-likely">Latest from APM (' + esc(date(e.info.at)) + '): ' + infoText(e.info) + '</span>' : '') +
     (e.findings && e.findings.length ? '<span class="ev-findings">' + e.findings.map(f => '<span class="finding' + (f.problem ? ' problem' : '') + '">' + (f.problem ? '⚠ ' : '') + '<b>' + esc(f.item) + ':</b> ' + esc(f.value) + '</span>').join('') + '</span>' : '') +
     '<span class="ev-likely">Likely: ' + esc(likely || 'Unknown') + '</span></div>' +
     '<button class="button secondary" data-action="logs" data-imei="' + esc(e.imei) + '" data-id="' + esc(e.id) + '">View logs</button></div>';
@@ -126,6 +127,14 @@ function renderDevices() {
     '<div class="page-footer"><span id="dev-count"></span><span class="actions"><button class="button secondary" data-action="prev">Previous</button><button class="button secondary" data-action="next">Next</button></span></div></div>';
   $('dev-filter').value = devFilter; $('dev-q').value = devQ;
   loadDevices();
+}
+// Latest APM packet details as one line; weak CSQ / no main power / low battery in bold red.
+function infoText(i) {
+  const s = status?.settings || {}, warn = t => '<b class="warn">' + t + '</b>';
+  const csq = i.csq == null ? 'CSQ —' : (i.csq < (s.gsmWeakBelow ?? 10) ? warn('CSQ ' + i.csq + ' weak') : 'CSQ ' + i.csq);
+  const main = i.mainVolts == null ? 'Main —' : (i.mainVolts < 7 ? warn('Main power ' + i.mainVolts + ' V (disconnected)') : 'Main power ' + i.mainVolts + ' V');
+  const bat = i.batteryVolts == null ? 'Battery —' : (i.batteryVolts < (s.batteryLowVolts ?? 3.6) ? warn('Battery ' + i.batteryVolts + ' V low') : 'Battery ' + i.batteryVolts + ' V');
+  return [csq, main, bat, 'SIM ' + esc(i.sim || '—'), 'FW ' + esc(i.firmware || '—')].join(' · ');
 }
 // APM packet details; the title shows when they were reported.
 function infoCells(i) {

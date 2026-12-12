@@ -214,6 +214,7 @@ public static partial class Api
                 var full = e with { Findings = await FindingsFor(e, journal, snapshot.Settings, ct) };
                 var node = System.Text.Json.JsonSerializer.SerializeToNode(full, json.Value.SerializerOptions)!.AsObject();
                 node["now"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Status.GetValueOrDefault(e.Imei) ?? DeviceState.New(e.Imei), json.Value.SerializerOptions);
+                node["info"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Info.GetValueOrDefault(e.Imei), json.Value.SerializerOptions);
                 list.Add(node);
             }
             return Results.Ok(list);
