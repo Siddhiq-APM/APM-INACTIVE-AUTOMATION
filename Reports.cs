@@ -15,6 +15,9 @@ public static class Reports
     static string N(int n) => n.ToString(CultureInfo.InvariantCulture);
     static string Dir(Status s) => s == Status.Inactive ? "INACTIVE" : "ACTIVE";
     static string Srv(Server s) => s == Server.Tn ? "TN" : "APM";
+    // The flagged findings, e.g. "Main power: DISCONNECTED (0 V); Signal: WEAK, CSQ 7 (below 10)".
+    static string Issues(MonitorEvent e) => string.Join("; ", (e.Findings ?? []).Where(f => f.Problem).Select(f => $"{f.Item}: {f.Value}"));
+    static string Num(double? v) => v is { } x ? x.ToString("0.##", CultureInfo.InvariantCulture) : "";
 
     public static byte[] Summary(IReadOnlyList<MonitorEvent> rangeEvents, IReadOnlyList<MonitorEvent> history,
         AppState state, DateOnly from, DateOnly to, DateOnly todayIst)
@@ -25,7 +28,8 @@ public static class Reports
 
         // Currently offline: live state for today, else a replay of history to the end of `to`.
         var offline = new List<(string Imei, string Vehicle, Server Server, DateTimeOffset? Since, string Reason)>();
-        string LastInactiveReason(string imei, Server sv) => ordered.LastOrDefault(e => e.Imei == imei && e.Server == sv && e.Direction == Status.Inactive)?.PrimaryReason ?? "";
+        string LastInactiveReason(string imei, Server sv) => ordered.LastOrDefault(e => e.Imei == imei && e.Server == sv && e.Direction == Status.Inactive)?.PrimaryReason
+            ?? "Already offline when monitoring started";
         if (to == todayIst)
         {
             foreach (var d in state.Devices)
@@ -60,27 +64,37 @@ public static class Reports
         summary.AddRange(rangeEvents.GroupBy(e => e.PrimaryReason).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => new[] { g.Key, N(g.Count()) }));
 
-        var offRows = new List<string[]> { new[] { "Time detected", "IMEI", "Vehicle", "Server", "Last data at", "Last data is estimated", "Likely reason", "Supporting reasons", "Stayed offline for" } };
+        var offRows = new List<string[]> { new[] { "Time detected (IST)", "IMEI", "Vehicle", "Server", "Last data at (IST)", "Last data is estimated", "Likely reason", "Issues found", "Supporting reasons", "Stayed offline for" } };
         foreach (var e in rangeEvents.Where(e => e.Direction == Status.Inactive).OrderBy(e => e.DetectedAt))
         {
             var next = ordered.FirstOrDefault(a => a.Imei == e.Imei && a.Server == e.Server && a.Direction == Status.Active && a.ConfirmedAt > e.ConfirmedAt);
             offRows.Add([Time(e.DetectedAt), e.Imei, e.Vehicle, Srv(e.Server), Time(e.LastDataAt),
                 string.Equals(e.LastDataSource, Srv(e.Server), StringComparison.OrdinalIgnoreCase) ? "No" : "Yes",
-                e.PrimaryReason, string.Join("; ", e.SupportingReasons), next is null ? "Still offline" : Span(next.DetectedAt - e.DetectedAt)]);
+                e.PrimaryReason, Issues(e), string.Join("; ", e.SupportingReasons),
+                // The data gap: last data before going offline to the first data after coming back.
+                next is null ? "Still offline" : Span(next.LastDataAt - e.LastDataAt)]);
         }
 
-        var onRows = new List<string[]> { new[] { "Time detected", "IMEI", "Vehicle", "Server", "Was offline for", "Likely reason" } };
+        var onRows = new List<string[]> { new[] { "Time detected (IST)", "IMEI", "Vehicle", "Server", "Was offline for", "Offline since (IST)", "Likely reason", "Issues found" } };
         foreach (var e in rangeEvents.Where(e => e.Direction == Status.Active).OrderBy(e => e.DetectedAt))
         {
             var was = e.DurationOfPreviousState;
             if (was is null && ordered.LastOrDefault(p => p.Imei == e.Imei && p.Server == e.Server && p.Direction == Status.Inactive && p.ConfirmedAt < e.ConfirmedAt) is { } prev)
                 was = e.DetectedAt - prev.DetectedAt;
-            onRows.Add([Time(e.DetectedAt), e.Imei, e.Vehicle, Srv(e.Server), was is { } w ? Span(w) : "", e.PrimaryReason]);
+            onRows.Add([Time(e.DetectedAt), e.Imei, e.Vehicle, Srv(e.Server), was is { } w ? Span(w) : "",
+                e.PreviousStatusSince is { } ps ? Time(ps) : "", e.PrimaryReason, Issues(e)]);
         }
 
-        var curRows = new List<string[]> { new[] { "IMEI", "Vehicle", "Server", "Offline since", "Likely reason" } };
-        curRows.AddRange(offline.OrderBy(o => o.Imei, StringComparer.Ordinal).ThenBy(o => o.Server)
-            .Select(o => new[] { o.Imei, o.Vehicle, Srv(o.Server), o.Since is { } s ? Time(s) : "", o.Reason }));
+        var curRows = new List<string[]> { new[] { "IMEI", "Vehicle", "Server", "Offline since (IST)", "Likely reason",
+            "Other server", "APM packet at (IST)", "CSQ", "Main power (V)", "Internal battery (V)", "SIM", "Firmware" } };
+        curRows.AddRange(offline.OrderBy(o => o.Imei, StringComparer.Ordinal).ThenBy(o => o.Server).Select(o =>
+        {
+            var ds = state.Status.GetValueOrDefault(o.Imei);
+            var other = ds is null ? "" : o.Server == Server.Tn ? $"APM {ds.Apm.Confirmed}" : $"TN {ds.Tn.Confirmed}";
+            var i = state.Info.GetValueOrDefault(o.Imei);
+            return new[] { o.Imei, o.Vehicle, Srv(o.Server), o.Since is { } s ? Time(s) : "", o.Reason, other,
+                i is null ? "" : Time(i.At), i?.Csq is { } c ? N(c) : "", Num(i?.MainVolts), Num(i?.BatteryVolts), i?.Sim ?? "", i?.Firmware ?? "" };
+        }));
 
         return Xlsx.Build([("Summary", summary), ("Offline events", offRows), ("Online events", onRows), ("Currently offline", curRows)]);
     }
@@ -91,7 +105,7 @@ public static class Reports
     public static async Task WriteLogsZipAsync(Stream output, IReadOnlyList<MonitorEvent> rangeEvents, JournalStore journal, CancellationToken ct)
     {
         using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
-        var index = new List<string> { "time_ist,imei,vehicle,server,direction,last_data_ist,reason,file" };
+        var index = new List<string> { "time_ist,imei,vehicle,server,direction,last_data_ist,reason,issues,file" };
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in rangeEvents.OrderBy(e => e.ConfirmedAt))
         {
@@ -107,9 +121,9 @@ public static class Reports
                 if (doc is not null) await WriteEntry(zip, name + ".json", doc.RootElement.GetRawText(), ct);
                 await WriteEntry(zip, name + ".txt", doc is null ? Header(e) : EvidenceText(doc), ct);
             }
-            index.Add(string.Join(",", new[] { Time(e.ConfirmedAt), e.Imei, e.Vehicle, Srv(e.Server), e.Direction.ToString(), Time(e.LastDataAt), e.PrimaryReason, doc is null ? "" : name + ".json" }.Select(Csv)));
+            index.Add(string.Join(",", new[] { Time(e.ConfirmedAt), e.Imei, e.Vehicle, Srv(e.Server), e.Direction.ToString(), Time(e.LastDataAt), e.PrimaryReason, Issues(e), doc is null ? "" : name + ".json" }.Select(Csv)));
         }
-        await WriteEntry(zip, "index.csv", string.Join("\r\n", index) + "\r\n", ct);
+        await WriteEntry(zip, "index.csv", "\uFEFF" + string.Join("\r\n", index) + "\r\n", ct);
     }
 
     static async Task WriteEntry(ZipArchive zip, string name, string text, CancellationToken ct)

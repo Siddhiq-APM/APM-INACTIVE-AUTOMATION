@@ -59,6 +59,13 @@ public static partial class Api
         return OldFindings[e.Id] = ReasonEngine.FindingsFromPackets(e, packets, s);
     }
 
+    static async Task<List<MonitorEvent>> WithFindings(List<MonitorEvent> events, JournalStore journal, MonitorSettings s, CancellationToken ct)
+    {
+        var list = new List<MonitorEvent>(events.Count);
+        foreach (var e in events) list.Add(e with { Findings = await FindingsFor(e, journal, s, ct) });
+        return list;
+    }
+
     public static void Map(WebApplication app)
     {
         var env = app.Environment;
@@ -234,16 +241,17 @@ public static partial class Api
         {
             if (ReportRange(req, out var from, out var to) is { } bad) return Bad(bad);
             var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
-            var range = await journal.ReadEventsAsync(from, to, ct);
+            var snapshot = store.Read();
+            var range = await WithFindings(await journal.ReadEventsAsync(from, to, ct), journal, snapshot.Settings, ct);
             var history = await journal.ReadEventsAsync(from.AddDays(-30), today, ct);
-            return Results.File(Reports.Summary(range, history, store.Read(), from, to, today),
+            return Results.File(Reports.Summary(range, history, snapshot, from, to, today),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-summary_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
         });
 
         app.MapGet("/api/reports/logs.zip", async (HttpRequest req, CancellationToken ct) =>
         {
             if (ReportRange(req, out var from, out var to) is { } bad) return Bad(bad);
-            var events = await journal.ReadEventsAsync(from, to, ct);
+            var events = await WithFindings(await journal.ReadEventsAsync(from, to, ct), journal, store.Read().Settings, ct);
             return Results.Stream(async body =>
             {
                 // ZipArchive writes synchronously, which Kestrel's response body forbids: build in a temp file, then copy.

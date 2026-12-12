@@ -59,12 +59,15 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
         if (r.Ok && r.LatestDataAt is { } latest) await RefreshInfo(imei, latest, ct);
     }
 
-    // The routine poll carries no packets. Fetch the window around the last packet only when the stored
-    // details are missing or 10+ min behind it: once per inactive device, about every 10 min per active one.
+    // The routine poll carries no packets. Fetch logs only when the stored details are missing or 10+ min
+    // behind the last packet. Some devices send a $PVT only every 15-60 min, so a first look reaches back
+    // 3 h; later looks read only what arrived since the stored packet.
     async Task RefreshInfo(string imei, DateTimeOffset latest, CancellationToken ct)
     {
-        if (store.Read().Info.GetValueOrDefault(imei) is { } have && have.At >= latest.AddMinutes(-10)) return;
-        var r = await client.GetAsync(imei, latest.AddMinutes(-10), latest.AddMinutes(1), true, ct);
+        var have = store.Read().Info.GetValueOrDefault(imei);
+        if (have is not null && have.At >= latest.AddMinutes(-10)) return;
+        var from = have is not null && have.At > latest.AddHours(-3) ? have.At : latest.AddHours(-3);
+        var r = await client.GetAsync(imei, from, latest.AddMinutes(1), true, ct);
         if (!r.Ok) return;
         var info = r.Logs.Select(l => Ais140.Info(l.LogAt, l.Data)).FirstOrDefault(i => i is not null); // logs are newest first
         if (info is null) return;
