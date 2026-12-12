@@ -75,9 +75,28 @@ public static class ReasonEngine
 
     /// <summary>Exact checks with values: server side (TN vs APM), main power, CSQ, GPS fix, internal battery, ignition.
     /// Read from the last packet before going inactive, or the first packet after coming back.</summary>
-    public static Finding[] Findings(Server server, Status to, IReadOnlyList<PacketInfo> before, IReadOnlyList<PacketInfo> after, MonitorSettings s)
+    public static Finding[] Findings(Server server, Status to, IReadOnlyList<PacketInfo> before, IReadOnlyList<PacketInfo> after, MonitorSettings s,
+        DateTimeOffset? offlineFrom = null, DateTimeOffset? offlineTo = null)
     {
         var f = new List<Finding>();
+        // Coming back: what APM saw while this server had no data.
+        if (to == Status.Active && offlineFrom is { } of && offlineTo is { } ot && ot > of)
+        {
+            var during = before.Concat(after).Where(p => p.LogAt > of && p.LogAt < ot).Select(p => p.LogAt).OrderBy(t => t).ToList();
+            var edges = during.Prepend(of).Append(ot).ToList();
+            var gaps = edges.Zip(edges.Skip(1)).Where(g => g.Second - g.First >= TimeSpan.FromMinutes(10)).ToList();
+            string Clock(DateTimeOffset t) => t.ToOffset(TimeSpan.FromHours(5.5)).ToString("h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+            var gapText = string.Join(", ", gaps.Take(5).Select(g => $"{Clock(g.First)}–{Clock(g.Second)}")) + (gaps.Count > 5 ? $" (+{gaps.Count - 5} more)" : "");
+            if (server == Server.Apm) { }
+            else if (during.Count == 0)
+                f.Add(new("APM during outage", "No packets on APM either. Device was off or had no network", true));
+            else if (gaps.Count >= 2)
+                f.Add(new("APM during outage", $"Device sent in bursts ({during.Count} packets), silent {gapText} IST. Sleep mode / ignition off; TN did not record the bursts", true));
+            else
+                f.Add(new("APM during outage", $"APM kept receiving ({during.Count} packets) while TN had none. TN server/forwarding issue, not the device", true));
+            if (server == Server.Apm && gaps.Count > 0)
+                f.Add(new("No data", $"APM silent {gapText} IST", true));
+        }
         var inactive = to == Status.Inactive;
         if (before.Count == 0 && after.Count == 0) return [new("APM logs", "No packets in APM for this period", true)];
         if (server == Server.Tn && inactive)
@@ -115,7 +134,8 @@ public static class ReasonEngine
     {
         var split = e.Direction == Status.Inactive ? e.LastDataAt : e.PreviousStatusSince ?? e.DetectedAt;
         var all = packets.OrderBy(p => p.LogAt).ToList();
-        return Findings(e.Server, e.Direction, [.. all.Where(p => p.LogAt <= split)], [.. all.Where(p => p.LogAt > split)], s);
+        return Findings(e.Server, e.Direction, [.. all.Where(p => p.LogAt <= split)], [.. all.Where(p => p.LogAt > split)], s,
+            e.PreviousStatusSince, e.LastDataAt);
     }
 
     static List<PacketInfo>? Any(IEnumerable<PacketInfo> q) { var l = q.ToList(); return l.Count > 0 ? l : null; }

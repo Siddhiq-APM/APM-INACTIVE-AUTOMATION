@@ -46,6 +46,12 @@ static class ReasonTests
         var nogps = ReasonEngine.Findings(Server.Apm, Status.Inactive, [P(0, Pvt().Replace(",1,12", ",0,12"))], [], st);
         T.True(nogps.Any(f => f.Item == "GPS" && f.Problem), "gps not fixed");
         T.True(ReasonEngine.Findings(Server.Tn, Status.Inactive, [], [], st)[0].Problem, "no logs is a problem");
+        // coming back after a sleep pattern: bursts with long gaps during the TN outage
+        var bursts = new[] { P(0, Pvt()), P(60, Pvt()), P(61, Pvt()), P(120, Pvt()), P(180, Pvt()) };
+        var back = ReasonEngine.Findings(Server.Tn, Status.Active, [bursts[0]], bursts[1..], st, T0, T0.AddMinutes(180));
+        T.True(back[0].Item == "APM during outage" && back[0].Value.Contains("bursts"), "sleep bursts explained");
+        var dark = ReasonEngine.Findings(Server.Tn, Status.Active, [bursts[0]], [bursts[4]], st, T0, T0.AddMinutes(180));
+        T.True(dark[0].Value.Contains("APM either"), "no APM data during outage");
 
         // parsing
         var pvt = Ais140.ParsePvt(Pvt(power: "0", battery: "3.2", gsm: "7", ignition: "0", speed: "1.5"));

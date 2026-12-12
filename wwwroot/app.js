@@ -39,7 +39,9 @@ function evClass(e) { return e.direction === 'Active' ? 'ev-on' : e.server === '
 function evRow(e, pinned) {
   const likely = [e.primaryReason, ...(e.supportingReasons || [])].filter(Boolean).join('; ');
   const est = e.lastDataSource === 'detected' ? ' (est.)' : '';
-  const off = e.direction === 'Active' && e.durationOfPreviousState ? ' · offline ' + esc(dur(e.durationOfPreviousState)) : '';
+  // TN's own gap: from its last data before, to now. Flag gaps that began before monitoring started.
+  const early = e.previousStatusSince && status?.runningSince && e.previousStatusSince < status.runningSince ? ', already offline when monitoring started' : '';
+  const off = e.direction === 'Active' && e.durationOfPreviousState ? ' · ' + esc(SRV[e.server] || e.server) + ' had no data for ' + esc(dur(e.durationOfPreviousState)) + (e.previousStatusSince ? ' (since ' + esc(date(e.previousStatusSince)) + early + ')' : '') : '';
   return '<div class="ev ' + evClass(e) + '"><div class="ev-main"><b>' + esc(date(e.confirmedAt)) + '</b> · <span class="mono">' + esc(e.imei) + '</span> ' + esc(e.vehicle) +
     ' · <b>' + esc(SRV[e.server] || e.server) + ' → ' + esc(String(e.direction).toUpperCase()) + '</b>' + (pinned ? '<span class="pin">PINNED</span>' : '') +
     ' · last data ' + esc(date(e.lastDataAt)) + est + off +
