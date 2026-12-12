@@ -164,11 +164,9 @@ def scenario(data_dir, restart):
     # Unknown -> first reading is a baseline, not a transition: APM must be baselined Active before it flips.
     wait_for("3 devices APM Active", lambda: call("/api/status")[1]["counts"]["apmActive"] == 3)
 
-    # APM goes first so it is already Inactive when TN confirms; otherwise the TN event is (rightly)
-    # explained as a forwarding problem instead of the power cut.
     apm_dead(A)
-    wait_for("A/Apm/Inactive event", lambda: events(A, "Apm", "Inactive"))
     tn_set(A, popup="No Data Received")
+    wait_for("A/Apm/Inactive event", lambda: events(A, "Apm", "Inactive"))
     evs = wait_for("A/Tn/Inactive event", lambda: events(A, "Tn", "Inactive"))
     check("exactly one A/Tn/Inactive", len(evs) == 1, evs)
     check("reason main power", evs[0]["primaryReason"] == "Main power disconnected", evs[0]["primaryReason"])

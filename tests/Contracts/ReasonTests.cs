@@ -22,8 +22,8 @@ static class ReasonTests
 
     static PacketInfo P(int min, string raw) => Ais140.ToPacket(T0.AddMinutes(min), raw);
 
-    static Evidence Inactive(PacketInfo[] before, Status other = Status.Inactive, Server sv = Server.Tn)
-        => new(new Transition(Imei, sv, Status.Inactive, T0, "tn", T0, T0, null), other, null, before, [], true);
+    static Evidence Inactive(PacketInfo[] before, Status other = Status.Inactive, Server sv = Server.Tn, PacketInfo[]? after = null)
+        => new(new Transition(Imei, sv, Status.Inactive, T0, "tn", T0, T0, null), other, null, before, after ?? [], true);
 
     static Evidence Active(PacketInfo[] before, PacketInfo[] after, Status other = Status.Inactive,
         DateTimeOffset? otherSince = null, Server sv = Server.Tn)
@@ -48,7 +48,9 @@ static class ReasonTests
         T.Equal("09", string.Join(",", Ais140.AlertIds("alert id 9 TA:09")), "explicit 09");
 
         // inactive 1-8
-        T.Equal(Reasons.ForwardingToTn, Primary(Inactive([P(0, Pvt())], Status.Active)), "i1");
+        T.Equal(Reasons.ForwardingToTn, Primary(Inactive([P(0, Pvt())], Status.Active, after: [P(1, Pvt())])), "i1");
+        T.Equal(Reasons.MainPowerOff, Primary(Inactive([P(0, Pvt(power: "0"))], Status.Active)), "i1 lagging APM, no after");
+        T.Equal(Reasons.ForwardingToTn, Primary(Inactive([P(0, Pvt(power: "0"))], Status.Active, after: [P(1, Pvt())])), "i1 after wins");
         T.Equal(Reasons.MainPowerOff, Primary(Inactive([P(0, Pvt(power: "0"))])), "i2");
         T.Equal(Reasons.MainPowerOff, Primary(Inactive([P(0, "$ALT,BD:03")])), "i2 alert");
         T.Equal(Reasons.Tamper, Primary(Inactive([P(0, "$ALT,alert id 16")])), "i3");

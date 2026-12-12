@@ -37,7 +37,7 @@ public static class ReasonEngine
         {
             var last = e.Before.TakeLast(Window).ToList();
             var pvts = last.Where(p => p.Pvt is not null).ToList();
-            Try(Reasons.ForwardingToTn, tn && e.OtherStatus == Status.Active ? [] : null);
+            Try(Reasons.ForwardingToTn, tn && e.OtherStatus == Status.Active && e.After.Count > 0 ? [] : null);
             Try(Reasons.MainPowerOff, Any(last.Where(p => p.Pvt?.MainPowerConnected == false || p.AlertIds.Contains("03"))));
             Try(Reasons.Tamper, Any(last.Where(p => p.AlertIds.Contains("09") || p.AlertIds.Contains("16"))));
             var lp = last.LastOrDefault();
