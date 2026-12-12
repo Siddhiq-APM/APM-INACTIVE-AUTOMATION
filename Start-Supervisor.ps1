@@ -1,13 +1,20 @@
+param([switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $url = 'http://127.0.0.1:5188'
 $dll = Join-Path $root 'bin\Release\net10.0\ApmIa.dll'
+$packaged = Join-Path $root 'server\ApmIa.exe'          # installed layout (self-contained publish)
+$python = Join-Path $root 'runtime\python\python.exe'  # bundled Python when installed
+if (-not (Test-Path $python)) { $python = 'python' }
 $flag = Join-Path $root 'data\exit-requested'
 $interactiveInput = -not [Console]::IsInputRedirected
 $stopWorkers = $false
 $server = $null
 
-function Start-Server { Start-Process dotnet -ArgumentList @($dll, '--urls', $url) -WorkingDirectory $root -PassThru }
+function Start-Server {
+    if (Test-Path $packaged) { Start-Process $packaged -ArgumentList @('--urls', $url) -WorkingDirectory $root -WindowStyle Hidden -PassThru }
+    else { Start-Process dotnet -ArgumentList @($dll, '--urls', $url) -WorkingDirectory $root -PassThru }
+}
 
 try {
     Remove-Item $flag -ErrorAction SilentlyContinue
@@ -15,7 +22,7 @@ try {
     $opened = $false
     Write-Host 'APM Inactive Automation supervisor running. Press Y to stop the server and its worker Chrome windows. Ctrl+C preserves workers.'
     while ($true) {
-        if (-not $opened) {
+        if (-not $opened -and -not $NoBrowser) {
             try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$url/api/health" | Out-Null; Start-Process $url | Out-Null; $opened = $true } catch { }
         }
         if ($interactiveInput -and [Console]::KeyAvailable) {
@@ -34,6 +41,6 @@ try {
     Write-Host $_.Exception.Message
 } finally {
     if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
-    if ($stopWorkers) { & python (Join-Path $root 'workers\stop_worker_browsers.py'); Write-Host 'APM Inactive Automation and its worker Chrome trees have been stopped.' }
+    if ($stopWorkers) { & $python (Join-Path $root 'workers\stop_worker_browsers.py'); Write-Host 'APM Inactive Automation and its worker Chrome trees have been stopped.' }
     else { Write-Host 'APM Inactive Automation stopped; Chrome worker sessions were preserved.' }
 }
