@@ -14,9 +14,22 @@ static class MonitorTests
 
     sealed class FakeRunner(Func<string, int, TnRaw> check) : ITnRunner
     {
+        public readonly List<int> KeepAlives = [];
         public Task<TnRaw> CheckAsync(string imei, int slot, CancellationToken ct) => Task.FromResult(check(imei, slot));
-        public Task<bool> KeepAliveAsync(int slot, CancellationToken ct) => Task.FromResult(true);
+        public Task<bool> KeepAliveAsync(int slot, CancellationToken ct) { lock (KeepAlives) KeepAlives.Add(slot); return Task.FromResult(true); }
     }
+
+    /// <summary>CheckAsync waits until Release: keeps a slot mid-check.</summary>
+    sealed class BlockingRunner : ITnRunner
+    {
+        public readonly TaskCompletionSource<TnRaw> Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly List<int> KeepAlives = [];
+        public Task<TnRaw> CheckAsync(string imei, int slot, CancellationToken ct) => Gate.Task;
+        public Task<bool> KeepAliveAsync(int slot, CancellationToken ct) { lock (KeepAlives) KeepAlives.Add(slot); return Task.FromResult(true); }
+    }
+
+    static TnRaw Seen(string imei, DateTimeOffset at) =>
+        new(imei, true, false, false, null, at.ToOffset(TimeSpan.FromHours(5.5)).ToString("dd-MM-yy HH:mm:ss"), "Date & Time", null, null, 1);
 
     static TnRaw Popup(string imei, string? lastSeen = null) =>
         new(imei, true, false, false, "No data received", lastSeen, null, null, null, 1);
@@ -53,8 +66,88 @@ static class MonitorTests
         busy[0] = busy[1] = busy[2] = true;
         ticks[3] = now.AddSeconds(-10).UtcTicks;
         ticks[4] = now.AddSeconds(-90).UtcTicks;
-        T.Equal(4, TnScheduler.AliveSlots(ticks, busy, now), "busy slots counted alive");
-        T.Equal(1, TnScheduler.AliveSlots(new long[10], new bool[10], now), "never below one");
+        T.Equal(4, TnScheduler.AliveSlots(ticks, busy, _ => false, now), "busy slots counted alive");
+        T.Equal(1, TnScheduler.AliveSlots(new long[10], new bool[10], _ => false, now), "never below one");
+        // broken slots take no work, so they are not alive (Important 4)
+        var up = new long[10];
+        up[0] = up[1] = now.UtcTicks;
+        T.Equal(1, TnScheduler.AliveSlots(up, new bool[10], s => s == 1, now), "2 up, one broken");
+        up[2] = now.UtcTicks;
+        T.Equal(2, TnScheduler.AliveSlots(up, new bool[10], s => s == 1, now), "3 up, one broken");
+        var busyBroken = new bool[10];
+        busyBroken[5] = true;
+        T.Equal(2, TnScheduler.AliveSlots(up, busyBroken, s => s is 1 or 5, now), "busy but broken not alive");
+
+        // Confirm on a TRUSTED worker still runs the canary first (Important 3)
+        foreach (var canaryOk in new[] { false, true })
+        {
+            await using var store = await Store(Temp(), true);
+            await store.UpdateAsync(s => { s.Devices.Add(new Device(Other, "TN02", now)); return 0; }, true, default);
+            var q = new TnQueue();
+            var trust = new WorkerTrust();
+            trust.MarkSuccess(2, DateTimeOffset.UtcNow);
+            var m = Make(store, q, new FakeApm(() => new(true, 200, null, null, [])));
+            await m.OnReadingAsync(Tn(Status.Active, now.AddMinutes(-1), 0), default);
+            await m.OnReadingAsync(new Reading(Other, Server.Tn, Status.Active, now.AddMinutes(-1), now, 0, false, null, null), default);
+            await m.OnReadingAsync(Tn(Status.Inactive, now.AddHours(-3), 0), default); // suspected by slot 0
+            T.True(store.Read().Status[Imei].Tn.Suspected, "suspected");
+            var checkedImeis = new List<string>();
+            var sched = new TnScheduler(m, store, new JournalStore(store), q, trust,
+                new FakeRunner((i, _) => { checkedImeis.Add(i); return i == Other && canaryOk ? Seen(i, DateTimeOffset.UtcNow.AddMinutes(-2)) : Popup(i); }),
+                Options.Create(new MonitorOptions()), NullLogger<TnScheduler>.Instance);
+            while (q.Pending().Count > 0) q.Take(9, 10, now.AddHours(1), [], _ => null, TimeSpan.Zero); // drop the delayed confirm
+            q.Done(Imei);
+            q.Request(Imei, TnPriority.Confirm, now);
+            T.True(await sched.RunOneAsync(2, default), "confirm taken");
+            T.Equal(Other, checkedImeis.Last(), "canary ran for trusted confirm");
+            var tn = store.Read().Status[Imei].Tn;
+            if (canaryOk)
+            {
+                T.Equal(Status.Inactive, tn.Confirmed, "canary passed: popup confirms");
+                T.False(trust.Broken(2), "slot not broken");
+            }
+            else
+            {
+                T.Equal(Status.Active, tn.Confirmed, "canary failed: no inactive confirmation");
+                T.True(trust.Broken(2), "slot broken");
+                T.False(trust.Trusted(2, DateTimeOffset.UtcNow), "trust revoked");
+                T.True(q.Pending().Contains((Imei, TnPriority.Confirm)), "confirm re-requested");
+            }
+        }
+
+        // a non-confirm popup on a trusted worker is reported without a canary
+        await using (var store = await Store(Temp(), true))
+        {
+            await store.UpdateAsync(s => { s.Devices.Add(new Device(Other, "TN02", now)); return 0; }, true, default);
+            var q = new TnQueue();
+            var trust = new WorkerTrust();
+            trust.MarkSuccess(2, DateTimeOffset.UtcNow);
+            var m = Make(store, q, new FakeApm(() => new(true, 200, null, null, [])));
+            await m.OnReadingAsync(new Reading(Other, Server.Tn, Status.Active, now.AddMinutes(-1), now, 0, false, null, null), default);
+            var checkedImeis = new List<string>();
+            var sched = new TnScheduler(m, store, new JournalStore(store), q, trust,
+                new FakeRunner((i, _) => { checkedImeis.Add(i); return Popup(i); }), Options.Create(new MonitorOptions()), NullLogger<TnScheduler>.Instance);
+            q.Request(Imei, TnPriority.ApmChanged, now);
+            T.True(await sched.RunOneAsync(2, default), "work taken");
+            T.Equal(Imei, string.Join(",", checkedImeis), "no canary for non-confirm on trusted");
+            T.Equal(Status.Inactive, store.Read().Status[Imei].Tn.LastReading, "reported");
+        }
+
+        // "Test login" never runs on a slot that is mid-check
+        await using (var store = await Store(Temp(), true))
+        {
+            var q = new TnQueue();
+            var runner = new BlockingRunner();
+            var m = Make(store, q, new FakeApm(() => new(true, 200, null, null, [])));
+            var sched = new TnScheduler(m, store, new JournalStore(store), q, new WorkerTrust(), runner,
+                Options.Create(new MonitorOptions()), NullLogger<TnScheduler>.Instance);
+            q.Request(Imei, TnPriority.Confirm, now);
+            var check = sched.RunOneAsync(0, default);
+            T.Equal(true, await sched.TestLoginAsync(default), "test login ok");
+            T.Equal("1", string.Join(",", runner.KeepAlives), "idle slot used, not busy slot 0");
+            runner.Gate.SetResult(new TnRaw(Imei, false, false, false, null, null, null, null, "x", 1));
+            T.True(await check, "check finished");
+        }
 
         // (a) untrusted slot, popup even with a stale time, no canary: withheld, confirm re-requested
         await using (var store = await Store(Temp(), true))
