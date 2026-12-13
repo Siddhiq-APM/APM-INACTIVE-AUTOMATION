@@ -107,6 +107,9 @@ public static class Categories
 public sealed class CategoryService(IReadingSink monitor, StateStore store, JournalStore journal, ILogger<CategoryService> log) : BackgroundService
 {
     Dictionary<string, Dictionary<string, string>> previous = [];
+    /// <summary>The latest pass's findings, so the UI can show a category seen once and awaiting its confirming pass.</summary>
+    // ponytail: static for the one CategoryService in the process; pass it through DI if there are ever two.
+    public static volatile Dictionary<string, Dictionary<string, string>> LastPass = [];
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -143,6 +146,7 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
             if (ch.Count > 0) { updates[d.Imei] = next; changes.AddRange(ch); }
         }
         previous = current;
+        LastPass = current;
         if (changes.Count == 0) return;
         foreach (var c in changes) await journal.AppendCategoryAsync(c, ct);
         await store.UpdateAsync(x =>

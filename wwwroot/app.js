@@ -116,7 +116,7 @@ const CATS = [['A1', 'APM live, TN not live'], ['A2', 'Intermittent flapping'], 
   ['B3', 'Weak signal / low GPS'], ['B4', 'No data / logs on APM'], ['B5', 'Sudden unexplained stoppage'], ['B6', 'Long-term offline']];
 const catTitle = c => (CATS.find(x => x[0] === c) || [c, c])[1];
 // One chip per current category; hover shows title, since and evidence.
-const catChips = cats => (cats || []).map(p => '<span class="cat cat-' + esc(p.code[0]) + '" title="' + esc(p.code + ' ' + catTitle(p.code) + ' — since ' + fullDate(p.since) + '\n' + p.evidence) + '">' + esc(p.code) + '</span>').join('');
+const catChips = cats => (cats || []).map(p => '<span class="cat cat-' + esc(p.code[0]) + (p.pending ? ' cat-pending' : '') + '" title="' + esc(p.code + ' ' + catTitle(p.code) + (p.pending ? ' — confirming (next check within a minute)' : ' — since ' + fullDate(p.since)) + '\n' + p.evidence) + '">' + esc(p.code) + (p.pending ? '…' : '') + '</span>').join('');
 
 function pager(kind, page, total) {
   const pages = Math.max(1, Math.ceil(total / PAGE));
@@ -361,7 +361,7 @@ async function openDetail(imei, focusId) {
       (d.notOnTn ? '<p class="notice-amber">⚠ <b>Not on TN:</b> TN\'s vehicle list has no such IMEI (checked ' + esc(date(d.notOnTn)) + '). Check the IMEI or get it registered on TN.</p>' : '') +
       '<div class="sblocks">' + srvBlock('TN', d.state.tn) + srvBlock('APM', d.state.apm) + '</div>' +
       '<h3 class="details-title">Latest APM packet</h3><div class="dlg-health">' + healthChips(d.info) + '</div>' +
-      '<h3 class="details-title">Categories</h3>' + ((d.cats || []).length ? '<div class="catnow">' + d.cats.map(p => '<p>' + catChips([p]) + ' <b>' + esc(catTitle(p.code)) + '</b> since ' + esc(fullDate(p.since)) + '<br><span class="sub il">' + esc(p.evidence) + '</span></p>').join('') + '</div>' : '<p class="sub">No category matches right now.</p>') +
+      '<h3 class="details-title">Categories</h3>' + ((d.cats || []).length ? '<div class="catnow">' + d.cats.map(p => '<p>' + catChips([p]) + ' <b>' + esc(catTitle(p.code)) + '</b> ' + (p.pending ? 'confirming, within a minute' : 'since ' + esc(fullDate(p.since))) + '<br><span class="sub il">' + esc(p.evidence) + '</span></p>').join('') + '</div>' : '<p class="sub">No category matches right now.</p>') +
       ((d.catHistory || []).length ? '<div class="table-wrap"><table class="compact"><thead><tr><th>Time</th><th>Category</th><th>Change</th><th>Evidence</th></tr></thead><tbody>' +
         d.catHistory.map(c => '<tr><td class="nowrap">' + esc(fullDate(c.at)) + '</td><td>' + catChips([c]) + ' ' + esc(catTitle(c.code)) + '</td><td>' + (c.change === 'Started' ? 'Started' : 'Cleared (lasted ' + esc(dur(durBetween(c.since, c.at))) + ')') + '</td><td>' + esc(c.evidence) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
       '<h3 class="details-title">Events (newest first)</h3>' + evs +

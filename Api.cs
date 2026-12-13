@@ -33,9 +33,15 @@ public static partial class Api
     }
 
     /// <summary>Error message for invalid settings, else null. Timing minimums drop to 1 s in the Testing environment.</summary>
-    static IEnumerable<object> Cats(AppState s, string imei) =>
-        (s.Categories.GetValueOrDefault(imei)?.Values ?? Enumerable.Empty<CategoryPeriod>()).OrderBy(p => p.Code, StringComparer.Ordinal)
-            .Select(p => new { p.Code, title = Categories.Title(p.Code), p.Since, p.Evidence });
+    // Confirmed categories, plus pending ones (seen on the last pass, confirmed on the next, within 60 s).
+    static IEnumerable<object> Cats(AppState s, string imei)
+    {
+        var open = s.Categories.GetValueOrDefault(imei) ?? [];
+        var pending = (CategoryService.LastPass.GetValueOrDefault(imei) ?? []).Where(kv => !open.ContainsKey(kv.Key))
+            .Select(kv => new { Code = kv.Key, title = Categories.Title(kv.Key), Since = (DateTimeOffset?)null, Evidence = kv.Value, pending = true });
+        return open.Values.Select(p => new { p.Code, title = Categories.Title(p.Code), Since = (DateTimeOffset?)p.Since, p.Evidence, pending = false })
+            .Concat(pending).OrderBy(p => p.Code, StringComparer.Ordinal);
+    }
 
     public static string? ValidateSettings(MonitorSettings s, bool testing)
     {
