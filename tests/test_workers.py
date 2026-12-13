@@ -66,6 +66,22 @@ except RuntimeError:
 import subprocess
 r = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "workers", "tn_check.py"), "12x", "99"], capture_output=True, text=True)
 j = json.loads(r.stdout.strip()); assert "\n" not in r.stdout.strip() and j["ok"] is False and j["error"]
+# Every name a worker function reads must exist: browser code never runs here, so a missing import
+# (13 Dec: async_playwright) only showed up live as 138 failed TN checks.
+import builtins, symtable
+for _f in glob.glob(os.path.join(ROOT, "workers", "*.py")):
+    _src = open(_f, encoding="utf-8").read()
+    _mod = symtable.symtable(_src, _f, "exec")
+    _defined = {s.get_name() for s in _mod.get_symbols() if s.is_assigned() or s.is_imported()} | set(dir(builtins))
+    def _walk(t):
+        for c in t.get_children():
+            if c.get_type() == "function":
+                local = {s.get_name() for s in c.get_symbols() if s.is_assigned() or s.is_imported() or s.is_parameter()}
+                for s in c.get_symbols():
+                    if s.is_global() and s.is_referenced() and s.get_name() not in _defined and s.get_name() not in local:
+                        raise AssertionError(f"{os.path.basename(_f)}: {c.get_name()}() uses undefined name {s.get_name()!r}")
+            _walk(c)
+    _walk(_mod)
 print("PY OK")
 
 # A helper must exit once the server that started it is gone (orphans froze worker tabs on restart).
