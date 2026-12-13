@@ -119,6 +119,35 @@ static class ReportTests
         T.Equal(8, R(g, "_categories_now").Data.Count, "categories now");
         T.Equal("No data,3", string.Join(",", R(g, "_top_reasons").Data[0]), "top reason");
 
+        // Review: categories open since before the period with no change in it still count in "after" and "final".
+        var withB6 = State();
+        withB6.Categories[a] = new() { ["B6"] = new("B6", At(1, 9, 0), "old") };
+        var pre = Reports.SummaryData(mixed, mixed, withB6, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13),
+            [new(a, "B1", "Cleared", At(12, 12, 0), At(11, 9, 0), "x")], At(12, 20, 0));
+        T.Equal("B6", R(pre, "Category changes").Data[0][^1], "open-before-period category kept");
+        // Past period: B6 cleared after the period was still open at its end.
+        var past2 = Reports.SummaryData(mixed, mixed, State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 14),
+            [new(a, "B1", "Cleared", At(12, 12, 0), At(11, 9, 0), "x"), new(a, "B6", "Cleared", At(13, 8, 0), At(1, 9, 0), "y")], At(14, 10, 0));
+        var pc = R(past2, "Category changes");
+        T.Equal(1, pc.Data.Count, "changes after the period are not listed");
+        T.Equal("B6", pc.Data[0][^1], "category cleared after the period was open in it");
+        T.Equal("B6 Long-term offline", R(past2, "Devices").Data[0][8], "final categories at the end of the period");
+
+        // Review: offline time is clipped to the period and counts devices already offline when it began.
+        var longAgo = Ev("9", a, Server.Tn, Status.Inactive, At(11, 22, 0));
+        var clip = Reports.SummaryData([], [longAgo], State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), now: At(13, 10, 0));
+        T.Equal("24h 0m", R(clip, "Devices").Data[0][6], "already offline: whole day, not since last data");
+
+        // Review: 31 days x 4,000 devices must not be quadratic (was billions of comparisons).
+        var big = new AppState { Devices = [.. Enumerable.Range(0, 4000).Select(i => new Device($"8613290{i:D8}", "", default))] };
+        var bigEvents = big.Devices.SelectMany((d, i) => Enumerable.Range(0, 10).SelectMany(k => new[] {
+            Ev($"{i}-{k}-o", d.Imei, Server.Tn, Status.Inactive, At(1 + k * 3 % 28, k, 0)), Ev($"{i}-{k}-a", d.Imei, Server.Tn, Status.Active, At(1 + k * 3 % 28, k, 30)) })).ToList();
+        var bigChanges = big.Devices.SelectMany(d => new CategoryChange[] { new(d.Imei, "B1", "Started", At(5, 1, 0), At(5, 1, 0), "x"), new(d.Imei, "B1", "Cleared", At(6, 1, 0), At(5, 1, 0), "y") }).ToList();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var bigData = Reports.SummaryData(bigEvents, bigEvents, big, new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31), new DateOnly(2026, 12, 31), bigChanges, At(31, 23, 0));
+        T.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"80k events, 4,000 devices in {sw.Elapsed.TotalSeconds:0.0} s");
+        Console.WriteLine($"report data at scale: {sw.Elapsed.TotalSeconds:0.0} s, {bigData.Sheets.Sum(x => x.Rows.Count)} rows");
+
         // Python missing or failing: the plain workbook still downloads, with a note on the Overview.
         var fb = await Reports.RenderAsync(g, "no-such-python.exe", AppContext.BaseDirectory, default);
         T.True(Sheet(fb, 1).Any(r => r.Length > 1 && r[0] == "Note" && r[1].StartsWith("Charts unavailable:", StringComparison.Ordinal)), "fallback note");
