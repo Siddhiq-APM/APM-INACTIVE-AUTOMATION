@@ -162,12 +162,15 @@ async def run(imei: str, slot: int, out: dict) -> None:
             # DataTables shows a "No matching records" cell for an empty search (dataTables_empty in v1, dt-empty in v2).
             empty = page.locator("#datatable_wrapper #datatable tbody td.dataTables_empty:visible, "
                                  "#datatable_wrapper #datatable tbody td.dt-empty:visible")
-            found = False
+            # The table can still show the previous search (often an empty one) for a few seconds, so "not found"
+            # needs the empty row to stay for 10 s with this IMEI never appearing (2% of checks were false before).
+            found, empty_for = False, 0
             for _ in range(60):
                 if await row.count() and await row.is_visible():
                     found = True
                     break
-                if await empty.count():
+                empty_for = empty_for + 1 if await empty.count() else 0
+                if empty_for >= 10:
                     break
                 await asyncio.sleep(1)
             if not found:
