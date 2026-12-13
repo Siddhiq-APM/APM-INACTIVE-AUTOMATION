@@ -53,17 +53,20 @@ static class CategoryTests
         var none = new Dictionary<string, CategoryPeriod>();
         var b1 = new Dictionary<string, string> { ["B1"] = "power 0 V" };
         var empty = new Dictionary<string, string>();
-        var (o1, c1) = Categories.Step("x", none, b1, null, "", Now);
+        string Clear(string code) => $"No longer met: {Categories.Rule(code, S)} · now: TN Active, APM Active";
+        var (o1, c1) = Categories.Step("x", none, b1, null, Clear, Now);
         T.Equal(0, c1.Count, "first sighting does not start");
-        var (o2, c2) = Categories.Step("x", o1, b1, b1, "", Now.AddMinutes(1));
+        var (o2, c2) = Categories.Step("x", o1, b1, b1, Clear, Now.AddMinutes(1));
         T.Equal("Started:B1", string.Join(",", c2.Select(c => c.Change + ":" + c.Code)), "second sighting starts");
         T.Equal(Now.AddMinutes(1), o2["B1"].Since, "since stored");
-        var (o3, c3) = Categories.Step("x", o2, empty, b1, "TN Active", Now.AddMinutes(2));
+        var (o3, c3) = Categories.Step("x", o2, empty, b1, Clear, Now.AddMinutes(2));
         T.Equal(0, c3.Count, "one miss does not clear");
-        var (o4, c4) = Categories.Step("x", o3, empty, empty, "TN Active", Now.AddMinutes(3));
+        var (o4, c4) = Categories.Step("x", o3, empty, empty, Clear, Now.AddMinutes(3));
         T.Equal("Cleared:B1", string.Join(",", c4.Select(c => c.Change + ":" + c.Code)), "two misses clear");
         T.Equal(Now.AddMinutes(1), c4[0].Since, "clear keeps the period start");
         T.Equal(0, o4.Count, "nothing open");
+        T.True(c4[0].Evidence.StartsWith("No longer met: main power below 10 V", StringComparison.Ordinal) && c4[0].Evidence.Contains(" · now: TN "), "cleared says which rule stopped and what is true now");
+        T.True(Categories.All.All(c => Categories.Rule(c.Code, new MonitorSettings()).Length > 0), "every category has a rule line");
 
         // Track: battery low while main on starts the clock; charging resets it; OTA alert is remembered
         var p1 = Categories.Track(null, Info(bat: 3.4) with { At = Now }, false, S);

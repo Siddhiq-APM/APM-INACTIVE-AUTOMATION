@@ -24,6 +24,20 @@ public static class Categories
     static string Ist(DateTimeOffset t) => t.ToOffset(TimeSpan.FromHours(5.5)).ToString("dd MMM, hh:mm tt", CultureInfo.InvariantCulture) + " IST";
     static string V(double v) => v.ToString("0.##", CultureInfo.InvariantCulture) + " V";
 
+    /// <summary>One line per category saying what Evaluate checks; a Cleared change says this rule is no longer met.</summary>
+    public static string Rule(string code, MonitorSettings s) => code switch
+    {
+        "A1" => "APM live and TN not live (or TN does not list the IMEI)",
+        "A2" => $"went offline {s.CatFlapCount} or more times in the last 24 h",
+        "B1" => $"main power below {V(s.CatMainVoltsBelow)} in a packet within 6 h of APM's last data (any packet once APM stopped)",
+        "B2" => $"main power on but internal battery at or below {V(BatteryNotChargingVolts)} and not charging for {s.CatBatteryHours.ToString("0.##", CultureInfo.InvariantCulture)} h",
+        "B3" => $"APM stopped with CSQ below {s.CatCsqBelow} or fewer than {s.CatSatsBelow} satellites in the last packet",
+        "B4" => "APM checked but has no packets or logs",
+        "B5" => "both servers stopped, last packet showed normal power and signal, no OTA command in the 24 h before it",
+        "B6" => $"no data on either server for more than {s.CatOfflineDays} days",
+        _ => code,
+    };
+
     /// <summary>The categories a device matches right now, each with its evidence.</summary>
     public static Dictionary<string, string> Evaluate(DeviceState st, DeviceInfo? i, bool notOnTn, int offlineEvents24h,
         MonitorSettings s, DateTimeOffset now)
@@ -69,7 +83,7 @@ public static class Categories
     /// neither did (no flicker). Returns the new open periods and the changes to store.</summary>
     public static (Dictionary<string, CategoryPeriod> Open, List<CategoryChange> Changes) Step(string imei,
         IReadOnlyDictionary<string, CategoryPeriod> open, IReadOnlyDictionary<string, string> now,
-        IReadOnlyDictionary<string, string>? previous, string clearEvidence, DateTimeOffset at)
+        IReadOnlyDictionary<string, string>? previous, Func<string, string> clearEvidence, DateTimeOffset at)
     {
         var next = new Dictionary<string, CategoryPeriod>(open);
         var changes = new List<CategoryChange>();
@@ -83,7 +97,7 @@ public static class Categories
             if (!now.ContainsKey(p.Code) && previous?.ContainsKey(p.Code) != true)
             {
                 next.Remove(p.Code);
-                changes.Add(new(imei, p.Code, "Cleared", at, p.Since, clearEvidence));
+                changes.Add(new(imei, p.Code, "Cleared", at, p.Since, clearEvidence(p.Code)));
             }
         return (next, changes);
     }
@@ -142,7 +156,8 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
             var cur = Categories.Evaluate(st, info, s.NotOnTn.ContainsKey(d.Imei), offline.GetValueOrDefault(d.Imei), s.Settings, now);
             current[d.Imei] = cur;
             var open = s.Categories.GetValueOrDefault(d.Imei) ?? [];
-            var (next, ch) = Categories.Step(d.Imei, open, cur, previous.GetValueOrDefault(d.Imei), Categories.StatusLine(st, info), now);
+            var (next, ch) = Categories.Step(d.Imei, open, cur, previous.GetValueOrDefault(d.Imei),
+                code => $"No longer met: {Categories.Rule(code, s.Settings)} · now: {Categories.StatusLine(st, info)}", now);
             if (ch.Count > 0) { updates[d.Imei] = next; changes.AddRange(ch); }
         }
         previous = current;
