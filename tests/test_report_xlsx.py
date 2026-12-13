@@ -46,10 +46,14 @@ assert ch.cell(2, why).alignment.wrap_text and ch.cell(2, why).alignment.vertica
 assert ch.cell(2, why).value == "=1+1" and ch.cell(2, why).data_type == "s", "formula-looking text stays text"
 assert ch.cell(3, why).value == "-80 dBm" and ch.cell(3, why).data_type == "s", "minus text stays text"
 assert ch.cell(4, 1).border.top.style == "thin" and ch.cell(3, 1).border.top.style != "thin", "line where the IMEI changes"
+assert wb["Devices"].cell(3, 1).border.top.style != "thin", "no IMEI lines on one-row-per-IMEI sheets"
+assert wb["Devices"].cell(2, 4).alignment.horizontal == "center", "numbers centred"
 assert wb["_events_by_time"].cell(12, 2).value == 1, "chart numbers are numbers"
 assert wb["_top_reasons"].cell(3, 1).value == "=cmd" and wb["_top_reasons"].cell(3, 1).data_type == "s", "chart labels never become formulas"
 assert wb["Devices"].cell(2, [c.value for c in wb["Devices"][1]].index("TN now") + 1).fill.fgColor.rgb.endswith("F8D7DA"), "Inactive red"
 assert wb["Overview"].cell(1, 1).value.startswith("APM Inactive Automation report"), "title on top"
+assert wb["Overview"].column_dimensions["A"].width >= 19, "Overview labels not squeezed"
+assert all(c.x_axis.delete is False and c.y_axis.delete is False for c in wb["Overview"]._charts), "charts show their axes"
 
 wb = openpyxl.load_workbook(io.BytesIO(report_xlsx.build(sample(empty=True))))
 assert len(wb["Overview"]._charts) == 4 and wb["Online events"].max_row == 1, "empty period still builds"

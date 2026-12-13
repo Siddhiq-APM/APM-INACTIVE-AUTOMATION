@@ -22,6 +22,7 @@ GREEN = PatternFill("solid", fgColor="D4EDDA")
 TOP_LINE = Border(top=Side(style="thin", color="808080"))
 WRAP = Alignment(wrap_text=True, vertical="top")
 TOP_WRAP = WRAP
+CENTER = Alignment(horizontal="center", vertical="top")  # numbers and times: centred so they don't run into the next column
 
 
 INT = re.compile(r"^\d{1,15}$")  # 15 digits (an IMEI) is still exact in Excel
@@ -68,12 +69,18 @@ def _status_fill(value):
     return None
 
 
-def _table(ws, rows):
-    """Write-only rows: per-cell styles on 800k cells took 60 s in normal mode; streaming keeps a 31-day report fast."""
+def _widths(ws, rows):
+    """Write-only mode: widths must be set before the first row is written."""
     for c in range(len(rows[0]) if rows else 0):
         width = max(min(60, max((len(line) for line in r[c].split("\n")), default=0) + 2) for r in rows if c < len(r))
         ws.column_dimensions[get_column_letter(c + 1)].width = max(width, 8)
+
+
+def _table(ws, rows):
+    """Write-only rows: per-cell styles on 800k cells took 60 s in normal mode; streaming keeps a 31-day report fast."""
     imei = rows[0].index("IMEI") if rows and "IMEI" in rows[0] else None
+    if imei is not None and len({r[imei] for r in rows[1:]}) == len(rows) - 1:
+        imei = None  # one row per IMEI: a line under every row is just noise
     for r, row in enumerate(rows):
         if r == 0:
             ws.append([_cell(ws, v, HEADER_FILL, HEADER_FONT, align=WRAP) for v in row])
@@ -83,7 +90,7 @@ def _table(ws, rows):
         cells = []
         for v in row:
             value, fmt = _typed(v)
-            cells.append(_cell(ws, value, _status_fill(v), border=line, align=TOP_WRAP, fmt=fmt))
+            cells.append(_cell(ws, value, _status_fill(v), border=line, align=CENTER if fmt else TOP_WRAP, fmt=fmt))
         ws.append(cells)
 
 
@@ -98,6 +105,9 @@ def _chart(title, data_ws, rows, horizontal=False, stacked=False):
     chart.set_categories(Reference(data_ws, min_col=1, min_row=2, max_row=last))
     if len(rows[0]) == 2:
         chart.legend = None
+    else:
+        chart.legend.position, chart.legend.overlay = "b", False  # below the plot, not over the bars or labels
+    chart.x_axis.delete = chart.y_axis.delete = False  # current Excel hides openpyxl axes (no labels) unless told not to
     return chart
 
 
@@ -111,7 +121,7 @@ def build(data: dict) -> bytes:
                  ("_category_starts", "Category starts", False, True),
                  ("_top_reasons", "Top reasons", True, False)]
         present = [s for s in specs if s[0] in sheets]  # the category report has only the two category charts
-        for (name, title, horizontal, stacked), anchor in zip(present, ["E2", "N2", "E20", "N20"]):
+        for (name, title, horizontal, stacked), anchor in zip(present, ["E3", "N3", "E21", "N21"]):
             ws["Overview"].add_chart(_chart(title, ws[name], sheets[name], horizontal, stacked), anchor)
     for name, rows in sheets.items():
         sheet = ws[name]
@@ -120,6 +130,7 @@ def build(data: dict) -> bytes:
             for r, row in enumerate(rows):  # numbers stay numbers for the charts; any text stays text
                 sheet.append([_cell(sheet, int(v) if r and c and v.lstrip("-").isdigit() else v) for c, v in enumerate(row)])
         elif name == "Overview":
+            _widths(sheet, rows)
             sheet.append([_cell(sheet, data["title"], font=Font(bold=True, size=14, color="1F4E79"))])
             sheet.append([])
             _table(sheet, rows)
@@ -128,6 +139,7 @@ def build(data: dict) -> bytes:
             sheet.freeze_panes = "A2"
             if rows and rows[0]:
                 sheet.auto_filter.ref = f"A1:{get_column_letter(len(rows[0]))}{max(len(rows), 1)}"
+            _widths(sheet, rows)
             _table(sheet, rows)
     out = io.BytesIO()
     wb.save(out)
