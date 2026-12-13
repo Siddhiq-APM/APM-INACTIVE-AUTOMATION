@@ -133,6 +133,24 @@ static class MonitorTests
             T.Equal(Status.Inactive, store.Read().Status[Imei].Tn.LastReading, "reported");
         }
 
+        // TN "not found" marks the device Not on TN; a later real TN reading clears it
+        await using (var store = await Store(Temp(), true))
+        {
+            var q = new TnQueue();
+            var m = Make(store, q, new FakeApm(() => new(true, 200, null, null, [])));
+            var found = false;
+            var sched = new TnScheduler(m, store, new JournalStore(store), q, new WorkerTrust(),
+                new FakeRunner((i, _) => found ? Seen(i, DateTimeOffset.UtcNow.AddMinutes(-1)) : new TnRaw(i, true, false, true, null, null, null, null, null, 1)),
+                Options.Create(new MonitorOptions()), NullLogger<TnScheduler>.Instance);
+            q.Request(Imei, TnPriority.Confirm, now);
+            T.True(await sched.RunOneAsync(0, default), "not-found check ran");
+            T.True(store.Read().NotOnTn.ContainsKey(Imei), "marked not on TN");
+            found = true;
+            q.Request(Imei, TnPriority.Confirm, now);
+            T.True(await sched.RunOneAsync(0, default), "found check ran");
+            T.False(store.Read().NotOnTn.ContainsKey(Imei), "cleared after a real TN reading");
+        }
+
         // "Test login" never runs on a slot that is mid-check
         await using (var store = await Store(Temp(), true))
         {

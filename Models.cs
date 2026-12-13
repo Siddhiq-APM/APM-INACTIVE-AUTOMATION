@@ -37,6 +37,8 @@ public sealed class AppState
     public Dictionary<string, DeviceState> Status { get; set; } = [];
     public MonitorSettings Settings { get; set; } = new();
     public Dictionary<string, DeviceInfo> Info { get; set; } = [];
+    /// <summary>IMEIs TN's vehicle list does not contain, with when TN last said so. Cleared on any real TN reading.</summary>
+    public Dictionary<string, DateTimeOffset> NotOnTn { get; set; } = [];
     public bool Running { get; set; }
     public DateTimeOffset? RunningSince { get; set; }
 }

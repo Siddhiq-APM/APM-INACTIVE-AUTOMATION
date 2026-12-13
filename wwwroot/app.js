@@ -190,7 +190,7 @@ function renderMonitor() {
     tile('Went offline today', c.offlineToday, 'evtile', 'Inactive', 't-red-soft', 'Show events') +
     tile('Came online today', c.onlineToday, 'evtile', 'Active', 't-green', 'Show events') + '</div>' +
     '<div class="tiles-sub">' + tile('All devices', c.devices, 'tile', '', 't-plain', 'View') + tile('TN active', c.tnActive, 'tile', 'tn-active', 't-plain', 'View') +
-    tile('APM active', c.apmActive, 'tile', 'apm-active', 't-plain', 'View') + tile('Unknown', c.unknown, 'tile', 'unknown', 't-blue', 'Not checked yet') + '</div>' +
+    tile('APM active', c.apmActive, 'tile', 'apm-active', 't-plain', 'View') + tile('Unknown', c.unknown, 'tile', 'unknown', 't-blue', c.notOnTn ? c.notOnTn + ' not on TN' : 'Not checked yet') + '</div>' +
     '<section class="card attention"><div class="card-head"><h2>Needs attention now <span class="acount big">' + (attention ? attention.length : '…') + '</span></h2><span class="sub">Devices down right now, grouped by cause</span></div>' +
     '<div class="card-body">' + renderAttention() + '</div></section>' +
     '<section class="card" id="feed"><div class="card-head"><h2>Live events</h2><div class="feed-controls"><div class="seg">' + seg('all', 'All') + seg('Inactive', '▼ Went offline') + seg('Active', '▲ Came online') + '</div>' +
@@ -251,19 +251,21 @@ function renderDevices() {
   $('content').innerHTML =
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div><button class="button" data-action="import">Upload IMEIs</button></div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option>' +
-    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="suspected">Being confirmed</option></select>' +
+    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option></select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
     '<div class="table-wrap"><table class="devtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
     '<div class="page-footer"><span id="dev-pages" class="sub"></span><span class="actions"><button class="button secondary" data-action="prev">← Previous</button><button class="button secondary" data-action="next">Next →</button></span></div></div>';
   $('dev-filter').value = devFilter; $('dev-q').value = devQ;
   loadDevices();
 }
-const srvCell = s => stBadge(s.confirmed) + (s.suspected ? ' ' + badge('confirming', 'review') : '') + '<small class="sub">last data ' + esc(date(s.lastDataAt)) + '</small>';
+const srvCell = (s, notOnTn) => notOnTn
+  ? badge('Not on TN', 'review') + '<small class="sub">TN vehicle list has no such IMEI · checked ' + esc(date(notOnTn)) + '</small>'
+  : stBadge(s.confirmed) + (s.suspected ? ' ' + badge('confirming', 'review') : '') + '<small class="sub">last data ' + esc(date(s.lastDataAt)) + '</small>';
 async function loadDevices() {
   try {
     const d = await api('/api/devices?filter=' + encodeURIComponent(devFilter) + '&q=' + encodeURIComponent(devQ) + '&page=' + devPage);
     $('dev-body').innerHTML = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td><span class="imei">' + esc(r.imei) + '</span><small class="sub">' + esc(r.vehicle) + '</small></td>' +
-      '<td>' + srvCell(r.tn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + healthChips(r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
+      '<td>' + srvCell(r.tn, r.notOnTn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + healthChips(r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
       '<tr><td colspan="5"><div class="empty"><p>No devices match.</p></div></td></tr>';
     devTotal = d.total; const pages = Math.max(1, Math.ceil(d.total / 25));
     $('dev-count').textContent = d.total + ' device(s)'; $('dev-pages').textContent = 'Page ' + d.page + ' of ' + pages;
@@ -308,6 +310,7 @@ async function openDetail(imei, focusId) {
       return head + '<tr><td>' + esc(time(r.checkedAt)) + '</td><td>' + esc(SRV[r.server] || r.server) + '</td><td>' + stBadge(r.status) + '</td><td>' + esc(date(r.lastDataAt)) + '</td><td>' + (r.popup ? 'TN popup ' : '') + esc(r.error || '') + '</td></tr>';
     }).join('');
     $('detail-content').innerHTML = '<div class="dlg-head"><div><h2 class="mono">' + esc(d.device.imei) + '</h2>' + (d.device.vehicle ? '<p class="sub">' + esc(d.device.vehicle) + '</p>' : '') + '</div></div>' +
+      (d.notOnTn ? '<p class="notice-amber">⚠ <b>Not on TN:</b> TN\'s vehicle list has no such IMEI (checked ' + esc(date(d.notOnTn)) + '). Check the IMEI or get it registered on TN.</p>' : '') +
       '<div class="sblocks">' + srvBlock('TN', d.state.tn) + srvBlock('APM', d.state.apm) + '</div>' +
       '<h3 class="details-title">Latest APM packet</h3><div class="dlg-health">' + healthChips(d.info) + '</div>' +
       '<h3 class="details-title">Events (newest first)</h3>' + evs +

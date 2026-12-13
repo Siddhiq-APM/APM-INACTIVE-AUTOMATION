@@ -211,6 +211,10 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         if (Succeeded(raw)) trust.MarkSuccess(slot, now);
         if (raw.NotAuthenticated) SessionBroken(slot);
         await ReportAsync(slot, raw, alive, StatusRules.ClassifyTn(raw, state.Settings, now), ct);
+        // Remember "TN has no such IMEI" so the dashboard can say so instead of a bare Unknown.
+        var notOnTn = raw.Ok && raw.NotFound && !raw.NotAuthenticated;
+        if (notOnTn != store.Read().NotOnTn.ContainsKey(imei) && (notOnTn || Succeeded(raw)))
+            await store.UpdateAsync(s => { if (notOnTn) s.NotOnTn[imei] = now; else s.NotOnTn.Remove(imei); return 0; }, false, ct);
     }
 
     /// <summary>Records the canary result; true only when it proved this worker's session healthy.</summary>

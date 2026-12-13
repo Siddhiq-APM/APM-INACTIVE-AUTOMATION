@@ -119,6 +119,7 @@ public static partial class Api
                     tnActive = states.Count(d => d.Tn.Confirmed == Status.Active), tnInactive = states.Count(d => d.Tn.Confirmed == Status.Inactive),
                     apmActive = states.Count(d => d.Apm.Confirmed == Status.Active), apmInactive = states.Count(d => d.Apm.Confirmed == Status.Inactive),
                     unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
+                    notOnTn = s.Devices.Count(d => s.NotOnTn.ContainsKey(d.Imei)),
                     offlineToday = today.Where(e => e.Direction == Status.Inactive).Select(e => e.Imei).Distinct().Count(),
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
@@ -169,7 +170,7 @@ public static partial class Api
         app.MapDelete("/api/devices/{imei}", async (string imei, CancellationToken ct) =>
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
-            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
+            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.NotOnTn.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
             return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
         });
 
@@ -191,6 +192,7 @@ public static partial class Api
                 "apm-inactive" => x.State.Apm.Confirmed == Status.Inactive,
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
+                "not-on-tn" => s.NotOnTn.ContainsKey(x.Device.Imei),
                 _ => true
             }).Where(x => q.Length == 0 || x.Device.Imei.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Device.Vehicle.Contains(q, StringComparison.OrdinalIgnoreCase))
                 // Most recently updated first: the newer of TN and APM last data; never-seen devices last.
@@ -199,7 +201,7 @@ public static partial class Api
             {
                 total = rows.Count, page,
                 rows = rows.Skip((page - 1) * PageSize).Take(PageSize).Select(x => new
-                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Info.GetValueOrDefault(x.Device.Imei) })
+                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Info.GetValueOrDefault(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null })
             };
         });
 
@@ -226,7 +228,7 @@ public static partial class Api
             var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
             var events = (await journal.ReadEventsAsync(today.AddDays(-90), today, ct)).Where(e => e.Imei == imei).OrderByDescending(e => e.ConfirmedAt).ToList();
             var readings = (await journal.RecentReadingsAsync(imei, 20, ct)).AsEnumerable().Reverse().ToList();
-            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Info.GetValueOrDefault(imei) });
+            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Info.GetValueOrDefault(imei), notOnTn = s.NotOnTn.TryGetValue(imei, out var nt) ? nt : (DateTimeOffset?)null });
         });
 
         app.MapGet("/api/events", async (HttpRequest req, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>
