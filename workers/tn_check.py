@@ -231,6 +231,7 @@ async def run(imei: str, slot: int, out: dict) -> None:
 
 
 def main() -> int:
+    ia_config.exit_with_parent(150)  # server timeout is 120 s
     start = time.monotonic()
     imei = sys.argv[1] if len(sys.argv) > 1 else ""
     out = build_result(imei)

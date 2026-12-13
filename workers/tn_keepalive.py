@@ -32,6 +32,7 @@ async def run(slot: int) -> dict:
 
 
 if __name__ == "__main__":
+    ia_config.exit_with_parent(90)
     try:
         res = asyncio.run(run(int(sys.argv[1])))
     except Exception as e:

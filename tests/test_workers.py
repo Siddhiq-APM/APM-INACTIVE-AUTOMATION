@@ -67,3 +67,15 @@ import subprocess
 r = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "workers", "tn_check.py"), "12x", "99"], capture_output=True, text=True)
 j = json.loads(r.stdout.strip()); assert "\n" not in r.stdout.strip() and j["ok"] is False and j["error"]
 print("PY OK")
+
+# A helper must exit once the server that started it is gone (orphans froze worker tabs on restart).
+import subprocess as _sp, time as _t
+_W = os.path.join(ROOT, "workers")
+_child = f"import sys,time; sys.path.insert(0, {_W!r}); import ia_config; ia_config.exit_with_parent(); time.sleep(60)"
+_parent = _sp.Popen([sys.executable, "-c", f"import subprocess,sys,time; c=subprocess.Popen([sys.executable,'-c',{_child!r}]); print(c.pid,flush=True); time.sleep(60)"], stdout=_sp.PIPE, text=True)
+_pid = _parent.stdout.readline().strip()
+_t.sleep(2); _parent.kill(); _deadline = _t.monotonic() + 10
+while _pid in _sp.run(["tasklist", "/FI", f"PID eq {_pid}"], capture_output=True, text=True).stdout:
+    assert _t.monotonic() < _deadline, "orphaned helper did not exit"
+    _t.sleep(0.5)
+print("PY OK (orphan exit)")
