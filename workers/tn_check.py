@@ -58,6 +58,18 @@ async def login_form_visible(page) -> bool:
         return True  # fail closed: an unreadable page must never let a popup count as a dead device
 
 
+async def overlay_stuck(page, wait=20):
+    """TN's blockUI "loading" overlay can stay up after a request that never finished, blocking every later
+    search on that tab (11% of checks failed this way). Wait for it; still there after `wait` s = reload the page."""
+    overlay = page.locator(".blockUI.blockOverlay:visible")
+    for _ in range(wait):
+        if not await overlay.count():
+            return False
+        await asyncio.sleep(1)
+    log("[TN] loading overlay stuck; reloading the TN page")
+    return True
+
+
 async def logged_in_or_out(page, wait: float = 20) -> bool:
     """True once the VTU Tagging menu shows; False if the login page shows (or no menu within `wait` s
     on a page that mentions login)."""
@@ -131,7 +143,7 @@ async def run(imei: str, slot: int, out: dict) -> None:
         try:
             await close_stale_modal(page)
             search_box = page.locator("#datatable_wrapper input[type='search']:visible").first
-            if await search_box.count() and await search_box.is_visible():
+            if await search_box.count() and await search_box.is_visible() and not await overlay_stuck(page):
                 await search_box.fill("")
                 await asyncio.sleep(0.3)
             else:
