@@ -6,6 +6,8 @@ using System.Text.Json;
 namespace ApmIa;
 
 /// <summary>Summary workbook and logs ZIP. All times are shown in IST.</summary>
+public sealed record ReportData(IReadOnlyList<(string Name, IReadOnlyList<string[]> Rows)> Sheets, string Title);
+
 public static class Reports
 {
     static readonly TimeSpan Ist = TimeSpan.FromHours(5.5);
@@ -20,8 +22,17 @@ public static class Reports
     static string Num(double? v) => v is { } x ? x.ToString("0.##", CultureInfo.InvariantCulture) : "";
 
     public static byte[] Summary(IReadOnlyList<MonitorEvent> rangeEvents, IReadOnlyList<MonitorEvent> history,
-        AppState state, DateOnly from, DateOnly to, DateOnly todayIst, IReadOnlyList<CategoryChange>? catChanges = null)
+        AppState state, DateOnly from, DateOnly to, DateOnly todayIst, IReadOnlyList<CategoryChange>? catChanges = null) =>
+        Xlsx.Build(SummaryData(rangeEvents, history, state, from, to, todayIst, catChanges).Sheets);
+
+    /// <summary>Every sheet of the summary report, IMEI-keyed sheets grouped by IMEI then time; the "_" sheets feed the charts.</summary>
+    public static ReportData SummaryData(IReadOnlyList<MonitorEvent> rangeEvents, IReadOnlyList<MonitorEvent> history,
+        AppState state, DateOnly from, DateOnly to, DateOnly todayIst, IReadOnlyList<CategoryChange>? catChanges = null, DateTimeOffset? now = null)
     {
+        var at = now ?? DateTimeOffset.UtcNow;
+        var periodEnd = new DateTimeOffset(to.AddDays(1).ToDateTime(TimeOnly.MinValue), Ist);
+        if (periodEnd > at) periodEnd = at;
+        var changes = (catChanges ?? []).OrderBy(c => c.Imei, StringComparer.Ordinal).ThenBy(c => c.At).ToList();
         int Distinct(Server s, Status d) => rangeEvents.Where(e => e.Server == s && e.Direction == d).Select(e => e.Imei).Distinct().Count();
         var vehicles = state.Devices.ToDictionary(d => d.Imei, d => d.Vehicle);
         var ordered = history.OrderBy(e => e.ConfirmedAt).ToList();
@@ -49,7 +60,7 @@ public static class Reports
 
         var summary = new List<string[]>
         {
-            new[] { "Summary", "Value" },
+            new[] { "Overview", "Value" },
             new[] { "Period", from == to ? Day(from) : $"{Day(from)} to {Day(to)}" },
             new[] { "Devices monitored", N(state.Devices.Count) },
             new[] { "TN went offline", N(Distinct(Server.Tn, Status.Inactive)) },
@@ -68,7 +79,7 @@ public static class Reports
             .Select(g => new[] { g.Key, N(g.Count()) }));
 
         var offRows = new List<string[]> { new[] { "Time detected (IST)", "IMEI", "Vehicle", "Server", "Last data at (IST)", "Last data is estimated", "Likely reason", "Issues found", "Supporting reasons", "Stayed offline for" } };
-        foreach (var e in rangeEvents.Where(e => e.Direction == Status.Inactive).OrderBy(e => e.DetectedAt))
+        foreach (var e in rangeEvents.Where(e => e.Direction == Status.Inactive).OrderBy(e => e.Imei, StringComparer.Ordinal).ThenBy(e => e.DetectedAt))
         {
             var next = ordered.FirstOrDefault(a => a.Imei == e.Imei && a.Server == e.Server && a.Direction == Status.Active && a.ConfirmedAt > e.ConfirmedAt);
             offRows.Add([Time(e.DetectedAt), e.Imei, e.Vehicle, Srv(e.Server), Time(e.LastDataAt),
@@ -79,7 +90,7 @@ public static class Reports
         }
 
         var onRows = new List<string[]> { new[] { "Time detected (IST)", "IMEI", "Vehicle", "Server", "Was offline for", "Offline since (IST)", "Likely reason", "Issues found" } };
-        foreach (var e in rangeEvents.Where(e => e.Direction == Status.Active).OrderBy(e => e.DetectedAt))
+        foreach (var e in rangeEvents.Where(e => e.Direction == Status.Active).OrderBy(e => e.Imei, StringComparer.Ordinal).ThenBy(e => e.DetectedAt))
         {
             var was = e.DurationOfPreviousState;
             if (was is null && ordered.LastOrDefault(p => p.Imei == e.Imei && p.Server == e.Server && p.Direction == Status.Inactive && p.ConfirmedAt < e.ConfirmedAt) is { } prev)
@@ -99,16 +110,73 @@ public static class Reports
                 i is null ? "" : Time(i.At), i?.Csq is { } c ? N(c) : "", Num(i?.MainVolts), Num(i?.BatteryVolts), i?.Sim ?? "", i?.Firmware ?? "", CatsNow(state, o.Imei) };
         }));
 
-        // Every category start/clear in the period, oldest first; a start still open says "ongoing".
-        var catRows = new List<string[]> { new[] { "Time (IST)", "IMEI", "Vehicle", "Code", "Category", "Change", "Period started (IST)", "Lasted", "Evidence" } };
-        foreach (var c in (catChanges ?? []).OrderBy(c => c.At))
+        // Every category start/clear, grouped by IMEI then time, with the device's full set straight after each change.
+        // Replay starts from codes whose first change in the period is a clear: those were open before the period.
+        var catRows = new List<string[]> { new[] { "Time (IST)", "IMEI", "Vehicle", "Code", "Category", "Change", "Why", "Period started (IST)", "Lasted", "Categories after this change" } };
+        foreach (var g in changes.GroupBy(c => c.Imei))
         {
-            var open = c.Change == "Started" && state.Categories.GetValueOrDefault(c.Imei)?.GetValueOrDefault(c.Code)?.Since == c.Since;
-            catRows.Add([Time(c.At), c.Imei, vehicles.GetValueOrDefault(c.Imei) ?? "", c.Code, Categories.Title(c.Code), c.Change, Time(c.Since),
-                c.Change == "Cleared" ? Span(c.At - c.Since) : open ? "ongoing" : "", c.Evidence]);
+            var set = new SortedSet<string>(g.GroupBy(c => c.Code).Where(x => x.First().Change == "Cleared").Select(x => x.Key), StringComparer.Ordinal);
+            foreach (var c in g)
+            {
+                if (c.Change == "Started") set.Add(c.Code); else set.Remove(c.Code);
+                var open = c.Change == "Started" && state.Categories.GetValueOrDefault(c.Imei)?.GetValueOrDefault(c.Code)?.Since == c.Since;
+                catRows.Add([Time(c.At), c.Imei, vehicles.GetValueOrDefault(c.Imei) ?? "", c.Code, Categories.Title(c.Code), c.Change, c.Evidence, Time(c.Since),
+                    c.Change == "Cleared" ? Span(c.At - c.Since) : open ? "ongoing" : "", string.Join(", ", set)]);
+            }
         }
 
-        return Xlsx.Build([("Summary", summary), ("Offline events", offRows), ("Online events", onRows), ("Currently offline", curRows), ("Category changes", catRows)]);
+        // One row per device.
+        var devRows = new List<string[]> { new[] { "IMEI", "Vehicle", "TN now", "APM now", "Times offline TN", "Times offline APM", "Offline time in period", "Latest reason", "Final categories", "Category changes" } };
+        foreach (var d in state.Devices.OrderBy(d => d.Imei, StringComparer.Ordinal))
+        {
+            var mine = rangeEvents.Where(e => e.Imei == d.Imei).ToList();
+            var offTime = TimeSpan.Zero;
+            foreach (var e in mine.Where(e => e.Direction == Status.Inactive))
+            {
+                var back = ordered.FirstOrDefault(x => x.Imei == e.Imei && x.Server == e.Server && x.Direction == Status.Active && x.ConfirmedAt > e.ConfirmedAt);
+                var end = back is null || back.LastDataAt > periodEnd ? periodEnd : back.LastDataAt;
+                if (end > e.LastDataAt) offTime += end - e.LastDataAt;
+            }
+            var ds = state.Status.GetValueOrDefault(d.Imei);
+            devRows.Add([d.Imei, d.Vehicle, ds?.Tn.Confirmed.ToString() ?? "", ds?.Apm.Confirmed.ToString() ?? "",
+                N(mine.Count(e => e.Server == Server.Tn && e.Direction == Status.Inactive)), N(mine.Count(e => e.Server == Server.Apm && e.Direction == Status.Inactive)),
+                offTime > TimeSpan.Zero ? Span(offTime) : "", mine.OrderBy(e => e.DetectedAt).LastOrDefault()?.PrimaryReason ?? "",
+                string.Join("; ", (state.Categories.GetValueOrDefault(d.Imei)?.Keys ?? Enumerable.Empty<string>()).Order(StringComparer.Ordinal).Select(c => $"{c} {Categories.Title(c)}")),
+                N(changes.Count(c => c.Imei == d.Imei))]);
+        }
+
+        // One row per category.
+        var sumRows = new List<string[]> { new[] { "Code", "Category", "Rule", "Devices now", "Started in period", "Cleared in period", "Median duration", "Longest duration", "IMEIs now" } };
+        foreach (var (code, title) in Categories.All)
+        {
+            var nowImeis = state.Devices.Where(d => state.Categories.GetValueOrDefault(d.Imei)?.ContainsKey(code) == true).Select(d => d.Imei).Order(StringComparer.Ordinal).ToList();
+            var spans = changes.Where(c => c.Code == code && c.Change == "Cleared").Select(c => c.At - c.Since)
+                .Concat(nowImeis.Select(i => at - state.Categories[i][code].Since)).Order().ToList();
+            sumRows.Add([code, title, Categories.Rule(code, state.Settings), N(nowImeis.Count),
+                N(changes.Count(c => c.Code == code && c.Change == "Started")), N(changes.Count(c => c.Code == code && c.Change == "Cleared")),
+                spans.Count > 0 ? Span(spans[spans.Count / 2]) : "", spans.Count > 0 ? Span(spans[^1]) : "", string.Join(", ", nowImeis)]);
+        }
+
+        // Chart data: hours for a one-day report, days otherwise (IST).
+        var hourly = from == to;
+        var buckets = hourly ? Enumerable.Range(0, 24).Select(h => $"{h:00}:00").ToList()
+            : Enumerable.Range(0, to.DayNumber - from.DayNumber + 1).Select(i => from.AddDays(i).ToString("dd MMM", CultureInfo.InvariantCulture)).ToList();
+        string Bucket(DateTimeOffset t) { var l = t.ToOffset(Ist); return hourly ? $"{l.Hour:00}:00" : l.ToString("dd MMM", CultureInfo.InvariantCulture); }
+        var timeRows = new List<string[]> { new[] { "Time", "TN offline", "APM offline", "TN online", "APM online" } };
+        timeRows.AddRange(buckets.Select(b => new[] { b }.Concat(new[] { (Server.Tn, Status.Inactive), (Server.Apm, Status.Inactive), (Server.Tn, Status.Active), (Server.Apm, Status.Active) }
+            .Select(k => N(rangeEvents.Count(e => e.Server == k.Item1 && e.Direction == k.Item2 && Bucket(e.DetectedAt) == b)))).ToArray()));
+        var startRows = new List<string[]> { new[] { "Time" }.Concat(Categories.All.Select(c => c.Code)).ToArray() };
+        startRows.AddRange(buckets.Select(b => new[] { b }.Concat(Categories.All.Select(c => N(changes.Count(x => x.Code == c.Code && x.Change == "Started" && Bucket(x.At) == b)))).ToArray()));
+        var nowRows = new List<string[]> { new[] { "Code", "Devices" } };
+        nowRows.AddRange(sumRows.Skip(1).Select(r => new[] { r[0], r[3] }));
+        var reasonRows = new List<string[]> { new[] { "Reason", "Count" } };
+        reasonRows.AddRange(rangeEvents.GroupBy(e => e.PrimaryReason).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).Take(10)
+            .Select(g => new[] { g.Key, N(g.Count()) }));
+
+        var reportTitle = $"APM Inactive Automation report, {(from == to ? Day(from) : $"{Day(from)} to {Day(to)}")}";
+        return new([("Overview", summary), ("Devices", devRows), ("Category summary", sumRows), ("Category changes", catRows),
+            ("Offline events", offRows), ("Online events", onRows), ("Currently offline", curRows),
+            ("_events_by_time", timeRows), ("_categories_now", nowRows), ("_category_starts", startRows), ("_top_reasons", reasonRows)], reportTitle);
     }
 
     static string CatsNow(AppState state, string imei) => string.Join("; ", (state.Categories.GetValueOrDefault(imei)?.Values ?? Enumerable.Empty<CategoryPeriod>())
