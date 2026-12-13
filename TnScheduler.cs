@@ -125,7 +125,12 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
                 {
                     if (++attachFails[slot] >= 2) { attachFails[slot] = 0; await ResetTabAsync(slot, ct); }
                 }
-                else attachFails[slot] = 0;
+                else
+                {
+                    attachFails[slot] = 0;
+                    // The check attached to Chrome, so the worker was reachable just now (not only before a long check).
+                    Interlocked.Exchange(ref lastReachable[slot], DateTimeOffset.UtcNow.UtcTicks);
+                }
                 await ResultAsync(slot, work.Imei, work.Priority, raw, alive, ct);
             }
             finally { queue.Done(work.Imei); }
