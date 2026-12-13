@@ -23,7 +23,7 @@ def sample(empty=False):
         {"name": "_events_by_time", "rows": [["Time", "TN offline", "APM offline", "TN online", "APM online"]] + [[f"{h:02}:00", "1" if h == 10 and not empty else "0", "0", "0", "0"] for h in range(24)]},
         {"name": "_categories_now", "rows": [["Code", "Devices"]] + [[c, "0"] for c in CODES]},
         {"name": "_category_starts", "rows": [["Time"] + CODES] + [[f"{h:02}:00"] + ["0"] * 8 for h in range(24)]},
-        {"name": "_top_reasons", "rows": rows(["Reason", "Count"], ["No data", "3"])},
+        {"name": "_top_reasons", "rows": rows(["Reason", "Count"], ["No data", "3"], ["=cmd", "1"])},
     ]}
 
 wb = openpyxl.load_workbook(io.BytesIO(report_xlsx.build(sample())))
@@ -42,6 +42,7 @@ assert ch.cell(2, why).value == "=1+1" and ch.cell(2, why).data_type == "s", "fo
 assert ch.cell(3, why).value == "-80 dBm" and ch.cell(3, why).data_type == "s", "minus text stays text"
 assert ch.cell(4, 1).border.top.style == "thin" and ch.cell(3, 1).border.top.style != "thin", "line where the IMEI changes"
 assert wb["_events_by_time"].cell(12, 2).value == 1, "chart numbers are numbers"
+assert wb["_top_reasons"].cell(3, 1).value == "=cmd" and wb["_top_reasons"].cell(3, 1).data_type == "s", "chart labels never become formulas"
 assert wb["Devices"].cell(2, [c.value for c in wb["Devices"][1]].index("TN now") + 1).fill.fgColor.rgb.endswith("F8D7DA"), "Inactive red"
 assert wb["Overview"].cell(1, 1).value.startswith("APM Inactive Automation report"), "title on top"
 

@@ -180,7 +180,7 @@ public static class Reports
             ("_events_by_time", timeRows), ("_categories_now", nowRows), ("_category_starts", startRows), ("_top_reasons", reasonRows)], reportTitle);
     }
 
-    /// <summary>Styled workbook with charts from workers/report_xlsx.py. If Python is missing, fails or takes over 60 s,
+    /// <summary>Styled workbook with charts from workers/report_xlsx.py. If Python is missing, fails or takes over 120 s,
     /// the plain workbook is returned with a Note row on the Overview, so the download always works.</summary>
     public static async Task<byte[]> RenderAsync(ReportData data, string python, string root, CancellationToken ct)
     {
@@ -192,7 +192,7 @@ public static class Reports
             foreach (var a in (string[])["-B", Path.Combine(root, "workers", "report_xlsx.py")]) start.ArgumentList.Add(a);
             using var p = Process.Start(start) ?? throw new InvalidOperationException("process did not start");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            timeout.CancelAfter(TimeSpan.FromSeconds(120)); // a 31-day, 4,000-device report takes ~20 s here
             try
             {
                 var output = new MemoryStream();
@@ -210,7 +210,7 @@ public static class Reports
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 p.Kill(true);
-                why = "took longer than 60 s";
+                why = "took longer than 120 s";
             }
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
