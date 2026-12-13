@@ -1,0 +1,50 @@
+"""workers/report_xlsx.py: styled workbook with charts from the server's report JSON (reports design, 13 Dec)."""
+import io, os, sys
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "workers"))
+import openpyxl
+import report_xlsx
+
+A, B = "861329084271502", "861329084271503"
+VISIBLE = ["Overview", "Devices", "Category summary", "Category changes", "Offline events", "Online events", "Currently offline"]
+HIDDEN = ["_events_by_time", "_categories_now", "_category_starts", "_top_reasons"]
+CODES = ["A1", "A2", "B1", "B2", "B3", "B4", "B5", "B6"]
+
+def sample(empty=False):
+    def rows(header, *data): return [header] + ([] if empty else [list(r) for r in data])
+    return {"title": "APM Inactive Automation report, 13 Dec 2026", "sheets": [
+        {"name": "Overview", "rows": [["Overview", "Value"], ["Period", "13 Dec 2026"], ["Devices monitored", "2"]]},
+        {"name": "Devices", "rows": rows(["IMEI", "Vehicle", "TN now", "APM now"], [A, "", "Inactive", "Active"], [B, "", "Active", "Active"])},
+        {"name": "Category summary", "rows": [["Code", "Devices now"]] + [[c, "0"] for c in CODES]},
+        {"name": "Category changes", "rows": rows(["Time (IST)", "IMEI", "Vehicle", "Why"], ["13 Dec 2026 10:00", A, "", "=1+1"], ["13 Dec 2026 11:00", A, "", "-80 dBm"], ["13 Dec 2026 09:00", B, "", "x"])},
+        {"name": "Offline events", "rows": rows(["Time detected (IST)", "IMEI", "Vehicle"], ["13 Dec 2026 10:00", A, ""])},
+        {"name": "Online events", "rows": rows(["Time detected (IST)", "IMEI", "Vehicle"])},
+        {"name": "Currently offline", "rows": rows(["IMEI", "Vehicle", "Server"], [A, "", "TN"])},
+        {"name": "_events_by_time", "rows": [["Time", "TN offline", "APM offline", "TN online", "APM online"]] + [[f"{h:02}:00", "1" if h == 10 and not empty else "0", "0", "0", "0"] for h in range(24)]},
+        {"name": "_categories_now", "rows": [["Code", "Devices"]] + [[c, "0"] for c in CODES]},
+        {"name": "_category_starts", "rows": [["Time"] + CODES] + [[f"{h:02}:00"] + ["0"] * 8 for h in range(24)]},
+        {"name": "_top_reasons", "rows": rows(["Reason", "Count"], ["No data", "3"])},
+    ]}
+
+wb = openpyxl.load_workbook(io.BytesIO(report_xlsx.build(sample())))
+assert wb.sheetnames == VISIBLE + HIDDEN, wb.sheetnames
+assert all(wb[n].sheet_state == "hidden" for n in HIDDEN) and all(wb[n].sheet_state == "visible" for n in VISIBLE), "chart data hidden"
+assert len(wb["Overview"]._charts) == 4, len(wb["Overview"]._charts)
+for n in VISIBLE[1:]:
+    assert wb[n].freeze_panes == "A2", (n, wb[n].freeze_panes)
+    assert wb[n].auto_filter.ref, n
+ch = wb["Category changes"]
+hdr = [c.value for c in ch[1]]
+assert "Vehicle" not in hdr, "all-empty column dropped"
+assert ch.cell(2, hdr.index("IMEI") + 1).value == A and ch.cell(2, hdr.index("IMEI") + 1).data_type == "s", "IMEI is text"
+why = hdr.index("Why") + 1
+assert ch.cell(2, why).value == "=1+1" and ch.cell(2, why).data_type == "s", "formula-looking text stays text"
+assert ch.cell(3, why).value == "-80 dBm" and ch.cell(3, why).data_type == "s", "minus text stays text"
+assert ch.cell(4, 1).border.top.style == "thin" and ch.cell(3, 1).border.top.style != "thin", "line where the IMEI changes"
+assert wb["_events_by_time"].cell(12, 2).value == 1, "chart numbers are numbers"
+assert wb["Devices"].cell(2, [c.value for c in wb["Devices"][1]].index("TN now") + 1).fill.fgColor.rgb.endswith("F8D7DA"), "Inactive red"
+assert wb["Overview"].cell(1, 1).value.startswith("APM Inactive Automation report"), "title on top"
+
+wb = openpyxl.load_workbook(io.BytesIO(report_xlsx.build(sample(empty=True))))
+assert len(wb["Overview"]._charts) == 4 and wb["Online events"].max_row == 1, "empty period still builds"
+print("REPORT XLSX OK")
