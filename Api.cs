@@ -110,7 +110,7 @@ public static partial class Api
             return new
             {
                 running = s.Running, runningSince = s.RunningSince,
-                workers = new { alive = scheduler.AliveWorkers, configured = Workers.Count(store.Read().Settings) },
+                workers = new { alive = scheduler.ReachableWorkers, configured = Workers.Count(store.Read().Settings) },
                 tnSession = new { ok = monitor.TnSessionError is null, error = monitor.TnSessionError },
                 apmSession = new { ok = monitor.ApmSessionError is null, error = monitor.ApmSessionError },
                 counts = new

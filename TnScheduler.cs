@@ -12,6 +12,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
     static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     static readonly HttpClient Cdp = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(3) };
     readonly long[] lastAlive = new long[Slots];
+    readonly long[] lastReachable = new long[Slots]; // CDP answered, logged in or not
     readonly bool[] busy = new bool[Slots];
     // One TN page per slot: a check, a keep-alive and a "Test login" reload must never overlap on it.
     readonly SemaphoreSlim[] slotGate = [.. Enumerable.Range(0, Slots).Select(_ => new SemaphoreSlim(1, 1))];
@@ -27,6 +28,18 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             .Count(i => !broken(i) && (Volatile.Read(ref busy[i]) || now.UtcTicks - Interlocked.Read(ref lastAliveTicks[i]) <= TimeSpan.FromSeconds(30).Ticks)));
 
     public int AliveWorkers => AliveSlots(lastAlive, busy, trust.Broken, DateTimeOffset.UtcNow);
+
+    /// <summary>Chrome workers whose CDP port answered in the last 30 s (or mid-check), logged in or not; for display.
+    /// Unlike AliveWorkers it can be 0.</summary>
+    public int ReachableWorkers
+    {
+        get
+        {
+            var now = DateTimeOffset.UtcNow.UtcTicks;
+            return Enumerable.Range(0, Workers.Count(store.Read().Settings))
+                .Count(i => Volatile.Read(ref busy[i]) || now - Interlocked.Read(ref lastReachable[i]) <= TimeSpan.FromSeconds(30).Ticks);
+        }
+    }
 
     void StampAlive(int slot) { if (!trust.Broken(slot)) Interlocked.Exchange(ref lastAlive[slot], DateTimeOffset.UtcNow.UtcTicks); }
 
@@ -60,6 +73,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             {
                 if (slot >= Workers.Count(store.Read().Settings)) { await Task.Delay(TimeSpan.FromSeconds(5), ct); continue; } // not in use
                 if (!await CdpUp(slot, ct)) { await Task.Delay(TimeSpan.FromSeconds(10), ct); continue; }
+                Interlocked.Exchange(ref lastReachable[slot], DateTimeOffset.UtcNow.UtcTicks);
                 StampAlive(slot);
                 if (monitor.Running && !trust.Broken(slot) && await RunOneAsync(slot, ct))
                 {
@@ -121,7 +135,14 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
     void SessionBroken(int slot)
     {
         trust.MarkBroken(slot);
-        monitor.TnSessionError = $"TN session broken on worker {slot + 1} — re-login needed";
+        monitor.TnSessionError = SessionMessage(Enumerable.Range(0, Workers.Max).Where(trust.Broken));
+    }
+
+    /// <summary>"TN logged out on workers 3, 4, 5 — ..." for every broken slot (0-based in, 1-based out).</summary>
+    public static string SessionMessage(IEnumerable<int> brokenSlots)
+    {
+        var n = brokenSlots.Select(s => s + 1).ToList();
+        return $"TN logged out on worker{(n.Count == 1 ? "" : "s")} {string.Join(", ", n)} — open Chrome login and type the CAPTCHA";
     }
 
     static bool Succeeded(TnRaw raw) =>

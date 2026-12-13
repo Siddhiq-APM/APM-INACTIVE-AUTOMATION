@@ -58,6 +58,27 @@ async def login_form_visible(page) -> bool:
         return True  # fail closed: an unreadable page must never let a popup count as a dead device
 
 
+async def logged_in_or_out(page, wait: float = 20) -> bool:
+    """True once the VTU Tagging menu shows; False if the login page shows (or no menu within `wait` s
+    on a page that mentions login)."""
+    vtu = page.locator("text=VTU Tagging").first
+    deadline = asyncio.get_running_loop().time() + wait
+    while asyncio.get_running_loop().time() < deadline:
+        try:
+            if await vtu.is_visible():
+                return True
+            if await login_form_visible(page):
+                return False
+        except Exception:
+            pass
+        await asyncio.sleep(1)
+    try:
+        body = (await page.locator("body").inner_text(timeout=3000)).lower()
+    except Exception:
+        body = ""
+    return not ("login" in body or "sign in" in body)
+
+
 async def dismiss_locate_modal(page) -> None:
     if await page.locator("#info1:visible").first.count() == 0:
         return
@@ -115,8 +136,9 @@ async def run(imei: str, slot: int, out: dict) -> None:
                 await asyncio.sleep(0.3)
             else:
                 await page.goto(f"https://{ia_config.TN_HOST}/", wait_until="commit", timeout=40000)
-                await asyncio.sleep(2)
-                if "Sign In" in await page.content() and not await page.locator("text=VTU Tagging").is_visible():
+                # Wait for the menu (logged in) or the login form (logged out). The TN login page shows a
+                # CAPTCHA box and "Login", not "Sign In", so text alone missed it and timed out on the menu.
+                if not await logged_in_or_out(page):
                     out["notAuthenticated"] = True
                     return
                 await page.locator("text=VTU Tagging").first.click()

@@ -229,6 +229,8 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         var clearError = error is not null && !Enumerable.Range(0, count).Any(trust.Broken)
             && ReferenceEquals(monitor.TnSessionError, error);
         if (clearError) monitor.TnSessionError = null;
+        else if (clear.Length > 0 && error is not null && ReferenceEquals(monitor.TnSessionError, error))
+            monitor.TnSessionError = TnScheduler.SessionMessage(Enumerable.Range(0, count).Where(trust.Broken)); // still-broken ones only
         if (clear.Length > 0 || clearError)
             await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "tn-session-cleared", slots = clear, errorCleared = clearError }, ct);
     }
