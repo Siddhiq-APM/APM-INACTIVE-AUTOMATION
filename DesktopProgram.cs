@@ -32,6 +32,9 @@ internal sealed class MainForm : Form
     private readonly WebView2 dashboardView = new() { Dock = DockStyle.Fill, Visible = false, AccessibleName = "APM Inactive Automation dashboard" };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 2000 };
     private bool refreshing;
+    private readonly NotifyIcon tray = new() { Icon = SystemIcons.Warning, Text = "APM Inactive Automation" };
+    private bool? lastTnOk;
+    private DateTime lastLoginAlert;
 
     public MainForm()
     {
@@ -42,7 +45,9 @@ internal sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = SystemInformation.HighContrast ? SystemColors.Window : Color.FromArgb(245, 247, 249);
         Font = new Font("Segoe UI", 9F);
-        FormClosing += (_, _) => { timer.Stop(); http.Dispose(); };
+        FormClosing += (_, _) => { timer.Stop(); tray.Visible = false; tray.Dispose(); http.Dispose(); };
+        tray.BalloonTipClicked += (_, _) => { WindowState = FormWindowState.Normal; Activate(); };
+        tray.Click += (_, _) => { WindowState = FormWindowState.Normal; Activate(); };
 
         var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(30, 24, 30, 24), AutoScroll = true };
         page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -79,7 +84,7 @@ internal sealed class MainForm : Form
         page.Controls.Add(actions, 0, 4);
         Controls.Add(page);
         Controls.Add(dashboardView);
-        timer.Tick += async (_, _) => await RefreshStatus();
+        timer.Tick += async (_, _) => { await CheckLoginAlert(); await RefreshStatus(); };
         Shown += async (_, _) => { await StartServer(); await RefreshStatus(); timer.Start(); await OpenEmbeddedDashboard(); };
     }
 
@@ -200,6 +205,37 @@ internal sealed class MainForm : Form
         {
             refreshing = false;
         }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool FlashWindowEx(ref FlashInfo info);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct FlashInfo { public uint Size; public IntPtr Hwnd; public uint Flags; public uint Count; public uint Timeout; }
+
+    // Runs even while the dashboard is shown: a TN logout raises a Windows notification and flashes the
+    // taskbar, repeating every 5 minutes until any worker is logged in again. Only the CAPTCHA stays manual.
+    private async Task CheckLoginAlert()
+    {
+        bool tnOk, running;
+        try
+        {
+            using var response = await http.GetAsync("/api/status");
+            if (!response.IsSuccessStatusCode) return;
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            tnOk = doc.RootElement.GetProperty("tnSession").GetProperty("ok").GetBoolean();
+            running = doc.RootElement.GetProperty("running").GetBoolean();
+        }
+        catch { return; }
+        var wasOk = lastTnOk; lastTnOk = tnOk;
+        if (tnOk || !running) { tray.Visible = false; return; }
+        if (wasOk != true && DateTime.UtcNow - lastLoginAlert < TimeSpan.FromMinutes(5)) return;
+        lastLoginAlert = DateTime.UtcNow;
+        tray.Visible = true;
+        tray.ShowBalloonTip(15000, "TN login needed", "TN logged out. Click Open Chrome login, type the CAPTCHA and press Login.", ToolTipIcon.Warning);
+        System.Media.SystemSounds.Exclamation.Play();
+        var info = new FlashInfo { Hwnd = Handle, Flags = 3 | 12, Count = 0, Timeout = 0 }; // all + until foreground
+        info.Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf(info);
+        FlashWindowEx(ref info);
     }
 
     private async Task Post(string path, object? body = null)

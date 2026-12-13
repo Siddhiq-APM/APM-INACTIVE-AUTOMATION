@@ -222,11 +222,20 @@ function addEvents(list, announce) {
     if (tnOff.length) { toast('TN inactive: ' + tnOff.map(e => e.imei).join(', '), true); if (status?.settings?.sound) beep(); }
   }
 }
+// TN logged out while monitoring: beep now and every 60 s (if sound is on) and flag the tab title until fixed.
+let lastLoginBeep = 0;
+function loginAlert() {
+  const down = status.running && !status.tnSession.ok;
+  document.title = (down ? '⚠ TN LOGIN NEEDED · ' : '') + 'APM Inactive Automation';
+  if (!down) { lastLoginBeep = 0; return; }
+  if (status.settings?.sound && Date.now() - lastLoginBeep > 60000) { lastLoginBeep = Date.now(); beep(); setTimeout(beep, 350); setTimeout(beep, 700); }
+}
 // Re-rendering must not fight the user: skip while a control on the page has focus or text is selected.
 const busy = () => document.activeElement?.matches?.('#content select, #content input, #content textarea') || String(getSelection?.() || '').length > 0;
 async function poll(first) {
   try {
     status = await api('/api/status');
+    loginAlert();
     const [evs, att] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention)]);
     attention = att;
     addEvents(evs, initialLoaded); initialLoaded = true;

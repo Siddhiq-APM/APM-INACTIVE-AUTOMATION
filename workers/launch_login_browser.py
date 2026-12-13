@@ -293,6 +293,18 @@ def start_chrome() -> None:
     raise RuntimeError("Chrome workers not available on ports: " + ", ".join(missing))
 
 
+async def front_for_captcha(page) -> bool:
+    """Operator asked for the login window: show this TN tab and put the cursor in the CAPTCHA box."""
+    try:
+        await page.bring_to_front()
+        captcha = page.locator("#captext:visible").first
+        if await captcha.count():
+            await captcha.focus()
+        return True
+    except Exception:
+        return False
+
+
 async def authenticated(page, portal: str) -> bool:
     try:
         url = (page.url or "").lower()
@@ -453,6 +465,7 @@ async def main() -> None:
 
         deadline = time.monotonic() + 300
         last_health = None
+        fronted = None  # manual mode: the logged-out TN tab currently shown to the operator
         while browser.is_connected() and (MONITOR_MODE or time.monotonic() < deadline):
             # A recovered secondary worker has a new CDP connection and page.
             # Reattach it without disturbing the remaining browser sessions.
@@ -485,6 +498,15 @@ async def main() -> None:
                     return False
                 pages = [p for p in connection.contexts[0].pages if primary_host in (p.url or "").lower()]
                 return any(await asyncio.gather(*(authenticated(p, primary_mode) for p in pages))) if pages else False
+            if not MONITOR_MODE and (fronted is None or await authenticated(fronted, "tn")):
+                # Walk the operator through each logged-out worker in turn: one CAPTCHA per tab.
+                fronted = None
+                for candidate, portal in monitored_pages:
+                    if portal == TARGET_PORTAL and not candidate.is_closed() and not await authenticated(candidate, "tn"):
+                        if await front_for_captcha(candidate):
+                            fronted = candidate
+                            print("Showing the next TN tab that needs its CAPTCHA.", flush=True)
+                        break
             checks = await asyncio.gather(*(worker_authenticated(port) for _, port in WORKERS), return_exceptions=True)
             worker_status = {str(slot + 1): result is True for (slot, _), result in zip(WORKERS, checks)}
             tn_ok = any(worker_status.values())
@@ -515,7 +537,9 @@ async def main() -> None:
                 raise RuntimeError(apm_error)
             if tn_ok and apm_ok:
                 print(f"{primary_label} login verified. Google Chrome remains open for checks.", flush=True)
-                if not MONITOR_MODE:
+                # Manual mode stays until every worker is logged in (or the 5-minute deadline), so the
+                # operator is shown each remaining CAPTCHA instead of only the first one.
+                if not MONITOR_MODE and (fronted is None or all(worker_status.values())):
                     return
             await asyncio.sleep(3 if MONITOR_MODE else 2)
     raise RuntimeError("Login verification did not complete. Keep the APM-IA Google Chrome window open and retry.")
