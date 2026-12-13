@@ -1,5 +1,5 @@
 """workers/report_xlsx.py: styled workbook with charts from the server's report JSON (reports design, 13 Dec)."""
-import io, os, sys
+import datetime, io, os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "workers"))
 import openpyxl
@@ -14,7 +14,7 @@ def sample(empty=False):
     def rows(header, *data): return [header] + ([] if empty else [list(r) for r in data])
     return {"title": "APM Inactive Automation report, 13 Dec 2026", "sheets": [
         {"name": "Overview", "rows": [["Overview", "Value"], ["Period", "13 Dec 2026"], ["Devices monitored", "2"]]},
-        {"name": "Devices", "rows": rows(["IMEI", "Vehicle", "TN now", "APM now"], [A, "", "Inactive", "Active"], [B, "", "Active", "Active"])},
+        {"name": "Devices", "rows": rows(["IMEI", "Vehicle", "TN now", "APM now", "Times offline TN", "Main power (V)"], [A, "", "Inactive", "Active", "3", "12.6"], [B, "", "Active", "Active", "0", ""])},
         {"name": "Category summary", "rows": [["Code", "Devices now"]] + [[c, "0"] for c in CODES]},
         {"name": "Category changes", "rows": rows(["Time (IST)", "IMEI", "Vehicle", "Why"], ["13 Dec 2026 10:00", A, "", "=1+1"], ["13 Dec 2026 11:00", A, "", "-80 dBm"], ["13 Dec 2026 09:00", B, "", "x"])},
         {"name": "Offline events", "rows": rows(["Time detected (IST)", "IMEI", "Vehicle"], ["13 Dec 2026 10:00", A, ""])},
@@ -35,9 +35,14 @@ for n in VISIBLE[1:]:
     assert wb[n].auto_filter.ref, n
 ch = wb["Category changes"]
 hdr = [c.value for c in ch[1]]
-assert "Vehicle" not in hdr, "all-empty column dropped"
-assert ch.cell(2, hdr.index("IMEI") + 1).value == A and ch.cell(2, hdr.index("IMEI") + 1).data_type == "s", "IMEI is text"
 why = hdr.index("Why") + 1
+assert "Vehicle" not in hdr, "all-empty column dropped"
+imei = ch.cell(2, hdr.index("IMEI") + 1)
+assert imei.value == int(A) and imei.number_format == "0", "IMEI is a whole number shown in full (no 'number stored as text' warning)"
+t = ch.cell(2, 1)
+assert t.value == datetime.datetime(2026, 12, 13, 10, 0) and t.number_format == "dd mmm yyyy hh:mm", "times are real dates"
+assert wb["Devices"].cell(2, 4).value == 3 and wb["Devices"].cell(2, 5).value == 12.6, "counts and volts are numbers"
+assert ch.cell(2, why).alignment.wrap_text and ch.cell(2, why).alignment.vertical == "top", "long text wraps, rows align at the top"
 assert ch.cell(2, why).value == "=1+1" and ch.cell(2, why).data_type == "s", "formula-looking text stays text"
 assert ch.cell(3, why).value == "-80 dBm" and ch.cell(3, why).data_type == "s", "minus text stays text"
 assert ch.cell(4, 1).border.top.style == "thin" and ch.cell(3, 1).border.top.style != "thin", "line where the IMEI changes"

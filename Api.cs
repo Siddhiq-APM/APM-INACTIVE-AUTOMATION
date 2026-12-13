@@ -303,7 +303,8 @@ public static partial class Api
             return Results.Ok(rows);
         });
 
-        app.MapGet("/api/reports/summary.xlsx", async (HttpRequest req, CancellationToken ct) =>
+        // Summary report, and the separate category report built from the same data.
+        async Task<IResult> Workbook(HttpRequest req, bool categoriesOnly, CancellationToken ct)
         {
             if (ReportRange(req, out var from, out var to) is { } bad) return Bad(bad);
             var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
@@ -312,9 +313,12 @@ public static partial class Api
             var history = await journal.ReadEventsAsync(from.AddDays(-30), today, ct);
             var catChanges = await journal.ReadCategoryChangesAsync(from, today, ct); // later clears show what was open at the period's end
             var data = Reports.SummaryData(range, history, snapshot, from, to, today, catChanges);
+            if (categoriesOnly) data = Reports.CategoryData(data);
             return Results.File(await Reports.RenderAsync(data, options.PythonExecutable, env.ContentRootPath, ct),
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-summary_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
-        });
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-{(categoriesOnly ? "categories" : "summary")}_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
+        }
+        app.MapGet("/api/reports/summary.xlsx", (HttpRequest req, CancellationToken ct) => Workbook(req, false, ct));
+        app.MapGet("/api/reports/categories.xlsx", (HttpRequest req, CancellationToken ct) => Workbook(req, true, ct));
 
         app.MapGet("/api/reports/logs.zip", async (HttpRequest req, CancellationToken ct) =>
         {

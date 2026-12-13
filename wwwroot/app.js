@@ -392,18 +392,20 @@ let rFrom = '', rTo = '';
 const prettyDay = d => fmt(new Date(d + 'T12:00:00+05:30'), { day: 'numeric', month: 'short', year: 'numeric' });
 function renderReports() {
   rFrom = rFrom || istDay(Date.now()); rTo = rTo || rFrom;
-  $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">REPORTS</div><h1>Reports</h1><p class="sub">Excel summary (who went offline / came online and why) and a ZIP of every event\'s logs.</p></div></div>' +
+  $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">REPORTS</div><h1>Reports</h1><p class="sub">Excel summary (who went offline / came online and why), a category report (every A1–B6 change, why, and each device\'s final category) and a ZIP of every event\'s logs.</p></div></div>' +
     '<div class="card"><div class="card-body stack">' +
     '<div class="actions"><button class="button secondary" data-action="range" data-r="today">Today</button><button class="button secondary" data-action="range" data-r="yesterday">Yesterday</button><button class="button secondary" data-action="range" data-r="week">Last 7 days</button></div>' +
     '<div class="form-grid"><div class="field"><label for="r-from">From</label><input id="r-from" type="date"></div><div class="field"><label for="r-to">To</label><input id="r-to" type="date"></div></div>' +
     '<p class="range-label" id="r-label"></p><div id="r-preview">Loading…</div>' +
-    '<div class="actions"><button class="button" data-action="dl-xlsx">⬇ Download summary (Excel)</button><button class="button secondary" data-action="dl-zip">⬇ Download logs (ZIP)</button></div></div></div>';
+    '<div class="actions"><button class="button" data-action="dl-xlsx">⬇ Download summary (Excel)</button><button class="button" data-action="dl-cats">⬇ Download category report (Excel)</button><button class="button secondary" data-action="dl-zip">⬇ Download logs (ZIP)</button></div></div></div>';
   $('r-from').value = rFrom; $('r-to').value = rTo; loadPreview();
 }
 async function loadPreview() {
   $('r-label').textContent = 'Period: ' + (rFrom === rTo ? prettyDay(rFrom) : prettyDay(rFrom) + ' to ' + prettyDay(rTo));
   try {
-    const e = await api('/api/events?from=' + rFrom + '&to=' + rTo), n = (s, d) => e.filter(x => x.server === s && x.direction === d).length;
+    const [e, cc] = await Promise.all([api('/api/events?from=' + rFrom + '&to=' + rTo), api('/api/categories?from=' + rFrom + '&to=' + rTo)]);
+    const n = (s, d) => e.filter(x => x.server === s && x.direction === d).length;
+    const catRows = cc.slice(0, 15).map(c => '<tr><td>' + esc(date(c.at)) + '</td><td class="mono">' + esc(c.imei) + '</td><td>' + '<span class="cat cat-' + esc(c.code[0]) + '">' + esc(c.code) + '</span>' + ' ' + esc(c.title) + '</td><td>' + (c.change === 'Started' ? badge('Started', 'high') : badge('Cleared', 'low')) + '</td><td>' + esc(c.evidence) + '</td><td>' + catChips(c.cats || []) + '</td></tr>').join('');
     const offAll = e.filter(x => x.direction === 'Inactive');
     const off = offAll.slice(0, 15).map(x => {
       const p = (x.findings || []).find(f => f.problem);
@@ -411,6 +413,7 @@ async function loadPreview() {
     }).join('');
     $('r-preview').innerHTML = '<div class="kv"><div><span>▼ TN went offline</span><strong>' + n('Tn', 'Inactive') + '</strong></div><div><span>▲ TN came online</span><strong>' + n('Tn', 'Active') + '</strong></div><div><span>▼ APM went offline</span><strong>' + n('Apm', 'Inactive') + '</strong></div><div><span>▲ APM came online</span><strong>' + n('Apm', 'Active') + '</strong></div></div>' +
       (off ? '<h3 class="details-title">Went offline (newest ' + Math.min(15, offAll.length) + ' of ' + offAll.length + ')</h3><div class="table-wrap"><table class="compact"><thead><tr><th>Detected</th><th>IMEI</th><th>Server</th><th>Last data</th><th>Issue</th><th>Now</th></tr></thead><tbody>' + off + '</tbody></table></div>' : '<p class="sub">No devices went offline in this period.</p>') +
+      (catRows ? '<h3 class="details-title">Category changes (newest ' + Math.min(15, cc.length) + ' of ' + cc.length + ')</h3><div class="table-wrap"><table class="compact"><thead><tr><th>Time</th><th>IMEI</th><th>Category</th><th>Change</th><th>Why</th><th>Now</th></tr></thead><tbody>' + catRows + '</tbody></table></div>' : '<p class="sub">No category changes in this period.</p>') +
       (e.length >= 500 ? '<p class="sub">Preview shows the newest 500 events; the downloads contain all of them.</p>' : '');
   } catch (x) { $('r-preview').textContent = x.message; }
 }
@@ -498,6 +501,7 @@ document.addEventListener('click', async e => {
     }
     else if (a === 'range') { const day = k => istDay(Date.now() - k * 86400000); if (p.r === 'today') setRange(day(0), day(0)); else if (p.r === 'yesterday') setRange(day(1), day(1)); else setRange(day(6), day(0)); }
     else if (a === 'dl-xlsx') window.location.assign('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-cats') window.location.assign('/api/reports/categories.xlsx?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
     else if (a === 'save-cred') {

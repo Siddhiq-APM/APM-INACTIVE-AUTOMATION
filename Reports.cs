@@ -130,16 +130,22 @@ public static class Reports
                 .Concat(laterClears[imei].Where(c => Untouched(c.Code)).Select(c => c.Code)), StringComparer.Ordinal);
         }
         var finalSets = new Dictionary<string, SortedSet<string>>();
-        var catRows = new List<string[]> { new[] { "Time (IST)", "IMEI", "Vehicle", "Code", "Category", "Change", "Why", "Period started (IST)", "Lasted", "Categories after this change" } };
+        string Names(IEnumerable<string> codes) => codes.Any() ? string.Join("\n", codes.Select(c => $"{c} {Categories.Title(c)}")) : "None";
+        // Clears stored before 13 Dec 23:10 carry only the status line; give them the rule too.
+        string Why(CategoryChange c) => $"{c.Code}: " + (c.Change == "Cleared" && !c.Evidence.StartsWith("No longer met:", StringComparison.Ordinal)
+            ? $"No longer met: {Categories.Rule(c.Code, state.Settings)} · now: {c.Evidence}" : c.Evidence);
+        var catRows = new List<string[]> { new[] { "Date & time (IST)", "IMEI", "Vehicle", "Category before", "What changed", "Category after", "Why it changed" } };
         foreach (var imei in state.Devices.Select(d => d.Imei).Concat(changes.Select(c => c.Imei)).Distinct().Order(StringComparer.Ordinal))
         {
             var set = finalSets[imei] = OpenAtStart(imei);
-            foreach (var c in changesBy[imei])
+            foreach (var pass in changesBy[imei].GroupBy(c => c.At)) // one category pass changes several codes at the same instant
             {
-                if (c.Change == "Started") set.Add(c.Code); else set.Remove(c.Code);
-                var open = c.Change == "Started" && state.Categories.GetValueOrDefault(c.Imei)?.GetValueOrDefault(c.Code)?.Since == c.Since;
-                catRows.Add([Time(c.At), c.Imei, vehicles.GetValueOrDefault(c.Imei) ?? "", c.Code, Categories.Title(c.Code), c.Change, c.Evidence, Time(c.Since),
-                    c.Change == "Cleared" ? Span(c.At - c.Since) : open ? "ongoing" : "", string.Join(", ", set)]);
+                var before = Names(set);
+                foreach (var c in pass) { if (c.Change == "Started") set.Add(c.Code); else set.Remove(c.Code); }
+                var each = pass.OrderBy(c => c.Code, StringComparer.Ordinal).ToList();
+                catRows.Add([Time(pass.Key), imei, vehicles.GetValueOrDefault(imei) ?? "", before,
+                    string.Join("\n", each.Select(c => $"{c.Change} {c.Code} {Categories.Title(c.Code)}" + (c.Change == "Cleared" ? $" (lasted {Span(c.At - c.Since)})" : ""))),
+                    Names(set), string.Join("\n", each.Select(Why))]);
             }
         }
 
@@ -204,6 +210,29 @@ public static class Reports
         return new([("Overview", summary), ("Devices", devRows), ("Category summary", sumRows), ("Category changes", catRows),
             ("Offline events", offRows), ("Online events", onRows), ("Currently offline", curRows),
             ("_events_by_time", timeRows), ("_categories_now", nowRows), ("_category_starts", startRows), ("_top_reasons", reasonRows)], reportTitle);
+    }
+
+    /// <summary>The separate category report: the category sheets of the summary, with an overview of categories only.</summary>
+    public static ReportData CategoryData(ReportData summary)
+    {
+        IReadOnlyList<string[]> Rows(string name) => summary.Sheets.First(x => x.Name == name).Rows;
+        var ov = Rows("Overview");
+        var devices = Rows("Devices");
+        var finalCol = Array.IndexOf(devices[0], "Final categories");
+        var byCategory = ov.SkipWhile(r => r[0] != "Devices by category (now)").TakeWhile(r => r[0] != "").ToList();
+        var overview = new List<string[]>
+        {
+            new[] { "Overview", "Value" },
+            ov.First(r => r[0] == "Period"),
+            ov.First(r => r[0] == "Devices monitored"),
+            new[] { "Devices in any category at end of period", N(devices.Skip(1).Count(r => r[finalCol] != "")) },
+            new[] { "Category changes in period", N(Rows("Category changes").Count - 1) },
+            new[] { "", "" },
+        };
+        overview.AddRange(byCategory);
+        string[] keep = ["Category summary", "Category changes", "Devices", "_categories_now", "_category_starts"];
+        return new([("Overview", overview), .. keep.Select(k => (k, Rows(k)))],
+            summary.Title.Replace("APM Inactive Automation report", "APM Inactive Automation category report", StringComparison.Ordinal));
     }
 
     /// <summary>Styled workbook with charts from workers/report_xlsx.py. If Python is missing, fails or takes over 120 s,

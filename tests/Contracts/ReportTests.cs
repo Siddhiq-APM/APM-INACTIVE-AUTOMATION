@@ -84,14 +84,20 @@ static class ReportTests
         {
             new(a, "B1", "Cleared", At(12, 12, 0), At(11, 9, 0), "No longer met: x"),
             new(b, "B3", "Started", At(12, 12, 1), At(12, 12, 1), "CSQ 7"),
+            new(b, "A2", "Started", At(12, 12, 1), At(12, 12, 1), "Went offline 2 times"),
             new(a, "A1", "Started", At(12, 12, 5), At(12, 12, 5), "APM live"),
         };
         var gc = Reports.SummaryData(mixed, mixed, State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), cc, At(12, 20, 0));
         var ch = R(gc, "Category changes");
-        T.Equal("Time (IST),IMEI,Vehicle,Code,Category,Change,Why,Period started (IST),Lasted,Categories after this change", string.Join(",", ch.Header), "change columns");
-        T.Equal($"{a},{a},{b}", string.Join(",", ch.Data.Select(r => r[1])), "changes grouped by IMEI");
-        T.Equal("|A1|B3", string.Join("|", ch.Data.Select(r => r[^1])), "categories after each change");
-        T.Equal("No longer met: x", ch.Data[0][6], "why");
+        // One row per IMEI per change time: before -> what changed -> after, and why (operator's wording, 13 Dec).
+        T.Equal("Date & time (IST),IMEI,Vehicle,Category before,What changed,Category after,Why it changed", string.Join(",", ch.Header), "change columns");
+        T.Equal($"{a},{a},{b}", string.Join(",", ch.Data.Select(r => r[1])), "changes grouped by IMEI, same-time changes in one row");
+        T.Equal("B1 Main power disconnected", ch.Data[0][3], "before");
+        T.Equal("Cleared B1 Main power disconnected (lasted 27h 0m)", ch.Data[0][4], "what changed");
+        T.Equal("None|A1 APM live, TN not live|A2 Intermittent flapping\nB3 Weak signal / low GPS", string.Join("|", ch.Data.Select(r => r[5])), "after each change");
+        T.Equal("Started A2 Intermittent flapping\nStarted B3 Weak signal / low GPS", ch.Data[2][4], "combined change");
+        T.Equal("B1: No longer met: x", ch.Data[0][6], "why");
+        T.Equal("A2: Went offline 2 times\nB3: CSQ 7", ch.Data[2][6], "why per code");
 
         // Devices: one row per device.
         var dv = R(g, "Devices");
@@ -119,18 +125,28 @@ static class ReportTests
         T.Equal(8, R(g, "_categories_now").Data.Count, "categories now");
         T.Equal("No data,3", string.Join(",", R(g, "_top_reasons").Data[0]), "top reason");
 
+        // Separate category report: only the category sheets, with a category overview.
+        var cr = Reports.CategoryData(gc);
+        T.Equal("Overview,Category summary,Category changes,Devices,_categories_now,_category_starts", string.Join(",", cr.Sheets.Select(x => x.Name)), "category report sheets");
+        T.True(cr.Title.StartsWith("APM Inactive Automation category report", StringComparison.Ordinal), "category report title");
+        var co = R(cr, "Overview").All;
+        T.Equal("3", co.First(r => r[0] == "Category changes in period")[1], "changes counted");
+        T.Equal("1", co.First(r => r[0] == "Devices in any category at end of period")[1], "devices with a final category");
+        T.True(co.Any(r => r[0] == "B3 Weak signal / low GPS") && !co.Any(r => r[0] == "TN went offline"), "category rows only");
+
         // Review: categories open since before the period with no change in it still count in "after" and "final".
         var withB6 = State();
         withB6.Categories[a] = new() { ["B6"] = new("B6", At(1, 9, 0), "old") };
         var pre = Reports.SummaryData(mixed, mixed, withB6, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13),
             [new(a, "B1", "Cleared", At(12, 12, 0), At(11, 9, 0), "x")], At(12, 20, 0));
-        T.Equal("B6", R(pre, "Category changes").Data[0][^1], "open-before-period category kept");
+        T.Equal("B6 Long-term offline", R(pre, "Category changes").Data[0][5], "open-before-period category kept");
+        T.True(R(pre, "Category changes").Data[0][6].StartsWith("B1: No longer met: main power below 10 V", StringComparison.Ordinal), "older clears get the rule too");
         // Past period: B6 cleared after the period was still open at its end.
         var past2 = Reports.SummaryData(mixed, mixed, State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 14),
             [new(a, "B1", "Cleared", At(12, 12, 0), At(11, 9, 0), "x"), new(a, "B6", "Cleared", At(13, 8, 0), At(1, 9, 0), "y")], At(14, 10, 0));
         var pc = R(past2, "Category changes");
         T.Equal(1, pc.Data.Count, "changes after the period are not listed");
-        T.Equal("B6", pc.Data[0][^1], "category cleared after the period was open in it");
+        T.Equal("B6 Long-term offline", pc.Data[0][5], "category cleared after the period was open in it");
         T.Equal("B6 Long-term offline", R(past2, "Devices").Data[0][8], "final categories at the end of the period");
 
         // Review: offline time is clipped to the period and counts devices already offline when it began.

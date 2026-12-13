@@ -3,7 +3,9 @@
 Input: {"title": str, "sheets": [{"name": str, "rows": [[str, ...], ...]}]}; sheets whose names start with "_" hold
 chart data and are hidden. Every value is written as text except chart-data numbers, so nothing is ever a formula.
 """
+import datetime
 import io
+import re
 import json
 import sys
 
@@ -19,12 +21,30 @@ RED = PatternFill("solid", fgColor="F8D7DA")
 GREEN = PatternFill("solid", fgColor="D4EDDA")
 TOP_LINE = Border(top=Side(style="thin", color="808080"))
 WRAP = Alignment(wrap_text=True, vertical="top")
+TOP_WRAP = WRAP
 
 
-def _cell(ws, value, fill=None, font=None, border=None, align=None):
+INT = re.compile(r"^\d{1,15}$")  # 15 digits (an IMEI) is still exact in Excel
+DEC = re.compile(r"^-?\d{1,9}\.\d+$")
+WHEN = re.compile(r"^\d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d$")  # the server's "13 Dec 2026 18:11" (IST)
+
+
+def _typed(value):
+    """Numbers and times become real Excel values (sortable, right-aligned, no 'number stored as text' warnings)."""
+    if INT.match(value):
+        return int(value), "0"
+    if DEC.match(value):
+        return float(value), "0.0#"
+    if WHEN.match(value):
+        return datetime.datetime.strptime(value, "%d %b %Y %H:%M"), "dd mmm yyyy hh:mm"
+    return value, None
+
+
+def _cell(ws, value, fill=None, font=None, border=None, align=None, fmt=None):
     cell = WriteOnlyCell(ws, value)
     if isinstance(value, str):
-        cell.data_type = "s"  # never a formula or number, whatever the text starts with
+        cell.data_type = "s"  # never a formula, whatever the text starts with
+    if fmt: cell.number_format = fmt
     if fill: cell.fill = fill
     if font: cell.font = font
     if border: cell.border = border
@@ -51,7 +71,7 @@ def _status_fill(value):
 def _table(ws, rows):
     """Write-only rows: per-cell styles on 800k cells took 60 s in normal mode; streaming keeps a 31-day report fast."""
     for c in range(len(rows[0]) if rows else 0):
-        width = max(min(60, len(r[c]) + 2) for r in rows if c < len(r))
+        width = max(min(60, max((len(line) for line in r[c].split("\n")), default=0) + 2) for r in rows if c < len(r))
         ws.column_dimensions[get_column_letter(c + 1)].width = max(width, 8)
     imei = rows[0].index("IMEI") if rows and "IMEI" in rows[0] else None
     for r, row in enumerate(rows):
@@ -60,11 +80,11 @@ def _table(ws, rows):
             continue
         line = TOP_LINE if imei is not None and r > 1 and row[imei] != rows[r - 1][imei] else None
         # Plain strings are the fast path: openpyxl keeps a str as text unless it starts with "=", which gets a cell.
-        styled = []
+        cells = []
         for v in row:
-            fill = _status_fill(v)
-            styled.append(_cell(ws, v, fill, border=line) if line or fill or v.startswith("=") else v)
-        ws.append(styled)
+            value, fmt = _typed(v)
+            cells.append(_cell(ws, value, _status_fill(v), border=line, align=TOP_WRAP, fmt=fmt))
+        ws.append(cells)
 
 
 def _chart(title, data_ws, rows, horizontal=False, stacked=False):
@@ -86,13 +106,13 @@ def build(data: dict) -> bytes:
     sheets = {s["name"]: s["rows"] for s in data["sheets"]}
     ws = {name: wb.create_sheet(name) for name in sheets}
     if "Overview" in ws:
-        specs = [("_events_by_time", "Offline / online events", False, False, "E2"),
-                 ("_categories_now", "Devices per category now", True, False, "E20"),
-                 ("_category_starts", "Category starts", False, True, "N2"),
-                 ("_top_reasons", "Top reasons", True, False, "N20")]
-        for name, title, horizontal, stacked, anchor in specs:
-            if name in sheets:
-                ws["Overview"].add_chart(_chart(title, ws[name], sheets[name], horizontal, stacked), anchor)
+        specs = [("_events_by_time", "Offline / online events", False, False),
+                 ("_categories_now", "Devices per category now", True, False),
+                 ("_category_starts", "Category starts", False, True),
+                 ("_top_reasons", "Top reasons", True, False)]
+        present = [s for s in specs if s[0] in sheets]  # the category report has only the two category charts
+        for (name, title, horizontal, stacked), anchor in zip(present, ["E2", "N2", "E20", "N20"]):
+            ws["Overview"].add_chart(_chart(title, ws[name], sheets[name], horizontal, stacked), anchor)
     for name, rows in sheets.items():
         sheet = ws[name]
         if name.startswith("_"):
