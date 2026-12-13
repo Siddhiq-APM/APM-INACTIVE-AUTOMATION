@@ -176,6 +176,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
     static bool Succeeded(TnRaw raw) =>
         raw.Ok && !StatusRules.IsNoDataPopup(raw.Popup) && StatusRules.ParseTnTime(raw.LastSeenText) is not null;
 
+    readonly HashSet<string> notFoundOnce = [];
     async Task ResultAsync(int slot, string imei, TnPriority priority, TnRaw raw, int alive, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
@@ -211,8 +212,15 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         if (Succeeded(raw)) trust.MarkSuccess(slot, now);
         if (raw.NotAuthenticated) SessionBroken(slot);
         await ReportAsync(slot, raw, alive, StatusRules.ClassifyTn(raw, state.Settings, now), ct);
-        // Remember "TN has no such IMEI" so the dashboard can say so instead of a bare Unknown.
+        // Remember "TN has no such IMEI" so the dashboard can say so instead of a bare Unknown,
+        // but only after two "not found" answers in a row: a slow TN once listed 18 registered devices as missing.
         var notOnTn = raw.Ok && raw.NotFound && !raw.NotAuthenticated;
+        if (notOnTn)
+        {
+            lock (notFoundOnce) { if (notFoundOnce.Add(imei)) { notOnTn = false; queue.Request(imei, TnPriority.Confirm, now.AddSeconds(state.Settings.ConfirmDelaySeconds), avoidSlot: slot); } }
+            if (!notOnTn) return;
+        }
+        else if (Succeeded(raw)) lock (notFoundOnce) notFoundOnce.Remove(imei);
         if (notOnTn != store.Read().NotOnTn.ContainsKey(imei) && (notOnTn || Succeeded(raw)))
             await store.UpdateAsync(s => { if (notOnTn) s.NotOnTn[imei] = now; else s.NotOnTn.Remove(imei); return 0; }, false, ct);
     }

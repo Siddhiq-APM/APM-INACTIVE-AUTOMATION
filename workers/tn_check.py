@@ -159,14 +159,27 @@ async def run(imei: str, slot: int, out: dict) -> None:
             await asyncio.sleep(5)  # gap after each TN search
 
             row = page.locator(f"#datatable_wrapper #datatable tbody tr:visible:has-text('{imei}')").first
-            try:
-                await row.wait_for(state="visible", timeout=60000)
-            except Exception:
+            # DataTables shows a "No matching records" cell for an empty search (dataTables_empty in v1, dt-empty in v2).
+            empty = page.locator("#datatable_wrapper #datatable tbody td.dataTables_empty:visible, "
+                                 "#datatable_wrapper #datatable tbody td.dt-empty:visible")
+            found = False
+            for _ in range(60):
+                if await row.count() and await row.is_visible():
+                    found = True
+                    break
+                if await empty.count():
+                    break
+                await asyncio.sleep(1)
+            if not found:
                 if await login_form_visible(page):
                     out["notAuthenticated"] = True
                     return
+                if not await empty.count():
+                    # Neither the device nor TN's empty-result row: TN is slow, not proof the IMEI is missing.
+                    out["error"] = "TN search gave no result in 60 s"
+                    return
                 out["notFound"] = True
-                out["ok"] = True  # completed lookup; IMEI not in the TN list
+                out["ok"] = True  # TN completed the lookup and listed no such IMEI
                 return
 
             try:

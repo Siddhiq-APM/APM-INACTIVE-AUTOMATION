@@ -139,12 +139,15 @@ static class MonitorTests
             var q = new TnQueue();
             var m = Make(store, q, new FakeApm(() => new(true, 200, null, null, [])));
             var found = false;
+            await store.UpdateAsync(s => { s.Settings = s.Settings with { ConfirmDelaySeconds = 0 }; return 0; }, true, default);
             var sched = new TnScheduler(m, store, new JournalStore(store), q, new WorkerTrust(),
                 new FakeRunner((i, _) => found ? Seen(i, DateTimeOffset.UtcNow.AddMinutes(-1)) : new TnRaw(i, true, false, true, null, null, null, null, null, 1)),
                 Options.Create(new MonitorOptions()), NullLogger<TnScheduler>.Instance);
             q.Request(Imei, TnPriority.Confirm, now);
             T.True(await sched.RunOneAsync(0, default), "not-found check ran");
-            T.True(store.Read().NotOnTn.ContainsKey(Imei), "marked not on TN");
+            T.False(store.Read().NotOnTn.ContainsKey(Imei), "one not-found is not enough (TN may just be slow)");
+            T.True(await sched.RunOneAsync(1, default), "the automatic re-check ran on another worker");
+            T.True(store.Read().NotOnTn.ContainsKey(Imei), "marked not on TN after two in a row");
             found = true;
             q.Request(Imei, TnPriority.Confirm, now);
             T.True(await sched.RunOneAsync(0, default), "found check ran");

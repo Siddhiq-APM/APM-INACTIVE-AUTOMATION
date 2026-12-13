@@ -1,4 +1,4 @@
-param([switch]$NoBrowser)
+﻿param([switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
 # Single instance: held for the life of this script (before any exit-requested cleanup).
 $mutex = [Threading.Mutex]::new($false, 'Global\ApmIaSupervisor')
@@ -17,7 +17,15 @@ $server = $null
 
 function Start-Server {
     if (Test-Path $packaged) { Start-Process $packaged -ArgumentList @('--urls', $url) -WorkingDirectory $root -WindowStyle Hidden -PassThru }
-    else { Start-Process dotnet -ArgumentList @($dll, '--urls', $url) -WorkingDirectory $root -PassThru }
+    else {
+        # Hidden (a stray console window was easy to close by mistake) and logged, so an unexpected exit can be explained.
+        $logs = Join-Path $root 'data\logs\server'; New-Item -ItemType Directory -Force $logs | Out-Null
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $p = Start-Process dotnet -ArgumentList @($dll, '--urls', $url) -WorkingDirectory $root -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput (Join-Path $logs "server-$stamp.out.log") -RedirectStandardError (Join-Path $logs "server-$stamp.err.log")
+        $null = $p.Handle  # keeps the handle so ExitCode is readable after exit
+        $p
+    }
 }
 
 try {
@@ -34,7 +42,7 @@ try {
         }
         if ($server.HasExited) {
             if (Test-Path $flag) { Remove-Item $flag -ErrorAction SilentlyContinue; break }  # deliberate exit: stop for good
-            Write-Host 'Server exited unexpectedly; restarting in 5 s.'
+            Write-Host "$(Get-Date -Format 'HH:mm:ss') Server exited unexpectedly (exit code $($server.ExitCode)); restarting in 5 s. Output: data\logs\server"
             Start-Sleep -Seconds 5
             $server = Start-Server
             continue
