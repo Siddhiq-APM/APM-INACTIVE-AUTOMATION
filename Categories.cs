@@ -30,10 +30,11 @@ public static class Categories
     {
         var c = new Dictionary<string, string>();
         bool tnLive = st.Tn.Confirmed == Status.Active, apmLive = st.Apm.Confirmed == Status.Active;
-        bool tnOff = st.Tn.Confirmed == Status.Inactive, apmOff = st.Apm.Confirmed == Status.Inactive;
+        bool tnOff = st.Tn.Confirmed == Status.Inactive || notOnTn, apmOff = st.Apm.Confirmed == Status.Inactive;
 
-        if (apmLive && tnOff && !notOnTn)
-            c["A1"] = $"APM live (last data {Ist(st.Apm.LastDataAt ?? now)}); TN last data {(st.Tn.LastDataAt is { } t ? Ist(t) : "never")}";
+        if (apmLive && tnOff) // an IMEI TN does not list is not live on TN either
+            c["A1"] = $"APM live (last data {Ist(st.Apm.LastDataAt ?? now)}); " + (notOnTn ? "TN does not list this IMEI (not registered on TN)"
+                : $"TN last data {(st.Tn.LastDataAt is { } t ? Ist(t) : "never")}");
         if (offlineEvents24h >= s.CatFlapCount)
             c["A2"] = $"Went offline {offlineEvents24h} times in the last 24 h";
 
@@ -51,8 +52,10 @@ public static class Categories
             if (i.Sats is { } n && n < s.CatSatsBelow) weak.Add($"{n} satellites");
             if (weak.Count > 0) c["B3"] = string.Join(", ", weak) + $" in last packet ({Ist(i.At)})";
         }
-        if (st.Apm.LastCheckedAt is not null && st.Apm.LastDataAt is null && i is null)
-            c["B4"] = "APM Connect has no data, packets or logs for this device";
+        // B4: no packets to read. APM can still show a last-data time (sometimes a bare date) with no packets behind it.
+        if (st.Apm.LastCheckedAt is not null && i is null)
+            c["B4"] = st.Apm.LastDataAt is { } ld ? $"APM Connect shows last data {Ist(ld)} but has no packets or logs for it"
+                : "APM Connect has no data, packets or logs for this device";
         if (apmOff && tnOff && i is not null && !c.ContainsKey("B1") && !c.ContainsKey("B2") && !c.ContainsKey("B3")
             && (i.OtaAt is null || i.OtaAt < i.At.AddHours(-24)))
             c["B5"] = $"Stopped on both servers; last packet ({Ist(i.At)}) showed normal power and signal, no OTA command";

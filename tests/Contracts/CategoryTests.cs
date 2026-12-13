@@ -18,7 +18,9 @@ static class CategoryTests
     {
         // A1: APM live, TN not; never for a device TN does not list
         T.Equal("A1", Codes(Eval(St(Status.Inactive, Status.Active), Info())), "A1");
-        T.Equal("", Codes(Eval(St(Status.Inactive, Status.Active), Info(), notOnTn: true)), "not on TN is not A1");
+        T.Equal("A1", Codes(Eval(St(Status.Unknown, Status.Active), Info(), notOnTn: true)), "not on TN is A1");
+        T.True(Eval(St(Status.Unknown, Status.Active), Info(), notOnTn: true)["A1"].Contains("not registered on TN"), "A1 says not registered");
+        T.Equal("B5", Codes(Eval(St(Status.Unknown, Status.Inactive), Info(), notOnTn: true)), "not on TN + APM stopped is B5");
         T.Equal("", Codes(Eval(St(Status.Active, Status.Active), Info())), "healthy");
         // A2: 2+ offline events in 24 h, on top of anything else
         T.Equal("A2", Codes(Eval(St(Status.Active, Status.Active), Info(), offline: 2)), "A2");
@@ -36,6 +38,7 @@ static class CategoryTests
         T.Equal("B2", Codes(Eval(St(Status.Active, Status.Inactive), Info(bat: 3.4, lowSince: Now.AddHours(-10)))), "B2 after 6 h");
         T.Equal("", Codes(Eval(St(Status.Active, Status.Inactive), Info(bat: 3.4, lowSince: Now.AddHours(-5)))), "B2 not before 6 h");
         T.Equal("B2", Codes(Eval(St(Status.Active, Status.Active), Info(bat: 3.4, lowSince: Now.AddHours(-10)))), "B2 while still reporting");
+        T.Equal("B4", Codes(Eval(St(Status.Active, Status.Inactive), null)), "B4: APM has a last-data time but no packets");
         // B4: checked, never any APM data
         T.Equal("B4", Codes(Eval(new("861329084271502", Srv(Status.Active, Now), ServerState.New() with { LastCheckedAt = Now }), null)), "B4");
         // B5: off on both, healthy last packet, no OTA; not when an OTA alert came
