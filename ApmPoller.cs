@@ -62,6 +62,8 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
     // The routine poll carries no packets. Fetch logs only when the stored details are missing or 10+ min
     // behind the last packet. Some devices send a $PVT only every 15-60 min, so a first look reaches back
     // 3 h; later looks read only what arrived since the stored packet.
+    MonitorSettings settingsNow() => store.Read().Settings;
+
     async Task RefreshInfo(string imei, DateTimeOffset latest, CancellationToken ct)
     {
         var have = store.Read().Info.GetValueOrDefault(imei);
@@ -69,8 +71,18 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
         var from = have is not null && have.At > latest.AddHours(-3) ? have.At : latest.AddHours(-3);
         var r = await client.GetAsync(imei, from, latest.AddMinutes(1), true, ct);
         if (!r.Ok) return;
-        var info = r.Logs.Select(l => Ais140.Info(l.LogAt, l.Data)).FirstOrDefault(i => i is not null); // logs are newest first
-        if (info is null) return;
+        // Walk every new packet oldest first: B2 needs how long the battery stayed low, B5 whether an OTA alert came.
+        DeviceInfo? info = have, newest = null; var ota = false;
+        foreach (var l in r.Logs.Reverse()) // logs are newest first
+        {
+            if (have is not null && l.LogAt <= have.At) continue;
+            ota |= Ais140.AlertIds(l.Data).Contains("12");
+            if (Ais140.Info(l.LogAt, l.Data) is not { } p) continue;
+            info = newest = Categories.Track(info, p, ota, settingsNow());
+            ota = false;
+        }
+        if (newest is null) return;
+        info = newest;
         await store.UpdateAsync(s => { if (s.Devices.Any(d => d.Imei == imei)) s.Info[imei] = info; return 0; }, false, ct);
     }
 }

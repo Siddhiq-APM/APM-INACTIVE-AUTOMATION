@@ -10,4 +10,5 @@ MonitorTests.Run();
 WatchdogTests.Run();
 ApiTests.Run();
 ReportTests.Run();
+CategoryTests.Run();
 Console.WriteLine("ALL PASSED");

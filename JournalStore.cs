@@ -21,6 +21,17 @@ public sealed class JournalStore(StateStore store)
     public Task AppendEventAsync(MonitorEvent e, CancellationToken ct) =>
         AppendAsync(Path.Combine(Dir("events"), Day(IstDay(e.ConfirmedAt)) + ".jsonl"), e, ct);
 
+    public Task AppendCategoryAsync(CategoryChange c, CancellationToken ct) =>
+        AppendAsync(Path.Combine(Dir("categories"), Day(IstDay(c.At)) + ".jsonl"), c, ct);
+
+    public async Task<List<CategoryChange>> ReadCategoryChangesAsync(DateOnly fromIst, DateOnly toIst, CancellationToken ct)
+    {
+        var all = new List<CategoryChange>();
+        for (var d = fromIst; d <= toIst; d = d.AddDays(1))
+            all.AddRange(await ReadLinesAsync<CategoryChange>(Path.Combine(Dir("categories"), Day(d) + ".jsonl"), ct));
+        return all;
+    }
+
     public Task AppendWatchdogAsync(object row, CancellationToken ct) =>
         AppendAsync(Path.Combine(Dir("watchdog"), "watchdog.jsonl"), row, ct);
 

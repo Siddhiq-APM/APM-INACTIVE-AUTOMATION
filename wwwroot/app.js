@@ -108,7 +108,12 @@ const CAUSE = {
 };
 const CAUSE_ORDER = Object.keys(CAUSE);
 const PAGE = 15;
-let monTab = 'attention', attCause = 'all', attPage = 1, evPage = 1;
+let monTab = 'attention', attCause = 'all', attPage = 1, evPage = 1, catChanges = [];
+const CATS = [['A1', 'APM live, TN not live'], ['A2', 'Intermittent flapping'], ['B1', 'Main power disconnected'], ['B2', 'Internal battery not charging'],
+  ['B3', 'Weak signal / low GPS'], ['B4', 'No data / logs on APM'], ['B5', 'Sudden unexplained stoppage'], ['B6', 'Long-term offline']];
+const catTitle = c => (CATS.find(x => x[0] === c) || [c, c])[1];
+// One chip per current category; hover shows title, since and evidence.
+const catChips = cats => (cats || []).map(p => '<span class="cat cat-' + esc(p.code[0]) + '" title="' + esc(p.code + ' ' + catTitle(p.code) + ' — since ' + fullDate(p.since) + '\n' + p.evidence) + '">' + esc(p.code) + '</span>').join('');
 
 function pager(kind, page, total) {
   const pages = Math.max(1, Math.ceil(total / PAGE));
@@ -132,7 +137,7 @@ function renderAttention() {
   const rows = list.slice((attPage - 1) * PAGE, attPage * PAGE).map(a => {
     const [icon, short] = CAUSE[a.cause] || ['', a.label];
     return '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(a.imei) + '"><td class="nowrap"><span class="imei">' + esc(a.imei) + '</span>' + (a.vehicle ? ' <span class="sub il">' + esc(a.vehicle) + '</span>' : '') + '</td>' +
-      '<td><span class="cause c-' + esc(a.cause) + '">' + icon + ' ' + esc(short) + '</span></td>' +
+      '<td><span class="cause c-' + esc(a.cause) + '">' + icon + ' ' + esc(short) + '</span> ' + catChips(a.cats) + '</td>' +
       '<td class="nowrap"><b class="bad-text">' + esc(ago(a.since)) + '</b> <span class="sub il">since ' + esc(date(a.since)) + '</span></td>' +
       '<td>' + miniSrv(a.tn) + '</td><td>' + miniSrv(a.apm) + '</td><td>' + healthChips(a.info, false) + '</td></tr>';
   }).join('');
@@ -192,16 +197,26 @@ function evRow(e) {
     '<td class="chev">' + (open ? '▾' : '▸') + '</td></tr>' +
     (open ? '<tr class="evr-more"><td colspan="6">' + evDetail(e) + '</td></tr>' : '');
 }
+function catRow(c) {
+  const start = c.change === 'Started';
+  return '<tr class="evr cat-row ' + (start ? 'cstart' : 'cclear') + '" tabindex="0" data-action="details" data-imei="' + esc(c.imei) + '">' +
+    '<td class="nowrap">' + esc(date(c.at)) + '</td><td class="nowrap evr-dir">◆ <span class="cat cat-' + esc(c.code[0]) + '">' + esc(c.code) + '</span> ' + (start ? 'started' : 'cleared') + '</td>' +
+    '<td><span class="mono">' + esc(c.imei) + '</span></td><td class="evr-issue"><b>' + esc(c.title) + '</b>' + (start ? '' : ' <span class="sub">lasted ' + esc(dur(durBetween(c.since, c.at))) + '</span>') +
+    '<br><span class="sub il">' + esc(c.evidence) + '</span></td><td class="evr-now">' + catChips(c.cats) + '</td><td class="chev"></td></tr>';
+}
+const durBetween = (a, b) => { const s = Math.max(0, (new Date(b) - new Date(a)) / 1000); return [Math.floor(s / 3600), Math.floor(s % 3600 / 60)].map(n => String(n).padStart(2, '0')).join(':') + ':00'; };
 function renderEvents() {
-  const list = events.filter(e => (evFilter === 'all' || e.server === evFilter) &&
+  const list = evDir === 'cat' ? [] : events.filter(e => (evFilter === 'all' || e.server === evFilter) &&
     (evDir === 'all' || (evDir === 'open' ? e.direction === 'Inactive' && !isResolved(e) : e.direction === evDir)));
-  evPage = clampPage(evPage, list.length);
+  // Category changes join the list (by time) under All and under their own button.
+  const merged = evDir === 'all' || evDir === 'cat' ? [...list.map(e => ({ t: e.confirmedAt, e })), ...catChanges.map(c => ({ t: c.at, c }))].sort((a, b) => b.t.localeCompare(a.t)) : list.map(e => ({ t: e.confirmedAt, e }));
+  evPage = clampPage(evPage, merged.length);
   const seg = (v, label) => '<button class="seg-btn' + (evDir === v ? ' on' : '') + '" data-action="evdir" data-v="' + v + '">' + label + '</button>';
-  const rows = list.slice((evPage - 1) * PAGE, evPage * PAGE).map(evRow).join('');
-  return '<div class="feed-controls">' + '<div class="seg">' + seg('all', 'All') + seg('Inactive', '▼ Went offline') + seg('Active', '▲ Came online') + seg('open', '⚠ Still offline') + '</div>' +
+  const rows = merged.slice((evPage - 1) * PAGE, evPage * PAGE).map(x => x.e ? evRow(x.e) : catRow(x.c)).join('');
+  return '<div class="feed-controls">' + '<div class="seg">' + seg('all', 'All') + seg('Inactive', '▼ Went offline') + seg('Active', '▲ Came online') + seg('open', '⚠ Still offline') + seg('cat', '◆ Category changes') + '</div>' +
     '<select id="ev-filter" aria-label="Filter events by server"><option value="all">Both servers</option><option value="Tn">TN only</option><option value="Apm">APM only</option></select>' +
     '<span class="sub">Today (IST) · click a row for the full explanation</span></div>' +
-    (rows ? '<div class="table-wrap"><table class="mtable evtable"><thead><tr><th>Time</th><th>Change</th><th>Device</th><th>Issue</th><th>Now</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' + pager('ev', evPage, list.length)
+    (rows ? '<div class="table-wrap"><table class="mtable evtable"><thead><tr><th>Time</th><th>Change</th><th>Device</th><th>Issue</th><th>Now</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' + pager('ev', evPage, merged.length)
       : '<div class="empty"><p>No status changes match. An event appears when a device changes between active and inactive after its first check' + (status.running ? '' : ' (monitoring is stopped)') + '.</p></div>');
 }
 
@@ -222,7 +237,8 @@ function renderMonitor() {
     k('Went offline today', c.offlineToday, 'evtile', 'Inactive', 'k-red-soft') + k('Came online today', c.onlineToday, 'evtile', 'Active', 'k-green') +
     k('TN active', c.tnActive, 'tile', 'tn-active', '') + k('APM active', c.apmActive, 'tile', 'apm-active', '') +
     k(c.notOnTn ? 'Unknown (' + c.notOnTn + ' not on TN)' : 'Unknown', c.unknown, 'tile', 'unknown', 'k-blue') + k('All devices', c.devices, 'tile', '', '') + '</div>' +
-    '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now', attention ? attention.length : '…') + tab('events', 'Live events today', events.length) + '</div>' +
+    '<div class="catstrip"><span class="sub il">Categories now:</span>' + CATS.map(([code, title]) => '<button class="catbtn cat-' + code[0] + '" data-action="tile" data-filter="cat-' + code + '" title="' + esc(title) + '"><b>' + code + '</b> ' + esc(title) + ' <strong>' + ((c.categories || {})[code] ?? 0) + '</strong></button>').join('') + '</div>' +
+    '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now', attention ? attention.length : '…') + tab('events', 'Live events today', events.length + catChanges.length) + '</div>' +
     '<div class="mbody">' + (monTab === 'attention' ? renderAttention() : renderEvents()) + '</div></section>';
   if ($('ev-filter')) $('ev-filter').value = evFilter;
 }
@@ -265,8 +281,8 @@ async function poll(first) {
   try {
     status = await api('/api/status');
     loginAlert();
-    const [evs, att] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention)]);
-    attention = att;
+    const [evs, att, cats] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention), api('/api/categories')]);
+    attention = att; catChanges = cats;
     addEvents(evs, initialLoaded); initialLoaded = true;
     renderHealth();
     if (view === 'monitor' && !busy()) renderMonitor();
@@ -280,9 +296,9 @@ function renderDevices() {
   $('content').innerHTML =
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div><button class="button" data-action="import">Upload IMEIs</button></div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option>' +
-    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option></select>' +
+    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
-    '<div class="table-wrap"><table class="devtable mtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
+    '<div class="table-wrap"><table class="devtable mtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Categories</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
     '<div class="page-footer"><span id="dev-pages" class="sub"></span><span class="actions"><button class="button secondary" data-action="prev">← Previous</button><button class="button secondary" data-action="next">Next →</button></span></div></div>';
   $('dev-filter').value = devFilter; $('dev-q').value = devQ;
   loadDevices();
@@ -294,8 +310,8 @@ async function loadDevices() {
   try {
     const d = await api('/api/devices?filter=' + encodeURIComponent(devFilter) + '&q=' + encodeURIComponent(devQ) + '&page=' + devPage);
     $('dev-body').innerHTML = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td class="nowrap"><span class="imei">' + esc(r.imei) + '</span>' + (r.vehicle ? ' <span class="sub il">' + esc(r.vehicle) + '</span>' : '') + '</td>' +
-      '<td>' + srvCell(r.tn, r.notOnTn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + healthChips(r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
-      '<tr><td colspan="5"><div class="empty"><p>No devices match.</p></div></td></tr>';
+      '<td>' + srvCell(r.tn, r.notOnTn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + (catChips(r.cats) || '<span class="sub">—</span>') + '</td><td>' + healthChips(r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
+      '<tr><td colspan="6"><div class="empty"><p>No devices match.</p></div></td></tr>';
     devTotal = d.total; const pages = Math.max(1, Math.ceil(d.total / 25));
     $('dev-count').textContent = d.total + ' device(s)'; $('dev-pages').textContent = 'Page ' + d.page + ' of ' + pages;
   } catch (x) { toast(x.message, true); }
@@ -342,6 +358,9 @@ async function openDetail(imei, focusId) {
       (d.notOnTn ? '<p class="notice-amber">⚠ <b>Not on TN:</b> TN\'s vehicle list has no such IMEI (checked ' + esc(date(d.notOnTn)) + '). Check the IMEI or get it registered on TN.</p>' : '') +
       '<div class="sblocks">' + srvBlock('TN', d.state.tn) + srvBlock('APM', d.state.apm) + '</div>' +
       '<h3 class="details-title">Latest APM packet</h3><div class="dlg-health">' + healthChips(d.info) + '</div>' +
+      '<h3 class="details-title">Categories</h3>' + ((d.cats || []).length ? '<div class="catnow">' + d.cats.map(p => '<p>' + catChips([p]) + ' <b>' + esc(catTitle(p.code)) + '</b> since ' + esc(fullDate(p.since)) + '<br><span class="sub il">' + esc(p.evidence) + '</span></p>').join('') + '</div>' : '<p class="sub">No category matches right now.</p>') +
+      ((d.catHistory || []).length ? '<div class="table-wrap"><table class="compact"><thead><tr><th>Time</th><th>Category</th><th>Change</th><th>Evidence</th></tr></thead><tbody>' +
+        d.catHistory.map(c => '<tr><td class="nowrap">' + esc(fullDate(c.at)) + '</td><td>' + catChips([c]) + ' ' + esc(catTitle(c.code)) + '</td><td>' + (c.change === 'Started' ? 'Started' : 'Cleared (lasted ' + esc(dur(durBetween(c.since, c.at))) + ')') + '</td><td>' + esc(c.evidence) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
       '<h3 class="details-title">Events (newest first)</h3>' + evs +
       '<h3 class="details-title">Last 20 readings</h3><div class="table-wrap"><table class="compact"><thead><tr><th>Checked</th><th>Server</th><th>Status</th><th>Last data</th><th>Note</th></tr></thead><tbody>' + (reads || '<tr><td colspan="5">No readings.</td></tr>') + '</tbody></table></div>' +
       '<div class="dlg-danger"><span class="sub">Stop watching this device. Its saved events stay in reports.</span><button class="button danger" data-action="remove" data-imei="' + esc(d.device.imei) + '">Remove device</button></div>';
@@ -411,6 +430,9 @@ async function renderSettings() {
         num('s-tnc', 'TN cut-off (hours)', s.tnCutoffHours, 0.5, 24, 'No TN data for this long = inactive') + num('s-apmc', 'APM cut-off (hours)', s.apmCutoffHours, 0.5, 24, 'No APM data for this long = inactive') +
         num('s-apmi', 'APM check every (minutes)', s.apmIntervalSeconds / 60, 1, 60) + num('s-tnr', 'TN re-check at least every (minutes)', s.tnMinRecheckSeconds / 60, 1, 60) +
         num('s-conf', 'Confirm delay (minutes)', s.confirmDelaySeconds / 60, 0.5, 10, 'Second TN check before an inactive alert') + num('s-gsm', 'Weak signal below (CSQ)', s.gsmWeakBelow, 1, 31) + num('s-bat', 'Battery low below (V)', s.batteryLowVolts, 2, 5) +
+        num('s-cat-days', 'B6 long-term offline after (days)', s.catOfflineDays ?? 10, 1, 90) + num('s-cat-bat', 'B2 battery not charging after (hours)', s.catBatteryHours ?? 6, 1, 72) +
+        num('s-cat-flap', 'A2 flapping: offline events in 24 h', s.catFlapCount ?? 2, 2, 20) + num('s-cat-csq', 'B3 weak signal: CSQ below', s.catCsqBelow ?? 12, 1, 31) +
+        num('s-cat-sats', 'B3 low GPS: satellites below', s.catSatsBelow ?? 7, 1, 40) + num('s-cat-main', 'B1 main power below (V)', s.catMainVoltsBelow ?? 10, 1, 40) +
         num('s-workers', 'Chrome workers (1–15)', s.workerCount ?? 10, 1, 15, 'Each worker needs its own TN login (CAPTCHA). 10–12 is a safe range. Applies right away.') +
         '</div><div class="actions"><label class="check"><input id="s-auto" type="checkbox"' + (s.autoStart ? ' checked' : '') + '> Start automatically when Windows signs in</label><label class="check"><input id="s-sound" type="checkbox"' + (s.sound ? ' checked' : '') + '> Sound on TN inactive</label><button class="button" data-action="save-settings">Save settings</button></div></div></div>',
       storage: '<div class="card"><div class="card-head"><h2>Storage</h2></div><div class="card-body"><p>Used: <b>' + (st.bytes / 1048576).toFixed(1) + ' MB</b> · oldest day kept: ' + esc(st.oldestDay ? prettyDay(st.oldestDay) : 'none') + '</p>' +
@@ -426,7 +448,9 @@ async function saveSettings() {
   const v = id => parseFloat($(id).value);
   // POST replaces the whole record: start from the last GET.
   const next = { ...settingsCache, tnCutoffHours: v('s-tnc'), apmCutoffHours: v('s-apmc'), apmIntervalSeconds: Math.round(v('s-apmi') * 60), tnMinRecheckSeconds: Math.round(v('s-tnr') * 60),
-    confirmDelaySeconds: Math.round(v('s-conf') * 60), gsmWeakBelow: Math.round(v('s-gsm')), batteryLowVolts: v('s-bat'), workerCount: Math.round(v('s-workers')), autoStart: $('s-auto').checked, sound: $('s-sound').checked };
+    confirmDelaySeconds: Math.round(v('s-conf') * 60), gsmWeakBelow: Math.round(v('s-gsm')), batteryLowVolts: v('s-bat'), workerCount: Math.round(v('s-workers')), autoStart: $('s-auto').checked, sound: $('s-sound').checked,
+    catOfflineDays: Math.round(v('s-cat-days')), catBatteryHours: v('s-cat-bat'), catFlapCount: Math.round(v('s-cat-flap')), catCsqBelow: Math.round(v('s-cat-csq')),
+    catSatsBelow: Math.round(v('s-cat-sats')), catMainVoltsBelow: v('s-cat-main') };
   settingsCache = await api('/api/settings', next); toast('Settings saved.'); poll();
 }
 

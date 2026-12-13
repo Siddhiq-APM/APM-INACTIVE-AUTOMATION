@@ -1,0 +1,149 @@
+using System.Globalization;
+
+namespace ApmIa;
+
+/// <summary>An open category period: since when the device has matched it, and why it started.</summary>
+public sealed record CategoryPeriod(string Code, DateTimeOffset Since, string Evidence);
+/// <summary>One stored change: a category Started or Cleared at a time, with evidence. Since = when the period began.</summary>
+public sealed record CategoryChange(string Imei, string Code, string Change, DateTimeOffset At, DateTimeOffset Since, string Evidence);
+
+/// <summary>Categorization rules A1-B6 (docs/superpowers/specs/2026-12-13-device-categories-design.md).
+/// A device carries every category it matches.</summary>
+public static class Categories
+{
+    public static readonly (string Code, string Title)[] All =
+    [
+        ("A1", "APM live, TN not live"), ("A2", "Intermittent flapping"), ("B1", "Main power disconnected"),
+        ("B2", "Internal battery not charging"), ("B3", "Weak signal / low GPS"), ("B4", "No data / logs on APM"),
+        ("B5", "Sudden unexplained stoppage"), ("B6", "Long-term offline"),
+    ];
+    public static string Title(string code) => All.FirstOrDefault(c => c.Code == code).Title ?? code;
+    /// <summary>B2: an internal battery at or below this while main power is on is "not charging".</summary>
+    public const double BatteryNotChargingVolts = 3.5;
+
+    static string Ist(DateTimeOffset t) => t.ToOffset(TimeSpan.FromHours(5.5)).ToString("dd MMM, hh:mm tt", CultureInfo.InvariantCulture) + " IST";
+    static string V(double v) => v.ToString("0.##", CultureInfo.InvariantCulture) + " V";
+
+    /// <summary>The categories a device matches right now, each with its evidence.</summary>
+    public static Dictionary<string, string> Evaluate(DeviceState st, DeviceInfo? i, bool notOnTn, int offlineEvents24h,
+        MonitorSettings s, DateTimeOffset now)
+    {
+        var c = new Dictionary<string, string>();
+        bool tnLive = st.Tn.Confirmed == Status.Active, apmLive = st.Apm.Confirmed == Status.Active;
+        bool tnOff = st.Tn.Confirmed == Status.Inactive, apmOff = st.Apm.Confirmed == Status.Inactive;
+
+        if (apmLive && tnOff && !notOnTn)
+            c["A1"] = $"APM live (last data {Ist(st.Apm.LastDataAt ?? now)}); TN last data {(st.Tn.LastDataAt is { } t ? Ist(t) : "never")}";
+        if (offlineEvents24h >= s.CatFlapCount)
+            c["A2"] = $"Went offline {offlineEvents24h} times in the last 24 h";
+
+        if (apmOff && i is not null)
+        {
+            if (i.MainVolts is { } mv && mv < s.CatMainVoltsBelow)
+                c["B1"] = $"Main power {V(mv)} in last packet ({Ist(i.At)})";
+            if (i.BatteryLowSince is { } bl && i.At - bl >= TimeSpan.FromHours(s.CatBatteryHours))
+                c["B2"] = $"Main power on but internal battery {(i.BatteryVolts is { } b ? V(b) : "low")}, not charging since {Ist(bl)}";
+            var weak = new List<string>();
+            if (i.Csq is { } q && q < s.CatCsqBelow) weak.Add($"CSQ {q}");
+            if (i.Sats is { } n && n < s.CatSatsBelow) weak.Add($"{n} satellites");
+            if (weak.Count > 0) c["B3"] = string.Join(", ", weak) + $" in last packet ({Ist(i.At)})";
+        }
+        if (st.Apm.LastCheckedAt is not null && st.Apm.LastDataAt is null && i is null)
+            c["B4"] = "APM Connect has no data, packets or logs for this device";
+        if (apmOff && tnOff && i is not null && !c.ContainsKey("B1") && !c.ContainsKey("B2") && !c.ContainsKey("B3")
+            && (i.OtaAt is null || i.OtaAt < i.At.AddHours(-24)))
+            c["B5"] = $"Stopped on both servers; last packet ({Ist(i.At)}) showed normal power and signal, no OTA command";
+        var newest = new[] { st.Tn.LastDataAt, st.Apm.LastDataAt }.Max();
+        if (tnOff && apmOff && newest is { } nd && now - nd > TimeSpan.FromDays(s.CatOfflineDays))
+            c["B6"] = $"No data on either server for {(int)(now - nd).TotalDays} days (last {Ist(nd)})";
+        return c;
+    }
+
+    /// <summary>One pass: a category starts only if this pass and the previous one both saw it, and clears only if
+    /// neither did (no flicker). Returns the new open periods and the changes to store.</summary>
+    public static (Dictionary<string, CategoryPeriod> Open, List<CategoryChange> Changes) Step(string imei,
+        IReadOnlyDictionary<string, CategoryPeriod> open, IReadOnlyDictionary<string, string> now,
+        IReadOnlyDictionary<string, string>? previous, string clearEvidence, DateTimeOffset at)
+    {
+        var next = new Dictionary<string, CategoryPeriod>(open);
+        var changes = new List<CategoryChange>();
+        foreach (var (code, evidence) in now)
+            if (!next.ContainsKey(code) && previous?.ContainsKey(code) == true)
+            {
+                next[code] = new(code, at, evidence);
+                changes.Add(new(imei, code, "Started", at, at, evidence));
+            }
+        foreach (var p in open.Values)
+            if (!now.ContainsKey(p.Code) && previous?.ContainsKey(p.Code) != true)
+            {
+                next.Remove(p.Code);
+                changes.Add(new(imei, p.Code, "Cleared", at, p.Since, clearEvidence));
+            }
+        return (next, changes);
+    }
+
+    /// <summary>Carries B2/B5 tracking from the previous packet into a newer one (packets fed oldest first).</summary>
+    public static DeviceInfo Track(DeviceInfo? prior, DeviceInfo p, bool ota, MonitorSettings s)
+    {
+        DateTimeOffset? since = prior?.BatteryLowSince;
+        if (p.MainVolts is { } mv && mv >= s.CatMainVoltsBelow && p.BatteryVolts is { } b && b <= BatteryNotChargingVolts) since ??= p.At;
+        else if (p.BatteryVolts is not null || p.MainVolts is not null) since = null; // charging, or main power off
+        return p with { BatteryLowSince = since, OtaAt = ota ? p.At : prior?.OtaAt };
+    }
+
+    public static string StatusLine(DeviceState st, DeviceInfo? i) =>
+        $"TN {st.Tn.Confirmed}, APM {st.Apm.Confirmed}" + (i is null ? "" :
+            $"; last packet power {(i.MainVolts is { } m ? V(m) : "—")}, CSQ {i.Csq?.ToString(CultureInfo.InvariantCulture) ?? "—"}, " +
+            $"{i.Sats?.ToString(CultureInfo.InvariantCulture) ?? "—"} satellites, battery {(i.BatteryVolts is { } b ? V(b) : "—")}");
+}
+
+/// <summary>Re-evaluates every device's categories once a minute while monitoring runs, storing each start/clear.</summary>
+public sealed class CategoryService(IReadingSink monitor, StateStore store, JournalStore journal, ILogger<CategoryService> log) : BackgroundService
+{
+    Dictionary<string, Dictionary<string, string>> previous = [];
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(60), ct);
+                if (monitor.Running) await PassAsync(DateTimeOffset.UtcNow, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (Exception e) { log.LogWarning("Category pass failed: {Type} {Message}", e.GetType().Name, e.Message); }
+        }
+    }
+
+    public async Task PassAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var s = store.Read();
+        var today = JournalStore.IstDay(now);
+        var offline = (await journal.ReadEventsAsync(today.AddDays(-1), today, ct))
+            .Where(e => e.Direction == Status.Inactive && e.ConfirmedAt > now.AddHours(-24))
+            .GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
+        var current = new Dictionary<string, Dictionary<string, string>>();
+        var updates = new Dictionary<string, Dictionary<string, CategoryPeriod>>();
+        var changes = new List<CategoryChange>();
+        foreach (var d in s.Devices)
+        {
+            var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
+            var info = s.Info.GetValueOrDefault(d.Imei);
+            var cur = Categories.Evaluate(st, info, s.NotOnTn.ContainsKey(d.Imei), offline.GetValueOrDefault(d.Imei), s.Settings, now);
+            current[d.Imei] = cur;
+            var open = s.Categories.GetValueOrDefault(d.Imei) ?? [];
+            var (next, ch) = Categories.Step(d.Imei, open, cur, previous.GetValueOrDefault(d.Imei), Categories.StatusLine(st, info), now);
+            if (ch.Count > 0) { updates[d.Imei] = next; changes.AddRange(ch); }
+        }
+        previous = current;
+        if (changes.Count == 0) return;
+        foreach (var c in changes) await journal.AppendCategoryAsync(c, ct);
+        await store.UpdateAsync(x =>
+        {
+            foreach (var (imei, open) in updates)
+                if (x.Devices.Any(d => d.Imei == imei)) { if (open.Count == 0) x.Categories.Remove(imei); else x.Categories[imei] = open; }
+            return 0;
+        }, false, ct);
+    }
+}

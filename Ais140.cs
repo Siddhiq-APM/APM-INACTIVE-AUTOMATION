@@ -56,7 +56,8 @@ public static class Ais140
         string? Text(int i) => v[i].Trim() is { Length: > 0 } t ? t : null;
         var sim = new[] { 21, 22 }.Select(Text).FirstOrDefault(t => t is not null && !double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out _));
         var fix = v[8].Trim() == "1" ? true : v[8].Trim() == "0" ? false : (bool?)null;
-        return new DeviceInfo(logAt, Num(28) is { } g ? (int)g : null, Num(24), Num(25), sim, Text(2), fix);
+        // [17] satellites in view (B3: weak GPS).
+        return new DeviceInfo(logAt, Num(28) is { } g ? (int)g : null, Num(24), Num(25), sim, Text(2), fix, Num(17) is { } n ? (int)n : null);
     }
 
     public static string[] AlertIds(string raw)

@@ -23,7 +23,7 @@ builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<Ap
     .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
     .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
     .AddSingleton<IReadingSink>(sp => sp.GetRequiredService<MonitorService>());
-builder.Services.AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().AddHostedService<ApmPoller>()
+builder.Services.AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().AddHostedService<ApmPoller>().AddSingleton<CategoryService>().AddHostedService(sp => sp.GetRequiredService<CategoryService>())
     .AddHostedService(sp => sp.GetRequiredService<TnScheduler>()).AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var app = builder.Build();

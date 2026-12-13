@@ -9,12 +9,14 @@ public sealed record ServerState(Status Confirmed, DateTimeOffset? Since, DateTi
 public sealed record DeviceState(string Imei, ServerState Tn, ServerState Apm)
 { public static DeviceState New(string imei) => new(imei, ServerState.New(), ServerState.New()); }
 /// <summary>Latest device details from an APM packet: CSQ, main/internal battery volts, SIM operator, firmware.</summary>
-public sealed record DeviceInfo(DateTimeOffset At, int? Csq, double? MainVolts, double? BatteryVolts, string? Sim, string? Firmware, bool? GpsFix = null);
+public sealed record DeviceInfo(DateTimeOffset At, int? Csq, double? MainVolts, double? BatteryVolts, string? Sim, string? Firmware, bool? GpsFix = null,
+    int? Sats = null, DateTimeOffset? BatteryLowSince = null, DateTimeOffset? OtaAt = null);
 public sealed record Reading(string Imei, Server Server, Status Status, DateTimeOffset? LastDataAt,
     DateTimeOffset CheckedAt, int? WorkerSlot, bool Popup, string? Error, string? Raw);
 public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffHours = 2,
     int ApmIntervalSeconds = 300, int TnMinRecheckSeconds = 300, int ConfirmDelaySeconds = 120,
-    int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true, int WorkerCount = 10);
+    int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true, int WorkerCount = 10,
+    int CatOfflineDays = 10, double CatBatteryHours = 6, int CatFlapCount = 2, int CatCsqBelow = 12, int CatSatsBelow = 7, double CatMainVoltsBelow = 10);
 /// <summary>Chrome TN workers: ports 9323.. one per slot. Arrays are sized for Max; only the first Count are used.</summary>
 public static class Workers
 {
@@ -39,6 +41,8 @@ public sealed class AppState
     public Dictionary<string, DeviceInfo> Info { get; set; } = [];
     /// <summary>IMEIs TN's vehicle list does not contain, with when TN last said so. Cleared on any real TN reading.</summary>
     public Dictionary<string, DateTimeOffset> NotOnTn { get; set; } = [];
+    /// <summary>Open category periods per IMEI (code -> since, evidence). History is in data/categories.</summary>
+    public Dictionary<string, Dictionary<string, CategoryPeriod>> Categories { get; set; } = [];
     public bool Running { get; set; }
     public DateTimeOffset? RunningSince { get; set; }
 }

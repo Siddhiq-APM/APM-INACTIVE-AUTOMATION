@@ -33,6 +33,10 @@ public static partial class Api
     }
 
     /// <summary>Error message for invalid settings, else null. Timing minimums drop to 1 s in the Testing environment.</summary>
+    static IEnumerable<object> Cats(AppState s, string imei) =>
+        (s.Categories.GetValueOrDefault(imei)?.Values ?? Enumerable.Empty<CategoryPeriod>()).OrderBy(p => p.Code, StringComparer.Ordinal)
+            .Select(p => new { p.Code, title = Categories.Title(p.Code), p.Since, p.Evidence });
+
     public static string? ValidateSettings(MonitorSettings s, bool testing)
     {
         if (s.TnCutoffHours is < 0.5 or > 24 || s.ApmCutoffHours is < 0.5 or > 24) return "Cut-off hours must be between 0.5 and 24.";
@@ -42,6 +46,12 @@ public static partial class Api
         if (s.GsmWeakBelow is < 1 or > 31) return "GSM weak threshold must be 1-31.";
         if (s.BatteryLowVolts is < 2 or > 5) return "Battery low threshold must be 2-5 V.";
         if (s.WorkerCount is < 1 or > Workers.Max) return $"Chrome workers must be 1-{Workers.Max}.";
+        if (s.CatOfflineDays is < 1 or > 90) return "Long-term offline must be 1-90 days.";
+        if (s.CatBatteryHours is < 1 or > 72) return "Battery not charging must be 1-72 hours.";
+        if (s.CatFlapCount is < 2 or > 20) return "Flapping count must be 2-20.";
+        if (s.CatCsqBelow is < 1 or > 31) return "Category CSQ threshold must be 1-31.";
+        if (s.CatSatsBelow is < 1 or > 40) return "Category satellite threshold must be 1-40.";
+        if (s.CatMainVoltsBelow is < 1 or > 40) return "Category main power threshold must be 1-40 V.";
         return null;
     }
 
@@ -120,6 +130,7 @@ public static partial class Api
                     apmActive = states.Count(d => d.Apm.Confirmed == Status.Active), apmInactive = states.Count(d => d.Apm.Confirmed == Status.Inactive),
                     unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
                     notOnTn = s.Devices.Count(d => s.NotOnTn.ContainsKey(d.Imei)),
+                    categories = Categories.All.ToDictionary(c => c.Code, c => s.Devices.Count(d => s.Categories.GetValueOrDefault(d.Imei)?.ContainsKey(c.Code) == true)),
                     offlineToday = today.Where(e => e.Direction == Status.Inactive).Select(e => e.Imei).Distinct().Count(),
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
@@ -170,7 +181,7 @@ public static partial class Api
         app.MapDelete("/api/devices/{imei}", async (string imei, CancellationToken ct) =>
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
-            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.NotOnTn.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
+            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
             return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
         });
 
@@ -193,6 +204,7 @@ public static partial class Api
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
                 "not-on-tn" => s.NotOnTn.ContainsKey(x.Device.Imei),
+                _ when filter.StartsWith("cat-", StringComparison.Ordinal) => s.Categories.GetValueOrDefault(x.Device.Imei)?.ContainsKey(filter[4..]) == true,
                 _ => true
             }).Where(x => q.Length == 0 || x.Device.Imei.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Device.Vehicle.Contains(q, StringComparison.OrdinalIgnoreCase))
                 // Most recently updated first: the newer of TN and APM last data; never-seen devices last.
@@ -201,7 +213,7 @@ public static partial class Api
             {
                 total = rows.Count, page,
                 rows = rows.Skip((page - 1) * PageSize).Take(PageSize).Select(x => new
-                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Info.GetValueOrDefault(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null })
+                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Info.GetValueOrDefault(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, x.Device.Imei) })
             };
         });
 
@@ -215,7 +227,7 @@ public static partial class Api
                 if (Cause(st, info, s.Settings) is not { } c) return null;
                 var since = new[] { st.Tn.Confirmed == Status.Inactive ? st.Tn.LastDataAt ?? st.Tn.Since : null,
                     st.Apm.Confirmed == Status.Inactive ? st.Apm.LastDataAt ?? st.Apm.Since : null }.Where(t => t is not null).Min();
-                return new { imei = d.Imei, vehicle = d.Vehicle, cause = c.Key, label = c.Label, since, tn = st.Tn, apm = st.Apm, info };
+                return new { imei = d.Imei, vehicle = d.Vehicle, cause = c.Key, label = c.Label, since, tn = st.Tn, apm = st.Apm, info, cats = Cats(s, d.Imei) };
             }).Where(x => x is not null).OrderByDescending(x => x!.since).ToList();
         });
 
@@ -228,7 +240,8 @@ public static partial class Api
             var today = JournalStore.IstDay(DateTimeOffset.UtcNow);
             var events = (await journal.ReadEventsAsync(today.AddDays(-90), today, ct)).Where(e => e.Imei == imei).OrderByDescending(e => e.ConfirmedAt).ToList();
             var readings = (await journal.RecentReadingsAsync(imei, 20, ct)).AsEnumerable().Reverse().ToList();
-            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Info.GetValueOrDefault(imei), notOnTn = s.NotOnTn.TryGetValue(imei, out var nt) ? nt : (DateTimeOffset?)null });
+            var catHistory = (await journal.ReadCategoryChangesAsync(today.AddDays(-90), today, ct)).Where(c => c.Imei == imei).OrderByDescending(c => c.At).ToList();
+            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Info.GetValueOrDefault(imei), notOnTn = s.NotOnTn.TryGetValue(imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, imei), catHistory });
         });
 
         app.MapGet("/api/events", async (HttpRequest req, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>
@@ -273,6 +286,17 @@ public static partial class Api
             return doc is null ? Results.NotFound(new { error = "Evidence not found." }) : Results.Text(doc.RootElement.GetRawText(), "application/json");
         });
 
+        // Category starts/clears in an IST day range (default today), newest first, with titles.
+        app.MapGet("/api/categories", async (HttpRequest req, CancellationToken ct) =>
+        {
+            if (ReportRange(req, out var from, out var to) is { } bad) return Bad(bad);
+            var s = store.Read();
+            var vehicles = s.Devices.ToDictionary(d => d.Imei, d => d.Vehicle);
+            var rows = (await journal.ReadCategoryChangesAsync(from, to, ct)).OrderByDescending(c => c.At).Take(MaxEvents)
+                .Select(c => new { c.Imei, vehicle = vehicles.GetValueOrDefault(c.Imei), c.Code, title = Categories.Title(c.Code), c.Change, c.At, c.Since, c.Evidence, cats = Cats(s, c.Imei) });
+            return Results.Ok(rows);
+        });
+
         app.MapGet("/api/reports/summary.xlsx", async (HttpRequest req, CancellationToken ct) =>
         {
             if (ReportRange(req, out var from, out var to) is { } bad) return Bad(bad);
@@ -280,7 +304,8 @@ public static partial class Api
             var snapshot = store.Read();
             var range = await WithFindings(await journal.ReadEventsAsync(from, to, ct), journal, snapshot.Settings, ct);
             var history = await journal.ReadEventsAsync(from.AddDays(-30), today, ct);
-            return Results.File(Reports.Summary(range, history, snapshot, from, to, today),
+            var catChanges = await journal.ReadCategoryChangesAsync(from, to, ct);
+            return Results.File(Reports.Summary(range, history, snapshot, from, to, today, catChanges),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-summary_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
         });
 
@@ -403,7 +428,7 @@ public static partial class Api
     /// journal folders. Only names that parse as a date qualify, so state, credentials and profiles are never listed.</summary>
     static IEnumerable<(string Path, bool IsDir, DateOnly Day)> DayEntries(string dataDir)
     {
-        foreach (var (folder, dirs) in new[] { ("events", false), ("readings", false), ("logs", true) })
+        foreach (var (folder, dirs) in new[] { ("events", false), ("readings", false), ("categories", false), ("logs", true) })
         {
             var root = Path.Combine(dataDir, folder);
             if (!Directory.Exists(root)) continue;

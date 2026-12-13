@@ -20,7 +20,7 @@ public static class Reports
     static string Num(double? v) => v is { } x ? x.ToString("0.##", CultureInfo.InvariantCulture) : "";
 
     public static byte[] Summary(IReadOnlyList<MonitorEvent> rangeEvents, IReadOnlyList<MonitorEvent> history,
-        AppState state, DateOnly from, DateOnly to, DateOnly todayIst)
+        AppState state, DateOnly from, DateOnly to, DateOnly todayIst, IReadOnlyList<CategoryChange>? catChanges = null)
     {
         int Distinct(Server s, Status d) => rangeEvents.Where(e => e.Server == s && e.Direction == d).Select(e => e.Imei).Distinct().Count();
         var vehicles = state.Devices.ToDictionary(d => d.Imei, d => d.Vehicle);
@@ -58,9 +58,12 @@ public static class Reports
             new[] { "APM came online", N(Distinct(Server.Apm, Status.Active)) },
             new[] { "Still offline at end of period (TN)", N(offline.Count(o => o.Server == Server.Tn)) },
             new[] { "Still offline at end of period (APM)", N(offline.Count(o => o.Server == Server.Apm)) },
-            new[] { "", "" },
-            new[] { "Top reasons", "Count" }
         };
+        summary.Add(["", ""]);
+        summary.Add(["Devices by category (now)", "Count"]);
+        summary.AddRange(Categories.All.Select(c => new[] { $"{c.Code} {c.Title}", N(state.Devices.Count(d => state.Categories.GetValueOrDefault(d.Imei)?.ContainsKey(c.Code) == true)) }));
+        summary.Add(["", ""]);
+        summary.Add(["Top reasons", "Count"]);
         summary.AddRange(rangeEvents.GroupBy(e => e.PrimaryReason).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => new[] { g.Key, N(g.Count()) }));
 
@@ -86,18 +89,30 @@ public static class Reports
         }
 
         var curRows = new List<string[]> { new[] { "IMEI", "Vehicle", "Server", "Offline since (IST)", "Likely reason",
-            "Other server", "APM packet at (IST)", "CSQ", "Main power (V)", "Internal battery (V)", "SIM", "Firmware" } };
+            "Other server", "APM packet at (IST)", "CSQ", "Main power (V)", "Internal battery (V)", "SIM", "Firmware", "Categories now" } };
         curRows.AddRange(offline.OrderBy(o => o.Imei, StringComparer.Ordinal).ThenBy(o => o.Server).Select(o =>
         {
             var ds = state.Status.GetValueOrDefault(o.Imei);
             var other = ds is null ? "" : o.Server == Server.Tn ? $"APM {ds.Apm.Confirmed}" : $"TN {ds.Tn.Confirmed}";
             var i = state.Info.GetValueOrDefault(o.Imei);
             return new[] { o.Imei, o.Vehicle, Srv(o.Server), o.Since is { } s ? Time(s) : "", o.Reason, other,
-                i is null ? "" : Time(i.At), i?.Csq is { } c ? N(c) : "", Num(i?.MainVolts), Num(i?.BatteryVolts), i?.Sim ?? "", i?.Firmware ?? "" };
+                i is null ? "" : Time(i.At), i?.Csq is { } c ? N(c) : "", Num(i?.MainVolts), Num(i?.BatteryVolts), i?.Sim ?? "", i?.Firmware ?? "", CatsNow(state, o.Imei) };
         }));
 
-        return Xlsx.Build([("Summary", summary), ("Offline events", offRows), ("Online events", onRows), ("Currently offline", curRows)]);
+        // Every category start/clear in the period, oldest first; a start still open says "ongoing".
+        var catRows = new List<string[]> { new[] { "Time (IST)", "IMEI", "Vehicle", "Code", "Category", "Change", "Period started (IST)", "Lasted", "Evidence" } };
+        foreach (var c in (catChanges ?? []).OrderBy(c => c.At))
+        {
+            var open = c.Change == "Started" && state.Categories.GetValueOrDefault(c.Imei)?.GetValueOrDefault(c.Code)?.Since == c.Since;
+            catRows.Add([Time(c.At), c.Imei, vehicles.GetValueOrDefault(c.Imei) ?? "", c.Code, Categories.Title(c.Code), c.Change, Time(c.Since),
+                c.Change == "Cleared" ? Span(c.At - c.Since) : open ? "ongoing" : "", c.Evidence]);
+        }
+
+        return Xlsx.Build([("Summary", summary), ("Offline events", offRows), ("Online events", onRows), ("Currently offline", curRows), ("Category changes", catRows)]);
     }
+
+    static string CatsNow(AppState state, string imei) => string.Join("; ", (state.Categories.GetValueOrDefault(imei)?.Values ?? Enumerable.Empty<CategoryPeriod>())
+        .OrderBy(p => p.Code, StringComparer.Ordinal).Select(p => $"{p.Code} since {Time(p.Since)}"));
 
     // Same CSV-injection prefix as APM-DIMS Imports.Export.
     static string Csv(string v) => "\"" + (v.Length > 0 && "=+-@\t\r".Contains(v[0]) ? "'" : "") + v.Replace("\"", "\"\"") + "\"";

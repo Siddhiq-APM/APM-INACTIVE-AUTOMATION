@@ -280,3 +280,11 @@ tr.date-row td{background:#f3f6f4;font-weight:700;color:var(--ink);font-size:12p
 .page-head .eyebrow{display:none}.page-head h1{font-size:24px;margin:0 0 2px}.page-head{margin-bottom:12px}
 .devtable td .sub:not(.il){font-size:11px;margin-top:2px}
 table.compact th,table.packets th{padding:7px 10px}table.compact td,table.packets td{padding:6px 10px}
+/* ---- Device categories ---- */
+.cat{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:5px;margin:1px 2px 1px 0;cursor:help;font-family:Consolas,monospace}
+.cat-A{background:#e7effa;color:#2f5f8f;border:1px solid #c9daf0}.cat-B{background:#fdf0e1;color:#8a4b00;border:1px solid #f1d4ad}
+.catstrip{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-4px 0 12px}
+.catbtn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:4px 9px;font-size:12px;color:var(--ink);font-family:inherit}
+.catbtn b{font-family:Consolas,monospace}.catbtn strong{margin-left:4px}.catbtn.cat-A b{color:#2f5f8f}.catbtn.cat-B b{color:#8a4b00}.catbtn:hover{box-shadow:var(--shadow)}
+.cat-row td:first-child{border-left:4px solid #b9a5e0}.cat-row.cclear .evr-dir{color:var(--muted)}.cat-row .evr-dir{color:#5b3f9e}
+.catnow p{margin:4px 0;color:var(--ink)}
