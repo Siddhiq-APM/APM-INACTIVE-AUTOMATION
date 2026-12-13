@@ -37,12 +37,15 @@ public static class Categories
         if (offlineEvents24h >= s.CatFlapCount)
             c["A2"] = $"Went offline {offlineEvents24h} times in the last 24 h";
 
+        // B1/B2 are power faults whether or not the device still reports (a power cut runs on battery for hours).
+        // A device still reporting is judged only on a $PVT from the last 6 h: some send other packets for days without one.
+        var power = i is not null && (apmOff || st.Apm.LastDataAt is not { } ad || ad - i.At <= TimeSpan.FromHours(6)) ? i : null;
+        if (power is not null && i!.MainVolts is { } mv && mv < s.CatMainVoltsBelow)
+            c["B1"] = $"Main power {V(mv)} in last packet ({Ist(i.At)})";
+        if (power is not null && i!.BatteryLowSince is { } bl && i.At - bl >= TimeSpan.FromHours(s.CatBatteryHours))
+            c["B2"] = $"Main power on but internal battery {(i.BatteryVolts is { } b ? V(b) : "low")}, not charging since {Ist(bl)}";
         if (apmOff && i is not null)
         {
-            if (i.MainVolts is { } mv && mv < s.CatMainVoltsBelow)
-                c["B1"] = $"Main power {V(mv)} in last packet ({Ist(i.At)})";
-            if (i.BatteryLowSince is { } bl && i.At - bl >= TimeSpan.FromHours(s.CatBatteryHours))
-                c["B2"] = $"Main power on but internal battery {(i.BatteryVolts is { } b ? V(b) : "low")}, not charging since {Ist(bl)}";
             var weak = new List<string>();
             if (i.Csq is { } q && q < s.CatCsqBelow) weak.Add($"CSQ {q}");
             if (i.Sats is { } n && n < s.CatSatsBelow) weak.Add($"{n} satellites");

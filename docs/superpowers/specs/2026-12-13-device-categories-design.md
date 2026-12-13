@@ -11,8 +11,8 @@ between categories.
 |---|---|---|
 | A1 | APM live, TN not live | APM Active and TN Inactive, and the IMEI is not "Not on TN" |
 | A2 | Intermittent flapping | ≥ 2 went-offline events (either server) in the last 24 h |
-| B1 | Main power disconnected | APM off and last packet main power < 10 V |
-| B2 | Internal battery not charging | APM off and main power ≥ 10 V while internal battery ≤ 3.5 V continuously for ≥ 6 h (tracked across packets) |
+| B1 | Main power disconnected | Last packet main power < 10 V (APM live or not: a power cut runs on battery) |
+| B2 | Internal battery not charging | Main power ≥ 10 V (APM live or not) while internal battery ≤ 3.5 V continuously for ≥ 6 h (tracked across packets) |
 | B3 | Weak signal / low GPS | APM off and last packet CSQ < 12 **or** satellites < 7 |
 | B4 | No data / logs on APM | APM has been checked and has never returned data or a packet |
 | B5 | Sudden unexplained stoppage | Off on both servers, last packet shows no power/battery/signal problem (B1–B3 not met), and no OTA / parameter-change alert (AIS-140 alert 12) in the packets. The APM feed carries no OTA command log, so alert 12 is the stand-in. |

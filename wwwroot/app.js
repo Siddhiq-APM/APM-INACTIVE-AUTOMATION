@@ -59,7 +59,8 @@ const openEv = new Set();
 // ---------- Shared pieces ----------
 const chip = (label, bad, title) => '<span class="chip' + (bad ? ' bad' : '') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + (bad ? '⚠ ' : '') + esc(label) + '</span>';
 // Health chips from the latest APM packet: power, CSQ, GPS, battery; problems in red.
-function healthChips(i, withSub = true) {
+// lastData: when the packet ($PVT, the only one with power/CSQ/GPS) is 15+ min older, say how old it is.
+function healthChips(i, withSub = true, lastData) {
   if (!i) return '<span class="sub">No APM packet yet</span>';
   const s = status?.settings || {}, weak = s.gsmWeakBelow ?? 10, low = s.batteryLowVolts ?? 3.6;
   const chips = [
@@ -68,8 +69,10 @@ function healthChips(i, withSub = true) {
     i.gpsFix == null ? '' : chip(i.gpsFix ? 'GPS fixed' : 'GPS not fixed', !i.gpsFix),
     i.batteryVolts == null ? '' : chip(i.batteryVolts < low ? 'Battery low ' + i.batteryVolts + ' V' : 'Battery ' + i.batteryVolts + ' V', i.batteryVolts < low),
   ].join('');
+  const old = lastData && new Date(lastData) - new Date(i.at) > 15 * 60000;
+  const asOf = !withSub && old ? '<small class="sub" title="Power, CSQ and GPS come only in $PVT packets; this is the newest one.">as of ' + esc(date(i.at)) + '</small>' : '';
   const sub = [i.sim, i.firmware && 'FW ' + i.firmware, 'packet ' + date(i.at)].filter(Boolean).join(' · ');
-  return '<span class="chips">' + chips + '</span>' + (withSub ? '<small class="sub">' + esc(sub) + '</small>' : '');
+  return '<span class="chips">' + chips + '</span>' + asOf + (withSub ? '<small class="sub">' + esc(sub) + '</small>' : '');
 }
 function srvPill(name, s) {
   if (!s) return '';
@@ -139,7 +142,7 @@ function renderAttention() {
     return '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(a.imei) + '"><td class="nowrap"><span class="imei">' + esc(a.imei) + '</span>' + (a.vehicle ? ' <span class="sub il">' + esc(a.vehicle) + '</span>' : '') + '</td>' +
       '<td><span class="cause c-' + esc(a.cause) + '">' + icon + ' ' + esc(short) + '</span> ' + catChips(a.cats) + '</td>' +
       '<td class="nowrap"><b class="bad-text">' + esc(ago(a.since)) + '</b> <span class="sub il">since ' + esc(date(a.since)) + '</span></td>' +
-      '<td>' + miniSrv(a.tn) + '</td><td>' + miniSrv(a.apm) + '</td><td>' + healthChips(a.info, false) + '</td></tr>';
+      '<td>' + miniSrv(a.tn) + '</td><td>' + miniSrv(a.apm) + '</td><td>' + healthChips(a.info, false, a.apm?.lastDataAt) + '</td></tr>';
   }).join('');
   return '<div class="fchips">' + fchip('all', 'All', attention.length) + counts.map(([k, n]) => fchip(k, CAUSE[k][0] + ' ' + CAUSE[k][1], n)).join('') + '</div>' +
     (attCause !== 'all' ? '<p class="cause-hint">' + esc(CAUSE[attCause][2]) + '</p>' : '') +

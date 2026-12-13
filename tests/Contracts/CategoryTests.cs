@@ -23,15 +23,19 @@ static class CategoryTests
         // A2: 2+ offline events in 24 h, on top of anything else
         T.Equal("A2", Codes(Eval(St(Status.Active, Status.Active), Info(), offline: 2)), "A2");
         T.Equal("", Codes(Eval(St(Status.Active, Status.Active), Info(), offline: 1)), "one drop is not flapping");
-        // B rules need APM off
+        // B1 counts while still reporting (power cut on battery); B3 needs APM off
         T.Equal("B1", Codes(Eval(St(Status.Active, Status.Inactive), Info(main: 9.9))), "B1 below 10 V");
-        T.Equal("", Codes(Eval(St(Status.Active, Status.Active), Info(main: 0))), "B rules only when APM stopped");
+        T.Equal("B1", Codes(Eval(St(Status.Active, Status.Active), Info(main: 0))), "power cut while APM live is B1");
+        T.Equal("", Codes(Eval(St(Status.Active, Status.Active, apmLast: Now), Info(main: 0) with { At = Now.AddHours(-7) })), "live device with a 7 h old $PVT is not judged");
+        T.Equal("B1", Codes(Eval(St(Status.Active, Status.Inactive, apmLast: Now), Info(main: 0) with { At = Now.AddHours(-7) })), "stopped device keeps its last reading");
+        T.Equal("", Codes(Eval(St(Status.Active, Status.Active), Info(csq: 5))), "B3 only when APM stopped");
         T.Equal("B3", Codes(Eval(St(Status.Active, Status.Inactive), Info(csq: 11))), "B3 weak CSQ");
         T.Equal("B3", Codes(Eval(St(Status.Active, Status.Inactive), Info(sats: 6))), "B3 few satellites");
         T.True(Eval(St(Status.Active, Status.Inactive), Info(csq: 9, sats: 4))["B3"].Contains("CSQ 9, 4 satellites"), "B3 evidence");
         // B2: main on, battery low for 6 h+
         T.Equal("B2", Codes(Eval(St(Status.Active, Status.Inactive), Info(bat: 3.4, lowSince: Now.AddHours(-10)))), "B2 after 6 h");
         T.Equal("", Codes(Eval(St(Status.Active, Status.Inactive), Info(bat: 3.4, lowSince: Now.AddHours(-5)))), "B2 not before 6 h");
+        T.Equal("B2", Codes(Eval(St(Status.Active, Status.Active), Info(bat: 3.4, lowSince: Now.AddHours(-10)))), "B2 while still reporting");
         // B4: checked, never any APM data
         T.Equal("B4", Codes(Eval(new("861329084271502", Srv(Status.Active, Now), ServerState.New() with { LastCheckedAt = Now }), null)), "B4");
         // B5: off on both, healthy last packet, no OTA; not when an OTA alert came
