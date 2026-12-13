@@ -13,6 +13,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
     static readonly HttpClient Cdp = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(3) };
     readonly long[] lastAlive = new long[Slots];
     readonly long[] lastReachable = new long[Slots]; // CDP answered, logged in or not
+    readonly int[] attachFails = new int[Slots];
     readonly bool[] busy = new bool[Slots];
     // One TN page per slot: a check, a keep-alive and a "Test login" reload must never overlap on it.
     readonly SemaphoreSlim[] slotGate = [.. Enumerable.Range(0, Slots).Select(_ => new SemaphoreSlim(1, 1))];
@@ -119,6 +120,12 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             try
             {
                 var raw = await runner.CheckAsync(work.Imei, slot, ct);
+                // A frozen TN tab: the port answers but Playwright can never attach. Two in a row -> replace the tab.
+                if (raw.Error?.Contains("connect_over_cdp", StringComparison.Ordinal) == true)
+                {
+                    if (++attachFails[slot] >= 2) { attachFails[slot] = 0; await ResetTabAsync(slot, ct); }
+                }
+                else attachFails[slot] = 0;
                 await ResultAsync(slot, work.Imei, work.Priority, raw, alive, ct);
             }
             finally { queue.Done(work.Imei); }
@@ -130,6 +137,27 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             Volatile.Write(ref busy[slot], false);
             slotGate[slot].Release();
         }
+    }
+
+    sealed record CdpTarget(string Id, string Type, string Url);
+
+    /// <summary>Opens a fresh TN tab in the worker's Chrome and closes the old TN tabs. The browser process (and
+    /// with it the TN login cookie) stays, so no CAPTCHA is needed; a frozen renderer goes away with its tab.</summary>
+    async Task ResetTabAsync(int slot, CancellationToken ct)
+    {
+        if (!options.Value.RequireChromeWorkers) return;
+        var origin = $"http://127.0.0.1:{9323 + slot}";
+        try
+        {
+            var targets = JsonSerializer.Deserialize<List<CdpTarget>>(await Cdp.GetStringAsync(origin + "/json/list", ct), Web) ?? [];
+            var old = targets.Where(t => t.Type == "page" && t.Url.Contains("stavlts.tn.gov.in", StringComparison.OrdinalIgnoreCase)).ToList();
+            using (var created = await Cdp.PutAsync(origin + "/json/new?https://stavlts.tn.gov.in/", null, ct)) created.EnsureSuccessStatusCode();
+            foreach (var t in old) { using var _ = await Cdp.GetAsync($"{origin}/json/close/{t.Id}", ct); }
+            log.LogWarning("TN worker {Slot}: tab was frozen; replaced it ({Closed} closed).", slot + 1, old.Count);
+            await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "tab-reset", worker = slot + 1, closed = old.Count }, ct);
+            await Task.Delay(TimeSpan.FromSeconds(8), ct); // let the new tab load before the next check
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "TN worker {Slot}: tab reset failed.", slot + 1); }
     }
 
     void SessionBroken(int slot)
