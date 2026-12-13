@@ -17,7 +17,7 @@ if errorlevel 1 (
 
 rem Do not reuse an old server process: Start.cmd must always load the current build.
 echo Stopping prior supervisors...
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$root=[regex]::Escape((Resolve-Path '.\').Path); Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe'\" | Where-Object { $_.CommandLine -match ($root+'\\Start-Supervisor\\.ps1') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$root=[regex]::Escape((Resolve-Path '.\').Path); Get-CimInstance Win32_Process -Filter \"Name = 'powershell.exe'\" | Where-Object { $_.CommandLine -match ($root+'\\Start-Supervisor\.ps1') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 for /f "tokens=5" %%P in ('netstat -ano -p tcp ^| findstr "LISTENING" ^| findstr ":5188"') do (
     echo Stopping the previous server process %%P...
     rem Stop only the server; Chrome workers must survive.
