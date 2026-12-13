@@ -55,7 +55,7 @@ def discover_workers() -> list[dict]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--slot", type=int, choices=range(1, 11), help="Stop this worker only (1–10)")
+    parser.add_argument("--slot", type=int, choices=range(1, ia_config.MAX_WORKERS + 1), help="Stop this worker only (1–15)")
     args = parser.parse_args()
     wanted = None if args.slot is None else args.slot - 1
     try:

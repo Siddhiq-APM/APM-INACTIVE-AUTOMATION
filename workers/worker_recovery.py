@@ -39,7 +39,7 @@ def launch_slot(slot: int, portal: str) -> None:
 
 
 def recover_slot(slot: int, portal: str) -> bool:
-    if slot not in range(1, 11) or portal not in PORTALS:
+    if slot not in range(1, ia_config.MAX_WORKERS + 1) or portal not in PORTALS:
         raise ValueError("Invalid worker slot or portal")
     if cdp_available(slot):
         return True

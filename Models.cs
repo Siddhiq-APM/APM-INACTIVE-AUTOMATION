@@ -14,7 +14,13 @@ public sealed record Reading(string Imei, Server Server, Status Status, DateTime
     DateTimeOffset CheckedAt, int? WorkerSlot, bool Popup, string? Error, string? Raw);
 public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffHours = 2,
     int ApmIntervalSeconds = 300, int TnMinRecheckSeconds = 300, int ConfirmDelaySeconds = 120,
-    int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true);
+    int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true, int WorkerCount = 10);
+/// <summary>Chrome TN workers: ports 9323.. one per slot. Arrays are sized for Max; only the first Count are used.</summary>
+public static class Workers
+{
+    public const int Max = 15;
+    public static int Count(MonitorSettings s) => Math.Clamp(s.WorkerCount, 1, Max);
+}
 public sealed record Transition(string Imei, Server Server, Status To, DateTimeOffset LastDataAt,
     string LastDataSource /* "tn" | "apm" | "detected" */, DateTimeOffset DetectedAt,
     DateTimeOffset ConfirmedAt, DateTimeOffset? PreviousSince);

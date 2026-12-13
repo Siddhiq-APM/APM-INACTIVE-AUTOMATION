@@ -9,7 +9,8 @@ assert parse_last_seen("nothing here") is None
 r = build_result("123", ok=True)
 assert set(r) == {"imei", "ok", "notAuthenticated", "notFound", "popup", "lastSeenText",
                   "telemetryText", "alertsText", "error", "durationSeconds"}, set(r)
-assert ia_config.WORKER_PORTS[0] == 9323 and ia_config.WORKER_PORTS[9] == 9332
+assert ia_config.WORKER_PORTS[0] == 9323 and ia_config.WORKER_PORTS[9] == 9332 and ia_config.WORKER_PORTS[14] == 9337
+assert len(ia_config.WORKER_PORTS) == ia_config.MAX_WORKERS == 15
 for f in glob.glob(os.path.join(ROOT, "workers", "*.py")):
     s = open(f, encoding="utf-8").read()
     assert "9225" not in s and "APM_DIMS_" not in s and "APM-DIMS" not in s, f

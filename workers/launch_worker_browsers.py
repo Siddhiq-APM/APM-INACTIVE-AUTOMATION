@@ -92,10 +92,11 @@ def launch_worker(slot: int, portal: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--slot", type=int, choices=range(1, 11), help="Launch only this worker")
+    parser.add_argument("--slot", type=int, choices=range(1, ia_config.MAX_WORKERS + 1), help="Launch only this worker")
     parser.add_argument("--portal", choices=PORTAL_URLS, default="tn-suraksha")
     args = parser.parse_args()
-    slots = [args.slot - 1] if args.slot else range(len(ALL_WORKER_PORTS))
+    count = max(1, min(len(ALL_WORKER_PORTS), int(os.environ.get(ia_config.ENV_PREFIX + "PORTAL_WORKERS", "10") or 10)))
+    slots = [args.slot - 1] if args.slot else range(count)
     for slot in slots:
         launch_worker(slot, args.portal)
 

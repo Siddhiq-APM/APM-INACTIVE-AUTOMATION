@@ -48,10 +48,10 @@ public static class Health
 
 /// <summary>Every 15 s: probes workers and the network, relaunches dead workers, keeps the TN login monitor alive,
 /// clears session errors once the login is good again, and journals state changes.</summary>
-public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, JournalStore journal, CredentialVault vault,
+public sealed class WatchdogService(MonitorService monitor, StateStore store, WorkerTrust trust, JournalStore journal, CredentialVault vault,
     IOptions<MonitorOptions> options, IWebHostEnvironment env, ILogger<WatchdogService> log) : BackgroundService
 {
-    const int Slots = 10;
+    const int Slots = Workers.Max;
     readonly HttpClient http = new(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(8) };
     readonly int[] misses = new int[Slots];
     readonly bool[] seen = new bool[Slots];
@@ -82,13 +82,14 @@ public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, J
         var now = DateTimeOffset.UtcNow;
         var running = monitor.Running;
         if (!running) runningSince = default; else if (runningSince == default) runningSince = now;
-        var alive = Slots;
+        var count = Workers.Count(store.Read().Settings);
+        var alive = count;
         var network = false;
         if (o.RequireChromeWorkers)
         {
-            var up = await Task.WhenAll(Enumerable.Range(0, Slots).Select(s => Reachable($"http://127.0.0.1:{9323 + s}/json/version", ct, true)));
+            var up = await Task.WhenAll(Enumerable.Range(0, count).Select(s => Reachable($"http://127.0.0.1:{9323 + s}/json/version", ct, true)));
             alive = up.Count(x => x);
-            for (var s = 0; s < Slots; s++)
+            for (var s = 0; s < count; s++)
             {
                 if (up[s]) { seen[s] = true; misses[s] = 0; continue; }
                 if (!running || !seen[s] || ++misses[s] < 3 || now < retryAfter[s] || recoveries[s] is { IsCompleted: false }) continue;
@@ -99,12 +100,12 @@ public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, J
             network = net.All(x => !x);
             // Chrome opens only once monitoring is started (or via Settings > Open Chrome login), never on app startup.
             if (running) await EnsureLoginMonitorAsync(now, ct);
-            await ClearSessionIfLoggedInAsync(ct);
+            await ClearSessionIfLoggedInAsync(count, ct);
         }
         var dims = await Reachable("http://127.0.0.1:5187/api/health", ct, true);
         var last = monitor.LastReadingAt ?? (runningSince == default ? null : runningSince);
         DateTimeOffset? since = runningSince == default ? null : runningSince;
-        current = Health.Evaluate(running, alive, Slots, monitor.TnSessionError, monitor.ApmSessionError, last,
+        current = Health.Evaluate(running, alive, count, monitor.TnSessionError, monitor.ApmSessionError, last,
             monitor.LastUsefulTnAt, monitor.LastUsefulApmAt, since, monitor.DeviceCount, dims, network, now);
         var sig = string.Join('|', current.Select(a => a.Category + ":" + a.Severity));
         if (sig != lastSignature)
@@ -155,6 +156,27 @@ public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, J
         catch (Exception ex) { log.LogWarning(ex, "Chrome worker {Slot} recovery failed.", slot + 1); }
     }
 
+    /// <summary>Applies a new Chrome worker count: the login monitor restarts (and opens any missing worker);
+    /// workers beyond the new count are closed. Runs in the background so the settings save returns at once.</summary>
+    public void WorkerCountChanged(int before, int after)
+    {
+        RestartLoginMonitor();
+        for (var slot = after + 1; slot <= before; slot++)
+        {
+            var n = slot;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var p = Process.Start(Python(Path.Combine(env.ContentRootPath, "workers", "stop_worker_browsers.py"), "--slot", n.ToString(CultureInfo.InvariantCulture)));
+                    if (p is null) return;
+                    Drain(p); await p.WaitForExitAsync();
+                }
+                catch (Exception ex) { log.LogWarning(ex, "Could not close Chrome worker {Slot}.", n); }
+            });
+        }
+    }
+
     /// <summary>Stops the login monitor so the next tick respawns it with freshly saved credentials.</summary>
     public void RestartLoginMonitor()
     {
@@ -180,6 +202,7 @@ public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, J
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning(ex, "Credential read failed; login monitor starts without autofill."); }
+        start.Environment["APM_IA_PORTAL_WORKERS"] = Workers.Count(store.Read().Settings).ToString(CultureInfo.InvariantCulture);
         try
         {
             var p = Process.Start(start);
@@ -190,18 +213,20 @@ public sealed class WatchdogService(MonitorService monitor, WorkerTrust trust, J
         catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning(ex, "Could not start the TN login monitor."); }
     }
 
-    async Task ClearSessionIfLoggedInAsync(CancellationToken ct)
+    async Task ClearSessionIfLoggedInAsync(int count, CancellationToken ct)
     {
         string json;
         try { json = await File.ReadAllTextAsync(Path.Combine(env.ContentRootPath, "data", "profiles", "unified_profile", "login_status.json"), ct); }
         catch (IOException) { json = ""; }
         catch (UnauthorizedAccessException) { json = ""; }
-        var clear = SlotsLoggedInAgain(json, Enumerable.Range(0, Slots).Where(trust.Broken));
+        // A broken slot beyond the configured count is no longer in use: it must not hold the session error.
+        foreach (var s in Enumerable.Range(count, Slots - count).Where(trust.Broken)) trust.ClearBroken(s);
+        var clear = SlotsLoggedInAgain(json, Enumerable.Range(0, count).Where(trust.Broken));
         foreach (var s in clear) trust.ClearBroken(s);
         // The session error stays until every broken slot is individually logged in again. The error is read
         // before the slots, and cleared only if unchanged, so a slot that breaks meanwhile keeps its new error.
         var error = monitor.TnSessionError;
-        var clearError = error is not null && !Enumerable.Range(0, Slots).Any(trust.Broken)
+        var clearError = error is not null && !Enumerable.Range(0, count).Any(trust.Broken)
             && ReferenceEquals(monitor.TnSessionError, error);
         if (clearError) monitor.TnSessionError = null;
         if (clear.Length > 0 || clearError)

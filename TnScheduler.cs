@@ -3,12 +3,12 @@ using Microsoft.Extensions.Options;
 
 namespace ApmIa;
 
-/// <summary>One loop per Chrome worker slot (0-9): take TN work, run tn_check, guard against bogus
+/// <summary>One loop per Chrome worker slot (0-14; only the configured count work): take TN work, run tn_check, guard against bogus
 /// no-data popups, and keep idle sessions warm.</summary>
 public sealed class TnScheduler(MonitorService monitor, StateStore store, JournalStore journal, TnQueue queue,
     WorkerTrust trust, ITnRunner runner, IOptions<MonitorOptions> options, ILogger<TnScheduler> log) : BackgroundService
 {
-    const int Slots = 10;
+    const int Slots = Workers.Max;
     static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     static readonly HttpClient Cdp = new(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(3) };
     readonly long[] lastAlive = new long[Slots];
@@ -35,7 +35,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
     public async Task<bool?> TestLoginAsync(CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow.UtcTicks;
-        foreach (var slot in Enumerable.Range(0, Slots).OrderByDescending(i => now - Interlocked.Read(ref lastAlive[i]) <= TimeSpan.FromSeconds(30).Ticks))
+        foreach (var slot in Enumerable.Range(0, Workers.Count(store.Read().Settings)).OrderByDescending(i => now - Interlocked.Read(ref lastAlive[i]) <= TimeSpan.FromSeconds(30).Ticks))
         {
             if (!slotGate[slot].Wait(0)) continue;
             try { return await runner.KeepAliveAsync(slot, ct); }
@@ -58,6 +58,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         {
             try
             {
+                if (slot >= Workers.Count(store.Read().Settings)) { await Task.Delay(TimeSpan.FromSeconds(5), ct); continue; } // not in use
                 if (!await CdpUp(slot, ct)) { await Task.Delay(TimeSpan.FromSeconds(10), ct); continue; }
                 StampAlive(slot);
                 if (monitor.Running && !trust.Broken(slot) && await RunOneAsync(slot, ct))

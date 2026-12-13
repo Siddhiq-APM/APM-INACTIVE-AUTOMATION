@@ -29,6 +29,11 @@ static class ApiTests
             T.True(Api.ValidateSettings(new MonitorSettings(ApmIntervalSeconds: 1), true) is null, "Testing allows 1 s");
             T.True(Api.ValidateSettings(new MonitorSettings(ApmIntervalSeconds: 1), false) is not null, "production rejects 1 s");
             T.True(Api.ValidateSettings(new MonitorSettings(TnCutoffHours: 100), true) is not null, "cutoff 100 rejected");
+            T.True(Api.ValidateSettings(new MonitorSettings(WorkerCount: 15), false) is null, "15 workers allowed");
+            T.True(Api.ValidateSettings(new MonitorSettings(WorkerCount: 16), false) is not null, "16 workers rejected");
+            T.True(Api.ValidateSettings(new MonitorSettings(WorkerCount: 0), false) is not null, "0 workers rejected");
+            T.Equal(10, Workers.Count(new MonitorSettings()), "default 10 workers");
+            T.Equal(10, Workers.Count(System.Text.Json.JsonSerializer.Deserialize<MonitorSettings>("{}")!), "old state.json keeps 10");
         }
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }

@@ -41,6 +41,7 @@ public static partial class Api
         if (s.ConfirmDelaySeconds < (testing ? 1 : 30) || s.ConfirmDelaySeconds > 600) return "Confirm delay must be 30-600 seconds.";
         if (s.GsmWeakBelow is < 1 or > 31) return "GSM weak threshold must be 1-31.";
         if (s.BatteryLowVolts is < 2 or > 5) return "Battery low threshold must be 2-5 V.";
+        if (s.WorkerCount is < 1 or > Workers.Max) return $"Chrome workers must be 1-{Workers.Max}.";
         return null;
     }
 
@@ -109,7 +110,7 @@ public static partial class Api
             return new
             {
                 running = s.Running, runningSince = s.RunningSince,
-                workers = new { alive = scheduler.AliveWorkers, configured = 10 },
+                workers = new { alive = scheduler.AliveWorkers, configured = Workers.Count(store.Read().Settings) },
                 tnSession = new { ok = monitor.TnSessionError is null, error = monitor.TnSessionError },
                 apmSession = new { ok = monitor.ApmSessionError is null, error = monitor.ApmSessionError },
                 counts = new
@@ -341,17 +342,21 @@ public static partial class Api
                 start.Environment[$"APM_IA_{name}_USERNAME"] = c.Username;
                 start.Environment[$"APM_IA_{name}_PASSWORD"] = c.Password;
             }
+            start.Environment["APM_IA_PORTAL_WORKERS"] = Workers.Count(store.Read().Settings).ToString(CultureInfo.InvariantCulture);
             try { loginProcess = Process.Start(start); }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return Bad("The login browser could not be started."); }
             return Results.Ok(new { started = loginProcess is not null });
         });
 
         app.MapGet("/api/settings", () => store.Read().Settings);
-        app.MapPost("/api/settings", async (MonitorSettings next, CancellationToken ct) =>
+        app.MapPost("/api/settings", async (MonitorSettings next, WatchdogService watchdog, CancellationToken ct) =>
         {
             if (ValidateSettings(next, testing) is { } error) return Bad(error);
+            var before = Workers.Count(store.Read().Settings);
             await store.UpdateAsync(s => { s.Settings = next; return 0; }, true, ct);
             AutoStart.Set(next.AutoStart, launch, startupFolder);
+            // More workers: the login monitor restarts and opens the missing Chromes. Fewer: close the extras.
+            if (Workers.Count(next) != before) watchdog.WorkerCountChanged(before, Workers.Count(next));
             return Results.Ok(next);
         });
 
