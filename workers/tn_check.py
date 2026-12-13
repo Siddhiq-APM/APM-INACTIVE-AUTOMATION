@@ -125,6 +125,7 @@ async def info_ready(page, wait=5.0):
 
 
 async def run(imei: str, slot: int, out: dict) -> None:
+    from playwright.async_api import async_playwright  # lazy: tests import this module without a browser
     async with async_playwright() as pw:
         browser = await pw.chromium.connect_over_cdp(
             f"http://127.0.0.1:{ia_config.WORKER_PORTS[slot]}", timeout=10000)
