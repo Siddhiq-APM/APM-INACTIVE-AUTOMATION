@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -177,6 +178,47 @@ public static class Reports
         return new([("Overview", summary), ("Devices", devRows), ("Category summary", sumRows), ("Category changes", catRows),
             ("Offline events", offRows), ("Online events", onRows), ("Currently offline", curRows),
             ("_events_by_time", timeRows), ("_categories_now", nowRows), ("_category_starts", startRows), ("_top_reasons", reasonRows)], reportTitle);
+    }
+
+    /// <summary>Styled workbook with charts from workers/report_xlsx.py. If Python is missing, fails or takes over 60 s,
+    /// the plain workbook is returned with a Note row on the Overview, so the download always works.</summary>
+    public static async Task<byte[]> RenderAsync(ReportData data, string python, string root, CancellationToken ct)
+    {
+        string why;
+        try
+        {
+            var start = new ProcessStartInfo(python) { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in (string[])["-B", Path.Combine(root, "workers", "report_xlsx.py")]) start.ArgumentList.Add(a);
+            using var p = Process.Start(start) ?? throw new InvalidOperationException("process did not start");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            try
+            {
+                var output = new MemoryStream();
+                var copy = p.StandardOutput.BaseStream.CopyToAsync(output, timeout.Token);
+                var error = p.StandardError.ReadToEndAsync(timeout.Token);
+                await JsonSerializer.SerializeAsync(p.StandardInput.BaseStream,
+                    new { title = data.Title, sheets = data.Sheets.Select(s => new { name = s.Name, rows = s.Rows }) }, cancellationToken: timeout.Token);
+                p.StandardInput.Close();
+                await copy;
+                var err = await error;
+                await p.WaitForExitAsync(timeout.Token);
+                if (p.ExitCode == 0 && output.Length > 0) return output.ToArray();
+                why = err.Split('\n', 2)[0].Trim() is { Length: > 0 } line ? line : $"exit code {p.ExitCode}";
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                p.Kill(true);
+                why = "took longer than 60 s";
+            }
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            why = e.GetType().Name;
+        }
+        var sheets = data.Sheets.Select(s => s.Name == "Overview" ? (s.Name, (IReadOnlyList<string[]>)[.. s.Rows, ["", ""], ["Note", $"Charts unavailable: {why}"]]) : s).ToList();
+        return Xlsx.Build(sheets);
     }
 
     static string CatsNow(AppState state, string imei) => string.Join("; ", (state.Categories.GetValueOrDefault(imei)?.Values ?? Enumerable.Empty<CategoryPeriod>())

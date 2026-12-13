@@ -119,6 +119,16 @@ static class ReportTests
         T.Equal(8, R(g, "_categories_now").Data.Count, "categories now");
         T.Equal("No data,3", string.Join(",", R(g, "_top_reasons").Data[0]), "top reason");
 
+        // Python missing or failing: the plain workbook still downloads, with a note on the Overview.
+        var fb = await Reports.RenderAsync(g, "no-such-python.exe", AppContext.BaseDirectory, default);
+        T.True(Sheet(fb, 1).Any(r => r.Length > 1 && r[0] == "Note" && r[1].StartsWith("Charts unavailable:", StringComparison.Ordinal)), "fallback note");
+        T.Equal("1", Cell(fb, 1, "Devices monitored"), "fallback keeps the data");
+        var repo = AppContext.BaseDirectory;
+        while (repo is not null && !File.Exists(Path.Combine(repo, "workers", "report_xlsx.py"))) repo = Path.GetDirectoryName(repo);
+        var styled = await Reports.RenderAsync(g, "python", repo!, default);
+        using (var sz = new ZipArchive(new MemoryStream(styled)))
+            T.True(sz.Entries.Count(e => e.FullName.StartsWith("xl/charts/chart", StringComparison.Ordinal)) == 4, "styled report has 4 charts");
+
         // ZIP.
         var dir = Path.Combine(Path.GetTempPath(), "apmia-rep-" + Guid.NewGuid().ToString("N"));
         try

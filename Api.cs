@@ -311,7 +311,8 @@ public static partial class Api
             var range = await WithFindings(await journal.ReadEventsAsync(from, to, ct), journal, snapshot.Settings, ct);
             var history = await journal.ReadEventsAsync(from.AddDays(-30), today, ct);
             var catChanges = await journal.ReadCategoryChangesAsync(from, to, ct);
-            return Results.File(Reports.Summary(range, history, snapshot, from, to, today, catChanges),
+            var data = Reports.SummaryData(range, history, snapshot, from, to, today, catChanges);
+            return Results.File(await Reports.RenderAsync(data, options.PythonExecutable, env.ContentRootPath, ct),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-summary_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
         });
 
