@@ -1,9 +1,24 @@
 APM Inactive Automation for Windows (64-bit)
 
+FIRST RUN ON A NEW COMPUTER
+1. Windows may show "Windows protected your PC" when setup starts: the setup file is not code-signed.
+   Click "More info", then "Run anyway".
+2. Open APM Inactive Automation and import the IMEI list (Devices).
+3. Save the APM Connect credentials (Settings).
+4. Log in to TN in the worker Chrome window and type the CAPTCHA yourself.
+5. Press Start on the Live monitor page.
+
+TN LOGIN: give each computer its own TN login. Computers that share one TN login can log each other
+out, so monitoring stops on one of them.
+
+INCLUDED PROGRAMS: setup installs Google Chrome and Microsoft WebView2 only if this computer does
+not have them already. Both keep updating themselves and stay installed if this app is uninstalled
+(other programs may use them).
+
 Start it from the Start menu or the desktop shortcut (APM-IA.exe). The shell starts the
 background supervisor (Start-Supervisor.ps1, hidden) if it is not already running, and shows
 the dashboard at http://127.0.0.1:5188 on this computer. The application includes its own
-.NET and Python runtimes. TN checks need Google Chrome and a network connection; the TN
+.NET and Python runtimes. TN checks need Google Chrome (installed by setup if missing) and a network connection; the TN
 login (including CAPTCHA) is completed by the operator. APM Connect checks use the API with
 the operator's saved credentials.
 

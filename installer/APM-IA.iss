@@ -1,14 +1,20 @@
-#ifndef PayloadDir
+﻿#ifndef PayloadDir
   #error PayloadDir must point to the prepared installation payload.
 #endif
 #ifndef OutputDir
   #error OutputDir must point to the installer output folder.
 #endif
+#ifndef ChromeMsi
+  #error ChromeMsi must point to Google's signed Chrome Enterprise MSI (build.ps1 checks the signature).
+#endif
+#ifndef WebView2Exe
+  #error WebView2Exe must point to Microsoft's signed WebView2 standalone installer (build.ps1 checks the signature).
+#endif
 
 [Setup]
 AppId={{9C66D39C-AAEA-4E6C-BD69-B1FC65576B64}
 AppName=APM Inactive Automation
-AppVersion=1.0.0
+AppVersion=1.1.0
 AppPublisher=APM
 DefaultDirName={autopf}\APM Inactive Automation
 DefaultGroupName=APM Inactive Automation
@@ -36,6 +42,9 @@ Name: "{app}\data"; Permissions: users-modify
 
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Prerequisites: never copied to {app}; extracted to {tmp} only if the PC lacks them (see InstallPrereqs).
+Source: "{#ChromeMsi}"; DestName: "chrome-enterprise.msi"; Flags: dontcopy
+Source: "{#WebView2Exe}"; DestName: "webview2-setup.exe"; Flags: dontcopy
 
 [Icons]
 ; The desktop shell starts Start-Supervisor.ps1 hidden when no server answers, so one shortcut does both.
@@ -56,8 +65,59 @@ begin
   Result := ExpandConstant('{userstartup}\APM Inactive Automation.cmd');
 end;
 
+// Same three places workers/launch_login_browser.py looks for chrome.exe.
+function ChromeInstalled: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{commonpf64}\Google\Chrome\Application\chrome.exe'))
+    or FileExists(ExpandConstant('{commonpf32}\Google\Chrome\Application\chrome.exe'))
+    or FileExists(ExpandConstant('{localappdata}\Google\Chrome\Application\chrome.exe'));
+end;
+
+// WebView2 registers a version ("pv") under EdgeUpdate; an uninstall can leave pv = 0.0.0.0 behind.
+function WebView2Version(Root: Integer; const Key: String): Boolean;
+var V: String;
+begin
+  Result := RegQueryStringValue(Root, Key, 'pv', V) and (V <> '') and (V <> '0.0.0.0');
+end;
+
+function WebView2Installed: Boolean;
+var Key: String;
+begin
+  Key := 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  Result := WebView2Version(HKLM32, Key) or WebView2Version(HKLM64, Key) or WebView2Version(HKCU, Key);
+end;
+
+// Installs what is missing. A failure never aborts setup: one message says what failed; the app itself
+// reports "Google Chrome was not found" if Chrome is still missing.
+procedure InstallPrereqs;
+var ResultCode: Integer; Failed: String;
+begin
+  Failed := '';
+  if not ChromeInstalled then
+  begin
+    WizardForm.StatusLabel.Caption := 'Installing Google Chrome...';
+    ExtractTemporaryFile('chrome-enterprise.msi');
+    if not Exec(ExpandConstant('{sys}\msiexec.exe'), '/i "' + ExpandConstant('{tmp}\chrome-enterprise.msi') + '" /qn /norestart',
+                '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or ((ResultCode <> 0) and (ResultCode <> 3010)) then
+      Failed := Failed + #13#10 + 'Google Chrome (code ' + IntToStr(ResultCode) + ')';
+  end;
+  if not WebView2Installed then
+  begin
+    WizardForm.StatusLabel.Caption := 'Installing Microsoft WebView2...';
+    ExtractTemporaryFile('webview2-setup.exe');
+    if not Exec(ExpandConstant('{tmp}\webview2-setup.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+       or (ResultCode <> 0) then
+      Failed := Failed + #13#10 + 'Microsoft WebView2 (code ' + IntToStr(ResultCode) + ')';
+  end;
+  if (Failed <> '') and not WizardSilent then
+    MsgBox('These required programs could not be installed:' + Failed + #13#10#13#10 +
+      'APM Inactive Automation is installed, but needs them. Install them manually (Google Chrome from google.com/chrome, ' +
+      'WebView2 from Microsoft), or run this setup again.', mbError, MB_OK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then InstallPrereqs;
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('startup') then
     SaveStringToFile(StartupCmd, 'start "" "' + ExpandConstant('{app}\Start.cmd') + '"' + #13#10, False);
 end;
