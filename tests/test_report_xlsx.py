@@ -14,7 +14,7 @@ def sample(empty=False):
     def rows(header, *data): return [header] + ([] if empty else [list(r) for r in data])
     return {"title": "APM Inactive Automation report, 13 Dec 2026", "sheets": [
         {"name": "Overview", "rows": [["Overview", "Value"], ["Period", "13 Dec 2026"], ["Devices monitored", "2"]]},
-        {"name": "Devices", "rows": rows(["IMEI", "Vehicle", "TN now", "APM now", "Times offline TN", "Main power (V)"], [A, "", "Inactive", "Active", "3", "12.6"], [B, "", "Active", "Active", "0", ""])},
+        {"name": "Devices", "rows": rows(["IMEI", "Vehicle", "TN now", "APM now", "Times offline TN", "Main power (V)", "TN last data date", "TN last data time (IST)"], [A, "", "Inactive", "Active", "3", "12.6", "12-10-2026", "12:24:32"], [B, "", "Active", "Active", "0", "", "", ""])},
         {"name": "Category summary", "rows": [["Code", "Devices now"]] + [[c, "0"] for c in CODES]},
         {"name": "Category changes", "rows": rows(["Time (IST)", "IMEI", "Vehicle", "Why"], ["13 Dec 2026 10:00", A, "", "=1+1"], ["13 Dec 2026 11:00", A, "", "-80 dBm"], ["13 Dec 2026 09:00", B, "", "x"])},
         {"name": "Offline events", "rows": rows(["Time detected (IST)", "IMEI", "Vehicle"], ["13 Dec 2026 10:00", A, ""])},
@@ -41,6 +41,10 @@ imei = ch.cell(2, hdr.index("IMEI") + 1)
 assert imei.value == int(A) and imei.number_format == "0", "IMEI is a whole number shown in full (no 'number stored as text' warning)"
 t = ch.cell(2, 1)
 assert t.value == datetime.datetime(2026, 12, 13, 10, 0) and t.number_format == "dd mmm yyyy hh:mm", "times are real dates"
+_dv = wb["Devices"]; _h = [c.value for c in _dv[1]]
+_d, _tm = _dv.cell(2, _h.index("TN last data date") + 1), _dv.cell(2, _h.index("TN last data time (IST)") + 1)
+assert _d.value == datetime.datetime(2026, 10, 12) and _d.number_format == "dd-mm-yyyy", ("separate date column is a real date", _d.value, _d.number_format)
+assert _tm.value == datetime.time(12, 24, 32) and _tm.number_format == "hh:mm:ss", ("separate time column is a real time", _tm.value, _tm.number_format)
 assert wb["Devices"].cell(2, 4).value == 3 and wb["Devices"].cell(2, 5).value == 12.6, "counts and volts are numbers"
 assert ch.cell(2, why).alignment.wrap_text and ch.cell(2, why).alignment.vertical == "top", "long text wraps, rows align at the top"
 assert ch.cell(2, why).value == "=1+1" and ch.cell(2, why).data_type == "s", "formula-looking text stays text"

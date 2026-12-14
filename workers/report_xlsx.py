@@ -28,6 +28,8 @@ CENTER = Alignment(horizontal="center", vertical="top")  # numbers and times: ce
 INT = re.compile(r"^\d{1,15}$")  # 15 digits (an IMEI) is still exact in Excel
 DEC = re.compile(r"^-?\d{1,9}\.\d+$")
 WHEN = re.compile(r"^\d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d$")  # the server's "13 Dec 2026 18:11" (IST)
+DAY = re.compile(r"^\d\d-\d\d-\d{4}$")    # separate date column: "12-10-2026"
+CLOCK = re.compile(r"^\d\d:\d\d:\d\d$")  # separate time column: "12:24:32" (chart labels "10:00" have no seconds)
 
 
 def _typed(value):
@@ -38,6 +40,10 @@ def _typed(value):
         return float(value), "0.0#"
     if WHEN.match(value):
         return datetime.datetime.strptime(value, "%d %b %Y %H:%M"), "dd mmm yyyy hh:mm"
+    if DAY.match(value):
+        return datetime.datetime.strptime(value, "%d-%m-%Y"), "dd-mm-yyyy"
+    if CLOCK.match(value):
+        return datetime.datetime.strptime(value, "%H:%M:%S").time(), "hh:mm:ss"
     return value, None
 
 

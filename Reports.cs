@@ -150,7 +150,7 @@ public static class Reports
         }
 
         // One row per device.
-        var devRows = new List<string[]> { new[] { "IMEI", "Vehicle", "TN now", "TN last data (as shown on TN)", "APM now", "APM last data (IST)", "Times offline TN", "Times offline APM", "Offline time in period", "Latest reason", "Final categories", "Category changes" } };
+        var devRows = new List<string[]> { new[] { "IMEI", "Vehicle", "TN now", "TN last data date", "TN last data time (IST)", "APM now", "APM last data date", "APM last data time (IST)", "Times offline TN", "Times offline APM", "Offline time in period", "Latest reason", "Final categories", "Category changes" } };
         foreach (var d in state.Devices.OrderBy(d => d.Imei, StringComparer.Ordinal))
         {
             var mine = rangeBy[d.Imei].ToList();
@@ -170,10 +170,10 @@ public static class Reports
                 }
             }
             var ds = state.Status.GetValueOrDefault(d.Imei);
-            // TN's own "dd-MM-yy HH:mm:ss" so a row can be matched against TN's Vehicle Location pop-up as is.
-            devRows.Add([d.Imei, d.Vehicle, ds?.Tn.Confirmed.ToString() ?? "",
-                ds?.Tn.LastDataAt is { } tnAt ? tnAt.ToOffset(Ist).ToString("dd-MM-yy HH:mm:ss", CultureInfo.InvariantCulture) : "",
-                ds?.Apm.Confirmed.ToString() ?? "", ds?.Apm.LastDataAt is { } apmAt ? Time(apmAt) : "",
+            // Date and time in separate columns, IST to the second, so a row can be matched against TN's pop-up.
+            static string Part(DateTimeOffset? t, string f) => t is { } v ? v.ToOffset(Ist).ToString(f, CultureInfo.InvariantCulture) : "";
+            devRows.Add([d.Imei, d.Vehicle, ds?.Tn.Confirmed.ToString() ?? "", Part(ds?.Tn.LastDataAt, "dd-MM-yyyy"), Part(ds?.Tn.LastDataAt, "HH:mm:ss"),
+                ds?.Apm.Confirmed.ToString() ?? "", Part(ds?.Apm.LastDataAt, "dd-MM-yyyy"), Part(ds?.Apm.LastDataAt, "HH:mm:ss"),
                 N(mine.Count(e => e.Server == Server.Tn && e.Direction == Status.Inactive)), N(mine.Count(e => e.Server == Server.Apm && e.Direction == Status.Inactive)),
                 offTime > TimeSpan.Zero ? Span(offTime) : "", mine.OrderBy(e => e.DetectedAt).LastOrDefault()?.PrimaryReason ?? "",
                 string.Join("; ", finalSets[d.Imei].Select(c => $"{c} {Categories.Title(c)}")), N(changesBy[d.Imei].Count())]);
