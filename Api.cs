@@ -525,8 +525,7 @@ public static partial class Api
     static object PassInfo(TnPasses passes, AppState s, List<DeviceState> states, DateTimeOffset now)
     {
         var (done, chk) = passes.Update(s.RunningSince ?? now, [.. states.Select(d => d.Tn.LastCheckedAt)], now);
-        var rate = ReadingStats.Shared.Counts(Server.Tn, now.AddMinutes(-15)).Total;
-        return new { done, current = done + 1, @checked = chk, total = states.Count, minutesLeft = TnPasses.MinutesLeft(states.Count - chk, rate, 15) };
+        return new { done, current = done + 1, @checked = chk, total = states.Count, minutesLeft = TnPasses.MinutesLeft(ReadingStats.Shared, states.Count - chk, now) };
     }
 
     internal static IEnumerable<(string Path, bool IsDir, DateOnly Day)> DayEntries(string dataDir)

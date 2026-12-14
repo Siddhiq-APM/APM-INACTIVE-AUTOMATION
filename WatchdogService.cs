@@ -107,6 +107,11 @@ public sealed class ReadingStats
                 .GroupBy(x => x.Error!).OrderByDescending(g => g.Count()).Take(max).Select(g => $"{g.Count()}× {g.Key}").ToList();
     }
 
+    public DateTimeOffset? First(Server server, DateTimeOffset since)
+    {
+        lock (gate) return readings.Where(x => x.Server == server && x.At >= since).Select(x => (DateTimeOffset?)x.At).FirstOrDefault();
+    }
+
     public int TabResets(DateTimeOffset since) { lock (gate) return resets.Count(t => t >= since); }
 }
 

@@ -156,6 +156,14 @@ public sealed class TnPasses
     }
 
     /// <summary>Minutes to check <paramref name="remaining"/> devices at the rate of the last window; 0 = no rate yet.</summary>
-    public static int MinutesLeft(int remaining, int checksInWindow, int windowMinutes) =>
-        checksInWindow == 0 ? 0 : (int)Math.Ceiling(remaining / ((double)checksInWindow / windowMinutes));
+    public static int MinutesLeft(int remaining, int checksInWindow, double windowMinutes) =>
+        checksInWindow == 0 || windowMinutes <= 0 ? 0 : (int)Math.Ceiling(remaining / (checksInWindow / windowMinutes));
+
+    /// <summary>Rate over the last 15 minutes, or over the span the readings actually cover (after a restart).</summary>
+    public static int MinutesLeft(ReadingStats stats, int remaining, DateTimeOffset now)
+    {
+        var since = now.AddMinutes(-15);
+        var first = stats.First(Server.Tn, since);
+        return first is null ? 0 : MinutesLeft(remaining, stats.Counts(Server.Tn, since).Total, Math.Max(1, (now - first.Value).TotalMinutes));
+    }
 }
