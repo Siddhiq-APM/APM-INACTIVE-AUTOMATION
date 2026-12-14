@@ -4,6 +4,7 @@ Attaches to the slot's Chrome over CDP. Logs go to stderr; exactly one JSON
 line (matching C# TnRaw) goes to stdout.
 """
 import asyncio
+import urllib.request
 import json
 import re
 import sys
@@ -38,7 +39,16 @@ def build_result(imei, ok=False, notAuthenticated=False, notFound=False, popup=N
             "alertsText": alertsText, "error": error, "durationSeconds": round(durationSeconds, 2)}
 
 
-async def tn_page(context):
+def listed_tn_tabs(slot: int) -> int:
+    """TN tabs Chrome itself lists for this worker, attachable or not (a hung renderer is missing from Playwright)."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{ia_config.WORKER_PORTS[slot]}/json/list", timeout=3) as r:
+            return sum(1 for t in json.load(r) if t.get("type") == "page" and ia_config.TN_HOST in (t.get("url") or "").lower())
+    except Exception:
+        return 0
+
+
+async def tn_page(context, listed_tn=lambda: 0):
     pages = [p for p in context.pages if ia_config.TN_HOST in (p.url or "").lower()]
     for p in pages:
         try:
@@ -47,7 +57,14 @@ async def tn_page(context):
                 return p
         except Exception:
             continue
-    return pages[0] if pages else await context.new_page()
+    if pages:
+        return pages[0]
+    # Chrome has TN tabs Playwright cannot see: they are hung. Another tab would only add load (they piled up
+    # to 27 per worker); report it so the server replaces the hung tabs instead.
+    hung = listed_tn()
+    if hung:
+        raise RuntimeError(f"frozen tab: Chrome lists {hung} TN tab(s) that cannot be attached")
+    return await context.new_page()
 
 
 async def login_form_visible(page) -> bool:
@@ -131,7 +148,7 @@ async def run(imei: str, slot: int, out: dict) -> None:
             f"http://127.0.0.1:{ia_config.WORKER_PORTS[slot]}", timeout=10000)
         if not browser.contexts:
             raise RuntimeError("Chrome worker has no browser context")
-        page = await tn_page(browser.contexts[0])
+        page = await tn_page(browser.contexts[0], lambda: listed_tn_tabs(slot))
         page.set_default_timeout(35000)
         dialogs = []
 

@@ -41,12 +41,14 @@ public static class Health
     /// <summary>The failure patterns seen in the live trial: TN/APM check error rates, frozen Chrome tabs,
     /// server memory growth, category flip-flopping and TN helpers left behind by a dead server.</summary>
     public static IReadOnlyList<HealthAlert> Usage(int tnTotal, int tnErrors, int apmTotal, int apmErrors, int tabResets15,
-        int memoryMb, int churnPairs, int orphans, DateTimeOffset now)
+        int memoryMb, int churnPairs, int orphans, DateTimeOffset now, bool tnAlerting = false, bool apmAlerting = false)
     {
         var a = new List<HealthAlert>();
-        if (tnTotal >= 20 && tnErrors * 5 > tnTotal)
+        // Raised above 20%, held until 10%: at the threshold the alert flipped on and off every minute.
+        static bool High(int errors, int total, bool alerting) => alerting ? errors * 10 > total : errors * 5 > total;
+        if (tnTotal >= 20 && High(tnErrors, tnTotal, tnAlerting))
             a.Add(new("tn-errors", "high", $"{tnErrors} of {tnTotal} TN checks failed in the last 5 minutes. Check the TN site and the Chrome workers.", now));
-        if (apmTotal >= 5 && apmErrors * 5 > apmTotal)
+        if (apmTotal >= 5 && High(apmErrors, apmTotal, apmAlerting))
             a.Add(new("apm-errors", "high", $"{apmErrors} of {apmTotal} APM checks failed in the last 12 minutes. Check APM Connect and the APM login.", now));
         if (tabResets15 >= 3)
             a.Add(new("tab-resets", "high", $"Chrome tabs froze {tabResets15} times in 15 minutes and were reset.", now));
@@ -171,7 +173,8 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
             var (apmT, apmE) = stats.Counts(Server.Apm, now.AddMinutes(-12));
             using var me = Process.GetCurrentProcess();
             var mem = (int)(me.WorkingSet64 / (1024 * 1024));
-            alerts.AddRange(Health.Usage(tnT, tnE, apmT, apmE, stats.TabResets(now.AddMinutes(-15)), mem, churnPairs, orphans, now));
+            alerts.AddRange(Health.Usage(tnT, tnE, apmT, apmE, stats.TabResets(now.AddMinutes(-15)), mem, churnPairs, orphans, now,
+                current.Any(c => c.Category == "tn-errors"), current.Any(c => c.Category == "apm-errors")));
         }
         var before = current;
         current = alerts;

@@ -82,6 +82,18 @@ for _f in glob.glob(os.path.join(ROOT, "workers", "*.py")):
                         raise AssertionError(f"{os.path.basename(_f)}: {c.get_name()}() uses undefined name {s.get_name()!r}")
             _walk(c)
     _walk(_mod)
+# A hung tab is invisible to Playwright but Chrome still lists it: opening yet another tab each check
+# piled up to 27 TN tabs per worker on a 15-worker laptop (14 Dec). It must be reported as a frozen tab.
+from tn_check import tn_page
+class _Ctx:
+    def __init__(self): self.pages, self.opened = [], 0
+    async def new_page(self): self.opened += 1; return "new"
+_c = _Ctx()
+try:
+    asyncio.run(tn_page(_c, lambda: 3)); raise AssertionError("hung TN tabs must not get a new tab")
+except RuntimeError as e:
+    assert "frozen tab" in str(e) and _c.opened == 0, e
+assert asyncio.run(tn_page(_c, lambda: 0)) == "new" and _c.opened == 1, "no TN tab at all: open one"
 print("PY OK")
 
 # A helper must exit once the server that started it is gone (orphans froze worker tabs on restart).

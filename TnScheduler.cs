@@ -121,7 +121,9 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             {
                 var raw = await runner.CheckAsync(work.Imei, slot, ct);
                 // A frozen TN tab: the port answers but Playwright can never attach. Two in a row -> replace the tab.
-                if (raw.Error?.Contains("connect_over_cdp", StringComparison.Ordinal) == true)
+                // "frozen tab": Chrome lists TN tabs Playwright cannot attach (tn_check no longer stacks new tabs on them).
+                if (raw.Error?.Contains("frozen tab", StringComparison.Ordinal) == true) { attachFails[slot] = 0; await ResetTabAsync(slot, ct); }
+                else if (raw.Error?.Contains("connect_over_cdp", StringComparison.Ordinal) == true)
                 {
                     if (++attachFails[slot] >= 2) { attachFails[slot] = 0; await ResetTabAsync(slot, ct); }
                 }
@@ -146,11 +148,38 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
 
     sealed record CdpTarget(string Id, string Type, string Url);
 
+    /// <summary>False only when the login monitor's status (login_status.json "workers": {"1": true, ...}) says this
+    /// 0-based slot is logged out. Missing or unreadable status keeps the old behaviour (reset allowed).</summary>
+    public static bool TabResetAllowed(string? loginStatusJson, int slot)
+    {
+        if (string.IsNullOrWhiteSpace(loginStatusJson)) return true;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(loginStatusJson);
+            return !(doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("workers", out var w) && w.ValueKind == System.Text.Json.JsonValueKind.Object
+                && w.TryGetProperty((slot + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), out var v)
+                && v.ValueKind == System.Text.Json.JsonValueKind.False);
+        }
+        catch (System.Text.Json.JsonException) { return true; }
+    }
+
     /// <summary>Opens a fresh TN tab in the worker's Chrome and closes the old TN tabs. The browser process (and
     /// with it the TN login cookie) stays, so no CAPTCHA is needed; a frozen renderer goes away with its tab.</summary>
     async Task ResetTabAsync(int slot, CancellationToken ct)
     {
         if (!options.Value.RequireChromeWorkers) return;
+        string? status = null;
+        try { status = await File.ReadAllTextAsync(Path.Combine(store.DirectoryPath, "profiles", "unified_profile", "login_status.json"), ct); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        if (!TabResetAllowed(status, slot))
+        {
+            // Closing this worker's tabs would throw away the login page the operator is typing the CAPTCHA into.
+            // Park the worker instead: it gets no checks until the login monitor sees it logged in again.
+            log.LogWarning("TN worker {Slot} is not responding while logged out; waiting for its TN login instead of replacing the tab.", slot + 1);
+            SessionBroken(slot);
+            return;
+        }
         var origin = $"http://127.0.0.1:{9323 + slot}";
         try
         {

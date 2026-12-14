@@ -14,6 +14,7 @@ public sealed class IssueLog(string dataDir, Func<DateTimeOffset>? clock = null)
     static readonly TimeSpan Throttle = TimeSpan.FromMinutes(10);
     static readonly TimeSpan Ist = TimeSpan.FromMinutes(330);
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
+    static readonly UTF8Encoding NoBom = new(false); // a BOM on line 1 broke plain JSON-lines readers
     readonly object gate = new();
     readonly Dictionary<string, (DateTimeOffset Last, int Suppressed)> seen = [];
     readonly Func<DateTimeOffset> now = clock ?? (() => DateTimeOffset.UtcNow);
@@ -46,7 +47,7 @@ public sealed class IssueLog(string dataDir, Func<DateTimeOffset>? clock = null)
                 if (detail is { Length: > 4000 }) detail = detail[^4000..];
                 System.IO.Directory.CreateDirectory(Directory);
                 var line = JsonSerializer.Serialize(new IssueEntry(at, source, severity, message, detail, repeats), Json) + "\n";
-                File.AppendAllText(Path.Combine(Directory, Day(at) + ".jsonl"), line, Encoding.UTF8);
+                File.AppendAllText(Path.Combine(Directory, Day(at) + ".jsonl"), line, NoBom);
             }
         }
         catch (Exception) { } // disk full, folder locked: the caller's work matters more than this line

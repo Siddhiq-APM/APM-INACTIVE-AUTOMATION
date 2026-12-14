@@ -92,6 +92,18 @@ static class UsageTests
         T.Equal("category-churn", U(churn: 1).Single().Category, "churn");
         T.Equal("orphans", U(orphans: 2).Single().Category, "orphans");
 
+        // Once raised, an error-rate alert stays until the rate falls to 10% (it flipped every minute at 20-21%).
+        T.Equal("tn-errors", Health.Usage(100, 15, 50, 0, 0, 200, 0, 0, Now, tnAlerting: true).Single().Category, "TN alert held at 15%");
+        T.Equal(0, Health.Usage(100, 10, 50, 0, 0, 200, 0, 0, Now, tnAlerting: true).Count, "TN alert cleared at 10%");
+        T.Equal("apm-errors", Health.Usage(100, 0, 50, 6, 0, 200, 0, 0, Now, apmAlerting: true).Single().Category, "APM alert held at 12%");
+
+        // A tab is never replaced on a worker that is logged out: that closed the page where the CAPTCHA was being typed.
+        T.False(TnScheduler.TabResetAllowed("""{"workers":{"1":true,"2":false}}""", 1), "logged-out worker keeps its tab");
+        T.True(TnScheduler.TabResetAllowed("""{"workers":{"1":true,"2":false}}""", 0), "logged-in worker may be reset");
+        T.True(TnScheduler.TabResetAllowed("""{"workers":{"1":true}}""", 5), "unknown worker may be reset");
+        T.True(TnScheduler.TabResetAllowed(null, 0), "no login status file: old behaviour");
+        T.True(TnScheduler.TabResetAllowed("not json", 0), "unreadable status: old behaviour");
+
         var s = new ReadingStats();
         s.Add(Now.AddMinutes(-6), Server.Tn, true);
         s.Add(Now.AddMinutes(-4), Server.Tn, true);
