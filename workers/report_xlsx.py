@@ -19,6 +19,10 @@ HEADER_FILL = PatternFill("solid", fgColor="1F4E79")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
 RED = PatternFill("solid", fgColor="F8D7DA")
 GREEN = PatternFill("solid", fgColor="D4EDDA")
+AMBER = PatternFill("solid", fgColor="FFF3CD")
+# The dashboard's causes, coloured the same way: a server not receiving is amber, the device itself red.
+CAUSE_FILL = {"TN not receiving": AMBER, "APM not receiving": AMBER, "No data anywhere": RED, "Power cut": RED,
+              "Weak signal": AMBER, "No GPS": AMBER, "Battery low": AMBER, "Online": GREEN, "None (cleared)": GREEN}
 TOP_LINE = Border(top=Side(style="thin", color="808080"))
 WRAP = Alignment(wrap_text=True, vertical="top")
 TOP_WRAP = WRAP
@@ -72,7 +76,7 @@ def _status_fill(value):
         return RED
     if value == "Active":
         return GREEN
-    return None
+    return CAUSE_FILL.get(value)
 
 
 def _widths(ws, rows):
@@ -87,6 +91,8 @@ def _table(ws, rows):
     imei = rows[0].index("IMEI") if rows and "IMEI" in rows[0] else None
     if imei is not None and len({r[imei] for r in rows[1:]}) == len(rows) - 1:
         imei = None  # one row per IMEI: a line under every row is just noise
+    if rows and "Category now" in rows[0]:
+        imei = rows[0].index("Category now")  # categorized devices: a line between category groups instead
     for r, row in enumerate(rows):
         if r == 0:
             ws.append([_cell(ws, v, HEADER_FILL, HEADER_FONT, align=WRAP) for v in row])

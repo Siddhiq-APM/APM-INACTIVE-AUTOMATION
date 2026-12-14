@@ -117,6 +117,44 @@ static class ReportTests
         T.Equal("12-10-2026|12:24:32", sd[3] + "|" + sd[4], "TN date and time, separate (TN pop-up: 12-10-26 12:24:32)");
         T.Equal("14-12-2026|18:30:05", sd[6] + "|" + sd[7], "APM date and time, separate");
 
+        // Categorized devices (category report): the dashboard table as reference, one row per device that has or had a
+        // category, with its starting category, every change and the category it has now (14 Dec request).
+        var na = new AppState { Devices = [new Device("861850061719585", "TN09", default), new Device("861850061510000", "", default), new Device("861329084271502", "", default)] };
+        na.Status["861850061719585"] = DeviceState.New("861850061719585") with
+        {
+            Tn = ServerState.New() with { Confirmed = Status.Inactive, LastDataAt = At(14, 11, 8) },
+            Apm = ServerState.New() with { Confirmed = Status.Active, LastDataAt = new DateTimeOffset(2026, 12, 14, 19, 2, 15, Ist) },
+        };
+        na.Status["861850061510000"] = DeviceState.New("861850061510000") with { Tn = ServerState.New() with { Confirmed = Status.Inactive, LastDataAt = At(14, 11, 7) } };
+        na.Status["861329084271502"] = DeviceState.New("861329084271502") with { Tn = ServerState.New() with { Confirmed = Status.Active, LastDataAt = At(14, 19, 0) } };
+        na.Info["861850061719585"] = new DeviceInfo(new DateTimeOffset(2026, 12, 14, 19, 2, 15, Ist), 27, 12.6, 0, null, null, GpsFix: true);
+        na.Categories["861850061719585"] = new() { ["A1"] = new("A1", At(14, 17, 40), "APM live") };
+        var naChanges = new List<CategoryChange>
+        {
+            new("861850061719585", "B4", "Started", At(14, 17, 26), At(14, 17, 26), "no APM packets yet"),
+            new("861850061719585", "B4", "Cleared", At(14, 17, 40), At(14, 17, 26), "No longer met"),
+            new("861850061719585", "A1", "Started", At(14, 17, 40), At(14, 17, 40), "APM live"),
+            new("861329084271502", "B1", "Started", At(14, 9, 0), At(14, 9, 0), "Main 0 V"),
+            new("861329084271502", "B1", "Cleared", At(14, 10, 30), At(14, 9, 0), "No longer met"),
+        };
+        var nad = Reports.SummaryData([], [], na, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), naChanges, At(14, 19, 5));
+        var nt = R(Reports.CategoryData(nad), "Categorized devices");
+        T.Equal("IMEI,Vehicle,Category now,Category now since (IST),Starting category,Starting category since (IST),Category changes,Category history,Cause,Down since (IST),Down for,TN status,TN last data date,TN last data time (IST),APM status,APM last data date,APM last data time (IST),Main power (V),CSQ,GPS,Internal battery (V)",
+            string.Join(",", nt.Header), "categorized device columns");
+        T.Equal("861850061719585|861329084271502", string.Join("|", nt.Data.Select(r => r[0])), "devices with a category now first, then cleared ones; never-categorized left out");
+        var r0 = nt.Data[0];
+        T.Equal("A1 APM live, TN not live|14 Dec 2026 17:40", r0[2] + "|" + r0[3], "category now");
+        T.Equal("B4 No data / logs on APM|14 Dec 2026 17:26|3", r0[4] + "|" + r0[5] + "|" + r0[6], "starting category and number of changes");
+        T.Equal("14 Dec 17:26  Started B4 No data / logs on APM (no APM packets yet)\n14 Dec 17:40  Cleared B4 No data / logs on APM (No longer met)\n14 Dec 17:40  Started A1 APM live, TN not live (APM live)", r0[7], "history, oldest first, with why");
+        T.Equal("TN not receiving|14 Dec 2026 11:08|7h 57m", r0[8] + "|" + r0[9] + "|" + r0[10], "dashboard cause and down time");
+        T.Equal("Inactive|14-12-2026|11:08:00|Active|14-12-2026|19:02:15", string.Join("|", r0[11..17]), "TN and APM status with separate date and time");
+        T.Equal("12.6|27|Fixed|0", string.Join("|", r0[17..21]), "latest APM packet");
+        var r1 = nt.Data[1];
+        T.Equal("None (cleared)|B1 Main power disconnected|2|Online||", r1[2] + "|" + r1[4] + "|" + r1[6] + "|" + r1[8] + "|" + r1[9] + "|" + r1[10], "cleared device: nothing now, online, not down");
+        T.False(nad.Sheets.Any(x => x.Name == "Categorized devices"), "category report only");
+        T.False(Reports.CategoryData(Reports.SummaryData([], [], na, new DateOnly(2026, 12, 13), new DateOnly(2026, 12, 13), new DateOnly(2026, 12, 14), naChanges, At(14, 19, 5))).Sheets.Any(x => x.Name == "Categorized devices"),
+            "live columns: only in a report that ends today");
+
         // Category summary: A1-B6.
         var cs = R(gc, "Category summary");
         T.Equal("Code,Category,Rule,Devices now,Started in period,Cleared in period,Median duration,Longest duration,IMEIs now", string.Join(",", cs.Header), "summary columns");

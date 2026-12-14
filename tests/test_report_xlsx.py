@@ -6,7 +6,7 @@ import openpyxl
 import report_xlsx
 
 A, B = "861329084271502", "861329084271503"
-VISIBLE = ["Overview", "Devices", "Category summary", "Category changes", "Offline events", "Online events", "Currently offline"]
+VISIBLE = ["Overview", "Devices", "Category summary", "Category changes", "Offline events", "Online events", "Currently offline", "Categorized devices"]
 HIDDEN = ["_events_by_time", "_categories_now", "_category_starts", "_top_reasons"]
 CODES = ["A1", "A2", "B1", "B2", "B3", "B4", "B5", "B6"]
 
@@ -20,6 +20,7 @@ def sample(empty=False):
         {"name": "Offline events", "rows": rows(["Time detected (IST)", "IMEI", "Vehicle"], ["13 Dec 2026 10:00", A, ""])},
         {"name": "Online events", "rows": rows(["Time detected (IST)", "IMEI", "Vehicle"])},
         {"name": "Currently offline", "rows": rows(["IMEI", "Vehicle", "Server"], [A, "", "TN"])},
+        {"name": "Categorized devices", "rows": rows(["IMEI", "Category now", "Cause"], [A, "A1 APM live, TN not live", "TN not receiving"], [B, "A1 APM live, TN not live", "No data anywhere"], ["861329081155377", "B4 No data / logs on APM", "Online"])},
         {"name": "_events_by_time", "rows": [["Time", "TN offline", "APM offline", "TN online", "APM online"]] + [[f"{h:02}:00", "1" if h == 10 and not empty else "0", "0", "0", "0"] for h in range(24)]},
         {"name": "_categories_now", "rows": [["Code", "Devices"]] + [[c, "0"] for c in CODES]},
         {"name": "_category_starts", "rows": [["Time"] + CODES] + [[f"{h:02}:00"] + ["0"] * 8 for h in range(24)]},
@@ -41,6 +42,10 @@ imei = ch.cell(2, hdr.index("IMEI") + 1)
 assert imei.value == int(A) and imei.number_format == "0", "IMEI is a whole number shown in full (no 'number stored as text' warning)"
 t = ch.cell(2, 1)
 assert t.value == datetime.datetime(2026, 12, 13, 10, 0) and t.number_format == "dd mmm yyyy hh:mm", "times are real dates"
+_cd = wb["Categorized devices"]
+assert _cd.cell(2, 3).fill.fgColor.rgb.endswith("FFF3CD"), "TN not receiving: amber"
+assert _cd.cell(3, 3).fill.fgColor.rgb.endswith("F8D7DA") and _cd.cell(4, 3).fill.fgColor.rgb.endswith("D4EDDA"), "no data red, online green"
+assert _cd.cell(4, 1).border.top.style == "thin" and _cd.cell(3, 1).border.top.style is None, "a line between category groups only"
 _dv = wb["Devices"]; _h = [c.value for c in _dv[1]]
 _d, _tm = _dv.cell(2, _h.index("TN last data date") + 1), _dv.cell(2, _h.index("TN last data time (IST)") + 1)
 assert _d.value == datetime.datetime(2026, 10, 12) and _d.number_format == "dd-mm-yyyy", ("separate date column is a real date", _d.value, _d.number_format)

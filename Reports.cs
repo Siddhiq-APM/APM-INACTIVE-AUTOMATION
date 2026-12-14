@@ -7,7 +7,8 @@ using System.Text.Json;
 namespace ApmIa;
 
 /// <summary>Summary workbook and logs ZIP. All times are shown in IST.</summary>
-public sealed record ReportData(IReadOnlyList<(string Name, IReadOnlyList<string[]> Rows)> Sheets, string Title);
+/// <param name="Categorized">The category report's "Categorized devices" sheet; only for a period that ends today (live columns).</param>
+public sealed record ReportData(IReadOnlyList<(string Name, IReadOnlyList<string[]> Rows)> Sheets, string Title, IReadOnlyList<string[]>? Categorized = null);
 
 public static class Reports
 {
@@ -212,7 +213,56 @@ public static class Reports
         var reportTitle = $"APM Inactive Automation report, {(from == to ? Day(from) : $"{Day(from)} to {Day(to)}")}";
         return new([("Overview", summary), ("Devices", devRows), ("Category summary", sumRows), ("Category changes", catRows),
             ("Offline events", offRows), ("Online events", onRows), ("Currently offline", curRows),
-            ("_events_by_time", timeRows), ("_categories_now", nowRows), ("_category_starts", startRows), ("_top_reasons", reasonRows)], reportTitle);
+            ("_events_by_time", timeRows), ("_categories_now", nowRows), ("_category_starts", startRows), ("_top_reasons", reasonRows)], reportTitle,
+            to == todayIst ? CategorizedRows(state, changesBy, at) : null);
+    }
+
+    /// <summary>The dashboard's table as the category report's main sheet: every device that has a category now or had one
+    /// in the period, its starting category, each change (oldest first, with why) and its category now, plus cause, down
+    /// time, TN/APM status with separate date and time and the latest APM packet. Live state, so only for today.</summary>
+    static List<string[]> CategorizedRows(AppState state, ILookup<string, CategoryChange> changesBy, DateTimeOffset at)
+    {
+        static string Part(DateTimeOffset? t, string f) => t is { } v ? v.ToOffset(Ist).ToString(f, CultureInfo.InvariantCulture) : "";
+        static string Name(string code) => $"{code} {Categories.Title(code)}";
+        string[] causeLabel(string key) => [key switch
+        {
+            "tn-server" => "TN not receiving", "apm-server" => "APM not receiving", "power" => "Power cut", "signal" => "Weak signal",
+            "gps" => "No GPS", "battery" => "Battery low", _ => "No data anywhere",
+        }];
+        var rows = new List<(int Order, string Code, DateTimeOffset? Since, string[] Row)>();
+        foreach (var d in state.Devices)
+        {
+            var open = (state.Categories.GetValueOrDefault(d.Imei) ?? []).Values.OrderBy(p => p.Code, StringComparer.Ordinal).ToList();
+            var hist = changesBy[d.Imei].OrderBy(c => c.At).ToList();
+            if (open.Count == 0 && hist.Count == 0) continue;
+            var st = state.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
+            var info = state.Info.GetValueOrDefault(d.Imei);
+            var cause = Api.Cause(st, info, state.Settings);
+            var since = new[] { st.Tn.Confirmed == Status.Inactive ? st.Tn.LastDataAt ?? st.Tn.Since : null,
+                st.Apm.Confirmed == Status.Inactive ? st.Apm.LastDataAt ?? st.Apm.Since : null }.Where(t => t is not null).Min();
+            var first = hist.FirstOrDefault(c => c.Change == "Started");
+            string? V(double? v) => v?.ToString("0.#", CultureInfo.InvariantCulture);
+            rows.Add((open.Count > 0 ? 0 : 1, open.FirstOrDefault()?.Code ?? "", since, [
+                d.Imei, d.Vehicle,
+                open.Count > 0 ? string.Join("\n", open.Select(p => Name(p.Code))) : "None (cleared)",
+                open.Count > 0 ? Time(open.Min(p => p.Since)) : "",
+                first is null ? (open.Count > 0 ? Name(open[0].Code) : "") : Name(first.Code),
+                first is null ? (open.Count > 0 ? Time(open[0].Since) : "") : Time(first.At),
+                hist.Count > 0 ? N(hist.Count) : "",
+                string.Join("\n", hist.Select(c => $"{c.At.ToOffset(Ist).ToString("dd MMM HH:mm", CultureInfo.InvariantCulture)}  {c.Change} {Name(c.Code)} ({c.Evidence})")),
+                cause is { } c0 ? causeLabel(c0.Key)[0] : "Online",
+                since is { } s0 ? Time(s0) : "", since is { } s1 ? Span(at - s1) : "",
+                st.Tn.Confirmed.ToString(), Part(st.Tn.LastDataAt, "dd-MM-yyyy"), Part(st.Tn.LastDataAt, "HH:mm:ss"),
+                st.Apm.Confirmed.ToString(), Part(st.Apm.LastDataAt, "dd-MM-yyyy"), Part(st.Apm.LastDataAt, "HH:mm:ss"),
+                V(info?.MainVolts) ?? "", info?.Csq?.ToString(CultureInfo.InvariantCulture) ?? "",
+                info?.GpsFix is { } g ? (g ? "Fixed" : "No fix") : "", V(info?.BatteryVolts) ?? "",
+            ]));
+        }
+        var header = new[] { "IMEI", "Vehicle", "Category now", "Category now since (IST)", "Starting category", "Starting category since (IST)",
+            "Category changes", "Category history", "Cause", "Down since (IST)", "Down for", "TN status", "TN last data date", "TN last data time (IST)",
+            "APM status", "APM last data date", "APM last data time (IST)", "Main power (V)", "CSQ", "GPS", "Internal battery (V)" };
+        // Grouped by category now (A1..B6, cleared last), longest down first inside each.
+        return [header, .. rows.OrderBy(r => r.Order).ThenBy(r => r.Code, StringComparer.Ordinal).ThenBy(r => r.Since ?? DateTimeOffset.MaxValue).ThenBy(r => r.Row[0], StringComparer.Ordinal).Select(r => r.Row)];
     }
 
     /// <summary>The separate category report: the category sheets of the summary, with an overview of categories only.</summary>
@@ -234,7 +284,8 @@ public static class Reports
         };
         overview.AddRange(byCategory);
         string[] keep = ["Category summary", "Category changes", "Devices", "_categories_now", "_category_starts"];
-        return new([("Overview", overview), .. keep.Select(k => (k, Rows(k)))],
+        IEnumerable<(string, IReadOnlyList<string[]>)> main = summary.Categorized is { } cd ? [("Categorized devices", cd)] : [];
+        return new([("Overview", overview), .. main, .. keep.Select(k => (k, Rows(k)))],
             summary.Title.Replace("APM Inactive Automation report", "APM Inactive Automation category report", StringComparison.Ordinal));
     }
 
