@@ -34,6 +34,17 @@ WantedBy=multi-user.target
 Then `systemctl daemon-reload && systemctl enable --now apm-ia-relay`.
 
 ### Windows (`dist/relay/win-x64/apm-ia-relay.exe`)
+**Start with Windows (recommended):** copy `apm-ia-relay.exe` and `Install-RelayTask.ps1` into one folder on the server,
+open PowerShell **as Administrator** in that folder and run:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Install-RelayTask.ps1
+```
+It asks for the key (hidden, twice), opens port 50201 in Windows Firewall and registers the task "APM IA relay",
+which starts at boot as LOCAL SERVICE and restarts if it stops. The key is kept in
+`C:\ProgramData\APM IA Relay\relay.key` (Administrators and the relay only); requests are logged to `relay.log` there.
+Change the key: run it again. Remove everything: add `-Uninstall`.
+
+**Or run it by hand** (stops when the window closes):
 ```powershell
 $env:APM_IA_RELAY_KEY = 'your-secret-key-here'
 .\apm-ia-relay.exe
