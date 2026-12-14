@@ -101,10 +101,21 @@ static class ReportTests
 
         // Devices: one row per device.
         var dv = R(g, "Devices");
-        T.Equal("IMEI,Vehicle,TN now,APM now,Times offline TN,Times offline APM,Offline time in period,Latest reason,Final categories,Category changes", string.Join(",", dv.Header), "device columns");
+        T.Equal("IMEI,Vehicle,TN now,TN last data (as shown on TN),APM now,APM last data (IST),Times offline TN,Times offline APM,Offline time in period,Latest reason,Final categories,Category changes", string.Join(",", dv.Header), "device columns");
         T.Equal(1, dv.Data.Count, "one row per device");
-        T.Equal("1", dv.Data[0][4], "times offline TN");
-        T.Equal("1", dv.Data[0][5], "times offline APM");
+        T.Equal("1", dv.Data[0][6], "times offline TN");
+        T.Equal("1", dv.Data[0][7], "times offline APM");
+        T.Equal("", dv.Data[0][3], "no TN data yet");
+        // Last data on both servers, the TN one exactly as TN's pop-up prints it ("Date & Time : 12-10-26 12:24:32").
+        var seen = State();
+        seen.Status["861329084271502"] = DeviceState.New("861329084271502") with
+        {
+            Tn = ServerState.New() with { Confirmed = Status.Inactive, LastDataAt = new DateTimeOffset(2026, 10, 12, 12, 24, 32, Ist) },
+            Apm = ServerState.New() with { Confirmed = Status.Active, LastDataAt = new DateTimeOffset(2026, 12, 14, 18, 30, 5, Ist) },
+        };
+        var sd = R(Reports.SummaryData(mixed, mixed, seen, new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), now: At(12, 20, 0)), "Devices").Data[0];
+        T.Equal("12-10-26 12:24:32", sd[3], "TN last data in TN's format");
+        T.Equal("14 Dec 2026 18:30", sd[5], "APM last data (IST)");
 
         // Category summary: A1-B6.
         var cs = R(gc, "Category summary");
@@ -147,12 +158,12 @@ static class ReportTests
         var pc = R(past2, "Category changes");
         T.Equal(1, pc.Data.Count, "changes after the period are not listed");
         T.Equal("B6 Long-term offline", pc.Data[0][5], "category cleared after the period was open in it");
-        T.Equal("B6 Long-term offline", R(past2, "Devices").Data[0][8], "final categories at the end of the period");
+        T.Equal("B6 Long-term offline", R(past2, "Devices").Data[0][10], "final categories at the end of the period");
 
         // Review: offline time is clipped to the period and counts devices already offline when it began.
         var longAgo = Ev("9", a, Server.Tn, Status.Inactive, At(11, 22, 0));
         var clip = Reports.SummaryData([], [longAgo], State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), now: At(13, 10, 0));
-        T.Equal("24h 0m", R(clip, "Devices").Data[0][6], "already offline: whole day, not since last data");
+        T.Equal("24h 0m", R(clip, "Devices").Data[0][8], "already offline: whole day, not since last data");
 
         // Review: 31 days x 4,000 devices must not be quadratic (was billions of comparisons).
         var big = new AppState { Devices = [.. Enumerable.Range(0, 4000).Select(i => new Device($"8613290{i:D8}", "", default))] };

@@ -104,6 +104,18 @@ static class UsageTests
         T.True(TnScheduler.TabResetAllowed(null, 0), "no login status file: old behaviour");
         T.True(TnScheduler.TabResetAllowed("not json", 0), "unreadable status: old behaviour");
 
+        // 14 Dec: TN's newest last-seen across all 1650 devices stuck at 11:08 IST while 33 were live on APM.
+        // That is TN not receiving, not 1638 devices going offline: one critical alert says so.
+        var tnStuck = Enumerable.Repeat<DateTimeOffset?>(Now.AddHours(-6), 50).Append(Now.AddHours(-5.9)).Append(null).ToList();
+        var apmLive = Enumerable.Repeat<DateTimeOffset?>(Now.AddMinutes(-3), 33).Append(Now.AddDays(-60)).ToList();
+        var outage = Health.TnOutage(tnStuck, apmLive, 2, Now);
+        T.Equal("tn-outage", outage?.Category, "TN-wide outage raised");
+        T.Equal("critical", outage?.Severity, "outage is critical");
+        T.True(outage!.Message.Contains("51 devices") && outage.Message.Contains("33 devices") && outage.Message.Contains("14 Dec"), outage.Message);
+        T.True(Health.TnOutage(tnStuck.Append(Now.AddMinutes(-30)).ToList(), apmLive, 2, Now) is null, "one device fresh on TN: no outage");
+        T.True(Health.TnOutage(tnStuck, [Now.AddMinutes(-3), Now.AddDays(-1)], 2, Now) is null, "devices not proven alive on APM: no alert");
+        T.True(Health.TnOutage(tnStuck.Take(5).ToList(), apmLive, 2, Now) is null, "too few TN results to judge");
+
         var s = new ReadingStats();
         s.Add(Now.AddMinutes(-6), Server.Tn, "old");
         s.Add(Now.AddMinutes(-4), Server.Tn, "Timeout 30000ms exceeded waiting for IMEI 861329083048075\n  at line 3");

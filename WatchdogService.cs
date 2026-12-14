@@ -38,6 +38,22 @@ public static class Health
         return a;
     }
 
+    /// <summary>TN itself stopped receiving: the newest TN last-seen of every checked device is older than the TN
+    /// cutoff while devices are proven alive on APM. Then "TN inactive" means TN, not the devices (14 Dec: all
+    /// 1650 stuck at 11:08 IST while 33 sent live APM packets).</summary>
+    public static HealthAlert? TnOutage(IReadOnlyList<DateTimeOffset?> tnLastData, IReadOnlyList<DateTimeOffset?> apmLastData,
+        double cutoffHours, DateTimeOffset now)
+    {
+        var cutoff = now.AddHours(-cutoffHours);
+        var tn = tnLastData.Where(t => t is not null).Select(t => t!.Value).ToList();
+        if (tn.Count < 10 || tn.Max() >= cutoff) return null;
+        var apmLive = apmLastData.Count(t => t >= cutoff);
+        if (apmLive < 3) return null;
+        var since = tn.Max().ToOffset(TimeSpan.FromMinutes(330)).ToString("dd MMM, hh:mm tt", CultureInfo.InvariantCulture);
+        return new("tn-outage", "critical", $"TN has received no data from any device since {since} IST ({tn.Count} devices checked), " +
+            $"while {apmLive} devices send live data to APM. The TN server is not receiving data; the devices are not offline.", now);
+    }
+
     /// <summary>The failure patterns seen in the live trial: TN/APM check error rates, frozen Chrome tabs,
     /// server memory growth, category flip-flopping and TN helpers left behind by a dead server.</summary>
     public static IReadOnlyList<HealthAlert> Usage(int tnTotal, int tnErrors, int apmTotal, int apmErrors, int tabResets15,
@@ -191,6 +207,10 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
             var (apmT, apmE) = stats.Counts(Server.Apm, now.AddMinutes(-12));
             using var me = Process.GetCurrentProcess();
             var mem = (int)(me.WorkingSet64 / (1024 * 1024));
+            var snap = store.Read();
+            var states = snap.Devices.Select(d => snap.Status.GetValueOrDefault(d.Imei)).Where(d => d is not null).ToList();
+            if (Health.TnOutage([.. states.Select(d => d!.Tn.LastDataAt)], [.. states.Select(d => d!.Apm.LastDataAt)], snap.Settings.TnCutoffHours, now) is { } outage)
+                alerts.Add(outage);
             alerts.AddRange(Health.Usage(tnT, tnE, apmT, apmE, stats.TabResets(now.AddMinutes(-15)), mem, churnPairs, orphans, now,
                 current.Any(c => c.Category == "tn-errors"), current.Any(c => c.Category == "apm-errors")));
         }
