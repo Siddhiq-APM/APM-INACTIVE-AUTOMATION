@@ -150,6 +150,7 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
     DateTimeOffset nextSlowCheck;
     int churnPairs, orphans;
     DateTimeOffset nextLoginStart, runningSince;
+    int passesDone;
     string lastSignature = "";
 
     public IReadOnlyList<HealthAlert> Current => current;
@@ -173,7 +174,12 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         var running = monitor.Running;
         if (!running) runningSince = default; else if (runningSince == default) runningSince = now;
         if (running && store.Read() is { } st) // keeps counting TN passes while no dashboard is open
-            monitor.Passes.Update(st.RunningSince ?? now, [.. st.Devices.Select(d => st.Status.GetValueOrDefault(d.Imei)?.Tn.LastCheckedAt)], now);
+        {
+            var (done, _) = monitor.Passes.Update(st.RunningSince ?? now, [.. st.Devices.Select(d => st.Status.GetValueOrDefault(d.Imei)?.Tn.LastCheckedAt)], now);
+            // A full TN pass just finished: one loop for the report's device timeline.
+            if (done > passesDone && done > 0) await journal.AppendLoopAsync(CategoryLoop.Of(st, now), ct);
+            passesDone = done;
+        }
         var count = Workers.Count(store.Read().Settings);
         var alive = count;
         var network = false;

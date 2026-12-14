@@ -345,7 +345,8 @@ public static partial class Api
             var range = await WithFindings(await journal.ReadEventsAsync(from, to, ct), journal, snapshot.Settings, ct);
             var history = await journal.ReadEventsAsync(from.AddDays(-30), today, ct);
             var catChanges = await journal.ReadCategoryChangesAsync(from, today, ct); // later clears show what was open at the period's end
-            var data = Reports.SummaryData(range, history, snapshot, from, to, today, catChanges);
+            var loops = await journal.ReadLoopsAsync(from, to, ct); // ponytail: a 31-day report reads ~900 snapshots; summarise if ever slow
+            var data = Reports.SummaryData(range, history, snapshot, from, to, today, catChanges, null, loops);
             if (categoriesOnly) data = Reports.CategoryData(data);
             return Results.File(await Reports.RenderAsync(data, options.PythonExecutable, env.ContentRootPath, ct),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-{(categoriesOnly ? "categories" : "summary")}_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
@@ -530,7 +531,7 @@ public static partial class Api
 
     internal static IEnumerable<(string Path, bool IsDir, DateOnly Day)> DayEntries(string dataDir)
     {
-        foreach (var (folder, dirs) in new[] { ("events", false), ("readings", false), ("categories", false), ("logs", true) })
+        foreach (var (folder, dirs) in new[] { ("events", false), ("readings", false), ("categories", false), ("loops", false), ("logs", true) })
         {
             var root = Path.Combine(dataDir, folder);
             if (!Directory.Exists(root)) continue;

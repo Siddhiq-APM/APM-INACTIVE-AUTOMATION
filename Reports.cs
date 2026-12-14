@@ -7,8 +7,7 @@ using System.Text.Json;
 namespace ApmIa;
 
 /// <summary>Summary workbook and logs ZIP. All times are shown in IST.</summary>
-/// <param name="Categorized">The category report's "Categorized devices" sheet; only for a period that ends today (live columns).</param>
-public sealed record ReportData(IReadOnlyList<(string Name, IReadOnlyList<string[]> Rows)> Sheets, string Title, IReadOnlyList<string[]>? Categorized = null);
+public sealed record ReportData(IReadOnlyList<(string Name, IReadOnlyList<string[]> Rows)> Sheets, string Title);
 
 public static class Reports
 {
@@ -29,7 +28,7 @@ public static class Reports
 
     /// <summary>Every sheet of the summary report, IMEI-keyed sheets grouped by IMEI then time; the "_" sheets feed the charts.</summary>
     public static ReportData SummaryData(IReadOnlyList<MonitorEvent> rangeEvents, IReadOnlyList<MonitorEvent> history,
-        AppState state, DateOnly from, DateOnly to, DateOnly todayIst, IReadOnlyList<CategoryChange>? catChanges = null, DateTimeOffset? now = null)
+        AppState state, DateOnly from, DateOnly to, DateOnly todayIst, IReadOnlyList<CategoryChange>? catChanges = null, DateTimeOffset? now = null, IReadOnlyList<CategoryLoop>? loops = null)
     {
         var at = now ?? DateTimeOffset.UtcNow;
         var periodStart = new DateTimeOffset(from.ToDateTime(TimeOnly.MinValue), Ist);
@@ -67,25 +66,43 @@ public static class Reports
                     offline.Add((last.Imei, vehicles.GetValueOrDefault(last.Imei) ?? last.Vehicle, last.Server, last.LastDataAt, last.PrimaryReason));
         }
 
+        // TN and APM side by side, never merged: each column adds up to the devices uploaded (14 Dec request).
+        var st = state.Devices.Select(d => state.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList();
+        int Count(Func<DeviceState, ServerState> sv, Status x) => st.Count(d => sv(d).Confirmed == x);
+        string Newest(Func<DeviceState, ServerState> sv) => st.Select(d => sv(d).LastDataAt).Max() is { } t ? Time(t) : "";
+        var loopsIn = (loops ?? []).Where(l => l.At >= periodStart && l.At < boundary).OrderBy(l => l.At).ToList();
         var summary = new List<string[]>
         {
-            new[] { "Overview", "Value" },
-            new[] { "Period", from == to ? Day(from) : $"{Day(from)} to {Day(to)}" },
-            new[] { "Devices monitored", N(state.Devices.Count) },
-            new[] { "TN went offline", N(Distinct(Server.Tn, Status.Inactive)) },
-            new[] { "TN came online", N(Distinct(Server.Tn, Status.Active)) },
-            new[] { "APM went offline", N(Distinct(Server.Apm, Status.Inactive)) },
-            new[] { "APM came online", N(Distinct(Server.Apm, Status.Active)) },
-            new[] { "Still offline at end of period (TN)", N(offline.Count(o => o.Server == Server.Tn)) },
-            new[] { "Still offline at end of period (APM)", N(offline.Count(o => o.Server == Server.Apm)) },
+            new[] { "Summary", "TN server", "APM server" },
+            new[] { "Active now", N(Count(d => d.Tn, Status.Active)), N(Count(d => d.Apm, Status.Active)) },
+            new[] { "Inactive now", N(Count(d => d.Tn, Status.Inactive)), N(Count(d => d.Apm, Status.Inactive)) },
+            new[] { "Unknown now", N(Count(d => d.Tn, Status.Unknown)), N(Count(d => d.Apm, Status.Unknown)) },
+            new[] { "Total devices", N(st.Count), N(st.Count) },
+            new[] { "Went offline in period", N(Distinct(Server.Tn, Status.Inactive)), N(Distinct(Server.Apm, Status.Inactive)) },
+            new[] { "Came online in period", N(Distinct(Server.Tn, Status.Active)), N(Distinct(Server.Apm, Status.Active)) },
+            new[] { "Newest data received (IST)", Newest(d => d.Tn), Newest(d => d.Apm) },
+            new[] { "", "", "" },
+            new[] { "Report", "", "" },
+            new[] { "Period", from == to ? Day(from) : $"{Day(from)} to {Day(to)}", "" },
+            new[] { "Devices uploaded", N(state.Devices.Count), "" },
+            new[] { "Full TN passes (loops) in period", N(loopsIn.Count), "" },
+            new[] { "Report taken at (IST)", Time(at), "" },
+            new[] { "", "", "" },
+            new[] { "Category now (counted once, main category)", "Devices", "" },
         };
-        summary.Add(["", ""]);
-        summary.Add(["Devices by category (now)", "Count"]);
-        summary.AddRange(Categories.All.Select(c => new[] { $"{c.Code} {c.Title}", N(state.Devices.Count(d => state.Categories.GetValueOrDefault(d.Imei)?.ContainsKey(c.Code) == true)) }));
-        summary.Add(["", ""]);
-        summary.Add(["Top reasons", "Count"]);
+        var mainNow = state.Devices.Select(d => MainCode(state.Categories.GetValueOrDefault(d.Imei)?.Keys)).ToList();
+        summary.AddRange(Categories.All.Select(c => new[] { $"{c.Code} {c.Title}", N(mainNow.Count(m => m == c.Code)), "" }));
+        summary.Add(["No category", N(mainNow.Count(m => m is null)), ""]);
+        summary.Add(["Total", N(mainNow.Count), ""]);
+        summary.Add(["", "", ""]);
+        summary.Add(["Cause now (as on the dashboard)", "Devices", ""]);
+        var causes = state.Devices.Select(d => CauseLabel(state, d.Imei)).ToList();
+        summary.AddRange(CauseLabels.Select(c => new[] { c, N(causes.Count(x => x == c)), "" }));
+        summary.Add(["Total", N(causes.Count), ""]);
+        summary.Add(["", "", ""]);
+        summary.Add(["Top reasons", "Count", ""]);
         summary.AddRange(rangeEvents.GroupBy(e => e.PrimaryReason).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
-            .Select(g => new[] { g.Key, N(g.Count()) }));
+            .Select(g => new[] { g.Key, N(g.Count()), "" }));
 
         var offRows = new List<string[]> { new[] { "Time detected (IST)", "IMEI", "Vehicle", "Server", "Last data at (IST)", "Last data is estimated", "Likely reason", "Issues found", "Supporting reasons", "Stayed offline for" } };
         foreach (var e in rangeEvents.Where(e => e.Direction == Status.Inactive).OrderBy(e => e.Imei, StringComparer.Ordinal).ThenBy(e => e.DetectedAt))
@@ -211,81 +228,95 @@ public static class Reports
             .Select(g => new[] { g.Key, N(g.Count()) }));
 
         var reportTitle = $"APM Inactive Automation report, {(from == to ? Day(from) : $"{Day(from)} to {Day(to)}")}";
-        return new([("Overview", summary), ("Devices", devRows), ("Category summary", sumRows), ("Category changes", catRows),
+        return new([("Summary", summary), ("Device timeline", TimelineRows(state, changesBy, loopsIn)), ("Devices", devRows), ("Category summary", sumRows), ("Category changes", catRows),
             ("Offline events", offRows), ("Online events", onRows), ("Currently offline", curRows),
-            ("_events_by_time", timeRows), ("_categories_now", nowRows), ("_category_starts", startRows), ("_top_reasons", reasonRows)], reportTitle,
-            to == todayIst ? CategorizedRows(state, changesBy, at) : null);
+            ("_events_by_time", timeRows), ("_categories_now", nowRows), ("_category_starts", startRows), ("_top_reasons", reasonRows)], reportTitle);
     }
 
-    /// <summary>The dashboard's table as the category report's main sheet: every device that has a category now or had one
-    /// in the period, its starting category, each change (oldest first, with why) and its category now, plus cause, down
-    /// time, TN/APM status with separate date and time and the latest APM packet. Live state, so only for today.</summary>
-    static List<string[]> CategorizedRows(AppState state, ILookup<string, CategoryChange> changesBy, DateTimeOffset at)
+    static readonly string[] CauseLabels = ["TN not receiving", "APM not receiving", "Power cut", "Weak signal", "No GPS", "Battery low", "No data anywhere", "No issue now"];
+
+    /// <summary>The dashboard's cause label for a device now.</summary>
+    static string CauseLabel(AppState state, string imei) =>
+        Api.Cause(state.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), state.Info.GetValueOrDefault(imei), state.Settings)?.Key switch
+        {
+            null => "No issue now", "tn-server" => "TN not receiving", "apm-server" => "APM not receiving", "power" => "Power cut",
+            "signal" => "Weak signal", "gps" => "No GPS", "battery" => "Battery low", _ => "No data anywhere",
+        };
+
+    /// <summary>A device counts once, under its main category: the lowest code (A1 before B6).</summary>
+    static string? MainCode(IEnumerable<string>? codes) => codes?.Order(StringComparer.Ordinal).FirstOrDefault();
+    static string CodeList(IEnumerable<string>? codes) => codes?.Order(StringComparer.Ordinal).ToList() is { Count: > 0 } l ? string.Join(" + ", l) : "None";
+
+    /// <summary>One row per device: cause, TN/APM status with separate date and time, starting category and why, then one cell
+    /// per full TN pass (Start / Retained / Updated, with why on Start and Updated), final category, status and APM packet.</summary>
+    static List<string[]> TimelineRows(AppState state, ILookup<string, CategoryChange> changesBy, IReadOnlyList<CategoryLoop> loops)
     {
         static string Part(DateTimeOffset? t, string f) => t is { } v ? v.ToOffset(Ist).ToString(f, CultureInfo.InvariantCulture) : "";
-        static string Name(string code) => $"{code} {Categories.Title(code)}";
-        string[] causeLabel(string key) => [key switch
-        {
-            "tn-server" => "TN not receiving", "apm-server" => "APM not receiving", "power" => "Power cut", "signal" => "Weak signal",
-            "gps" => "No GPS", "battery" => "Battery low", _ => "No data anywhere",
-        }];
-        var rows = new List<(int Order, string Code, DateTimeOffset? Since, string[] Row)>();
+        static string Name(string? code) => code is null ? "None" : $"{code} {Categories.Title(code)}";
+        var header = new List<string> { "IMEI", "Vehicle", "Cause (now)", "TN status", "TN last data date", "TN last data time (IST)",
+            "APM status", "APM last data date", "APM last data time (IST)", "Starting category", "Starting since (IST)", "Why" };
+        header.AddRange(loops.Select((l, i) => $"Loop {i + 1}\n{Part(l.At, "dd-MM-yyyy HH:mm")}"));
+        header.AddRange(["Final category", "Final status", "Last APM packet"]);
+        var rows = new List<(string? Main, string[] Row)>();
         foreach (var d in state.Devices)
         {
-            var open = (state.Categories.GetValueOrDefault(d.Imei) ?? []).Values.OrderBy(p => p.Code, StringComparer.Ordinal).ToList();
-            var hist = changesBy[d.Imei].OrderBy(c => c.At).ToList();
-            if (open.Count == 0 && hist.Count == 0) continue;
             var st = state.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
             var info = state.Info.GetValueOrDefault(d.Imei);
-            var cause = Api.Cause(st, info, state.Settings);
-            var since = new[] { st.Tn.Confirmed == Status.Inactive ? st.Tn.LastDataAt ?? st.Tn.Since : null,
-                st.Apm.Confirmed == Status.Inactive ? st.Apm.LastDataAt ?? st.Apm.Since : null }.Where(t => t is not null).Min();
-            var first = hist.FirstOrDefault(c => c.Change == "Started");
-            string? V(double? v) => v?.ToString("0.#", CultureInfo.InvariantCulture);
-            rows.Add((open.Count > 0 ? 0 : 1, open.FirstOrDefault()?.Code ?? "", since, [
-                d.Imei, d.Vehicle,
-                open.Count > 0 ? string.Join("\n", open.Select(p => Name(p.Code))) : "None (cleared)",
-                open.Count > 0 ? Time(open.Min(p => p.Since)) : "",
-                first is null ? (open.Count > 0 ? Name(open[0].Code) : "") : Name(first.Code),
-                first is null ? (open.Count > 0 ? Time(open[0].Since) : "") : Time(first.At),
-                hist.Count > 0 ? N(hist.Count) : "",
-                string.Join("\n", hist.Select(c => $"{c.At.ToOffset(Ist).ToString("dd MMM HH:mm", CultureInfo.InvariantCulture)}  {c.Change} {Name(c.Code)} ({c.Evidence})")),
-                cause is { } c0 ? causeLabel(c0.Key)[0] : "Online",
-                since is { } s0 ? Time(s0) : "", since is { } s1 ? Span(at - s1) : "",
+            var open = state.Categories.GetValueOrDefault(d.Imei) ?? [];
+            var perLoop = loops.Select(l => l.Open.GetValueOrDefault(d.Imei) ?? []).ToList();
+            // Start: what the first loop saw, else what is open now.
+            var start = perLoop.Count > 0 ? perLoop[0] : open.ToDictionary(kv => kv.Key, kv => kv.Value.Evidence);
+            var startCode = MainCode(start.Keys);
+            var started = startCode is null ? null : changesBy[d.Imei].Where(c => c.Code == startCode && c.Change == "Started").Select(c => (DateTimeOffset?)c.At).LastOrDefault(t => loops.Count == 0 || t <= loops[0].At);
+            var since = startCode is null ? "" : Time(started ?? (loops.Count > 0 ? loops[0].At : open[startCode].Since));
+            var row = new List<string> { d.Imei, d.Vehicle, CauseLabel(state, d.Imei),
                 st.Tn.Confirmed.ToString(), Part(st.Tn.LastDataAt, "dd-MM-yyyy"), Part(st.Tn.LastDataAt, "HH:mm:ss"),
                 st.Apm.Confirmed.ToString(), Part(st.Apm.LastDataAt, "dd-MM-yyyy"), Part(st.Apm.LastDataAt, "HH:mm:ss"),
-                V(info?.MainVolts) ?? "", info?.Csq?.ToString(CultureInfo.InvariantCulture) ?? "",
-                info?.GpsFix is { } g ? (g ? "Fixed" : "No fix") : "", V(info?.BatteryVolts) ?? "",
-            ]));
+                startCode is null ? "None" : string.Join("\n", start.Keys.Order(StringComparer.Ordinal).Select(Name)), since,
+                startCode is null ? "" : start[startCode] };
+            for (var i = 0; i < perLoop.Count; i++)
+            {
+                var codes = CodeList(perLoop[i].Keys);
+                if (i == 0) { row.Add($"{codes} · Start"); continue; }
+                if (codes == CodeList(perLoop[i - 1].Keys)) { row.Add($"{codes} · Retained"); continue; }
+                var main = MainCode(perLoop[i].Keys);
+                row.Add($"{codes} · Updated\n{(main is null ? "Category cleared" : perLoop[i][main])}");
+            }
+            var packet = info is null ? "No APM packet yet" : string.Join(" · ", new[]
+            {
+                Part(info.At, "dd-MM-yyyy HH:mm:ss"),
+                info.MainVolts is { } mv ? $"Power {Num(mv)} V" : null, info.Csq is { } c ? $"CSQ {N(c)}" : null,
+                info.GpsFix is { } g ? (g ? "GPS fixed" : "No GPS fix") : null, info.BatteryVolts is { } bv ? $"Battery {Num(bv)} V" : null,
+            }.Where(x => x is not null));
+            row.AddRange([open.Count > 0 ? string.Join("\n", open.Keys.Order(StringComparer.Ordinal).Select(Name)) : "None",
+                $"TN {st.Tn.Confirmed} · APM {st.Apm.Confirmed}", packet]);
+            rows.Add((MainCode(open.Keys), [.. row]));
         }
-        var header = new[] { "IMEI", "Vehicle", "Category now", "Category now since (IST)", "Starting category", "Starting category since (IST)",
-            "Category changes", "Category history", "Cause", "Down since (IST)", "Down for", "TN status", "TN last data date", "TN last data time (IST)",
-            "APM status", "APM last data date", "APM last data time (IST)", "Main power (V)", "CSQ", "GPS", "Internal battery (V)" };
-        // Grouped by category now (A1..B6, cleared last), longest down first inside each.
-        return [header, .. rows.OrderBy(r => r.Order).ThenBy(r => r.Code, StringComparer.Ordinal).ThenBy(r => r.Since ?? DateTimeOffset.MaxValue).ThenBy(r => r.Row[0], StringComparer.Ordinal).Select(r => r.Row)];
+        return [[.. header], .. rows.OrderBy(r => r.Main is null).ThenBy(r => r.Main, StringComparer.Ordinal).ThenBy(r => r.Row[0], StringComparer.Ordinal).Select(r => r.Row)];
     }
 
     /// <summary>The separate category report: the category sheets of the summary, with an overview of categories only.</summary>
     public static ReportData CategoryData(ReportData summary)
     {
         IReadOnlyList<string[]> Rows(string name) => summary.Sheets.First(x => x.Name == name).Rows;
-        var ov = Rows("Overview");
+        var ov = Rows("Summary");
         var devices = Rows("Devices");
         var finalCol = Array.IndexOf(devices[0], "Final categories");
-        var byCategory = ov.SkipWhile(r => r[0] != "Devices by category (now)").TakeWhile(r => r[0] != "").ToList();
+        var byCategory = ov.SkipWhile(r => !r[0].StartsWith("Category now", StringComparison.Ordinal)).TakeWhile(r => r[0] != "").ToList();
         var overview = new List<string[]>
         {
-            new[] { "Overview", "Value" },
+            new[] { "Summary", "Value", "" },
             ov.First(r => r[0] == "Period"),
-            ov.First(r => r[0] == "Devices monitored"),
-            new[] { "Devices in any category at end of period", N(devices.Skip(1).Count(r => r[finalCol] != "")) },
-            new[] { "Category changes in period", N(Rows("Category changes").Count - 1) },
-            new[] { "", "" },
+            ov.First(r => r[0] == "Devices uploaded"),
+            ov.First(r => r[0] == "Full TN passes (loops) in period"),
+            ov.First(r => r[0] == "Report taken at (IST)"),
+            new[] { "Devices in any category at end of period", N(devices.Skip(1).Count(r => r[finalCol] != "")), "" },
+            new[] { "Category changes in period", N(Rows("Category changes").Count - 1), "" },
+            new[] { "", "", "" },
         };
         overview.AddRange(byCategory);
-        string[] keep = ["Category summary", "Category changes", "Devices", "_categories_now", "_category_starts"];
-        IEnumerable<(string, IReadOnlyList<string[]>)> main = summary.Categorized is { } cd ? [("Categorized devices", cd)] : [];
-        return new([("Overview", overview), .. main, .. keep.Select(k => (k, Rows(k)))],
+        string[] keep = ["Device timeline", "Category summary", "Category changes", "Devices", "_categories_now", "_category_starts"];
+        return new([("Summary", overview), .. keep.Select(k => (k, Rows(k)))],
             summary.Title.Replace("APM Inactive Automation report", "APM Inactive Automation category report", StringComparison.Ordinal));
     }
 
@@ -328,7 +359,7 @@ public static class Reports
             why = e.GetType().Name;
         }
         IssueLog.Current?.Write("worker/report_xlsx", "warning", $"Excel report charts unavailable: {why}");
-        var sheets = data.Sheets.Select(s => s.Name == "Overview" ? (s.Name, (IReadOnlyList<string[]>)[.. s.Rows, ["", ""], ["Note", $"Charts unavailable: {why}"]]) : s).ToList();
+        var sheets = data.Sheets.Select(s => s.Name == "Summary" ? (s.Name, (IReadOnlyList<string[]>)[.. s.Rows, ["", ""], ["Note", $"Charts unavailable: {why}"]]) : s).ToList();
         return Xlsx.Build(sheets);
     }
 

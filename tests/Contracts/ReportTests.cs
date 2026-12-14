@@ -48,14 +48,14 @@ static class ReportTests
             Ev("3", a, Server.Tn, Status.Active, At(12, 13, 12))
         };
         var wbk = Reports.Summary(evs, evs, State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13));
-        T.Equal("2", Cell(wbk, 1, "TN went offline"), "TN offline count");
-        T.Equal("1", Cell(wbk, 1, "TN came online"), "TN online count");
+        T.Equal("2", Cell(wbk, 1, "Went offline in period"), "TN offline count");
+        T.Equal("1", Cell(wbk, 1, "Came online in period"), "TN online count");
         T.Equal("12 Dec 2026", Cell(wbk, 1, "Period"), "period");
         var same = new List<MonitorEvent> { Ev("1", a, Server.Tn, Status.Inactive, At(12, 10, 0)), Ev("2", a, Server.Tn, Status.Inactive, At(12, 11, 0)) };
-        T.Equal("1", Cell(Reports.Summary(same, same, State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13)), 1, "TN went offline"), "same IMEI counts once");
+        T.Equal("1", Cell(Reports.Summary(same, same, State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13)), 1, "Went offline in period"), "same IMEI counts once");
 
         // Stayed offline for.
-        var off = Sheet(wbk, 5);
+        var off = Sheet(wbk, 6);
         T.Equal("3h 12m", off.First(r => r[1] == a)[^1], "stayed offline");
         T.Equal("Still offline", off.First(r => r[1] == b)[^1], "still offline");
 
@@ -63,18 +63,18 @@ static class ReportTests
         var inactive = Ev("1", a, Server.Tn, Status.Inactive, At(11, 22, 0));
         var active = Ev("2", a, Server.Tn, Status.Active, At(12, 1, 30));
         var r4 = Reports.Summary([active], [inactive, active], State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13));
-        T.Equal("3h 30m", Sheet(r4, 6)[1][4], "was offline from history");
+        T.Equal("3h 30m", Sheet(r4, 7)[1][4], "was offline from history");
 
         // Currently offline replays history for a past period.
         var past = Reports.Summary(evs, evs, State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13));
-        var cur = Sheet(past, 7);
+        var cur = Sheet(past, 8);
         T.Equal(2, cur.Count, "one device still offline at end of past day");
         T.Equal(b, cur[1][0], "still offline is b");
 
         // Grouped by IMEI, then time (operators lost track when one IMEI was spread across the sheet).
         var mixed = new List<MonitorEvent> { Ev("1", a, Server.Tn, Status.Inactive, At(12, 10, 0)), Ev("2", b, Server.Tn, Status.Inactive, At(12, 11, 0)), Ev("3", a, Server.Apm, Status.Inactive, At(12, 13, 0)) };
         var g = Reports.SummaryData(mixed, mixed, State(), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), now: At(12, 20, 0));
-        T.Equal("Overview,Devices,Category summary,Category changes,Offline events,Online events,Currently offline,_events_by_time,_categories_now,_category_starts,_top_reasons",
+        T.Equal("Summary,Device timeline,Devices,Category summary,Category changes,Offline events,Online events,Currently offline,_events_by_time,_categories_now,_category_starts,_top_reasons",
             string.Join(",", g.Sheets.Select(x => x.Name)), "sheet order");
         Rows R(ReportData d, string name) => new(d.Sheets.First(x => x.Name == name).Rows);
         T.Equal($"{a},{a},{b}", string.Join(",", R(g, "Offline events").Data.Select(r => r[1])), "offline events grouped by IMEI");
@@ -117,8 +117,7 @@ static class ReportTests
         T.Equal("12-10-2026|12:24:32", sd[3] + "|" + sd[4], "TN date and time, separate (TN pop-up: 12-10-26 12:24:32)");
         T.Equal("14-12-2026|18:30:05", sd[6] + "|" + sd[7], "APM date and time, separate");
 
-        // Categorized devices (category report): the dashboard table as reference, one row per device that has or had a
-        // category, with its starting category, every change and the category it has now (14 Dec request).
+        // 14 Dec redesign: Summary with TN and APM in separate columns, and the device timeline (one column per full TN pass).
         var na = new AppState { Devices = [new Device("861850061719585", "TN09", default), new Device("861850061510000", "", default), new Device("861329084271502", "", default)] };
         na.Status["861850061719585"] = DeviceState.New("861850061719585") with
         {
@@ -129,31 +128,57 @@ static class ReportTests
         na.Status["861329084271502"] = DeviceState.New("861329084271502") with { Tn = ServerState.New() with { Confirmed = Status.Active, LastDataAt = At(14, 19, 0) } };
         na.Info["861850061719585"] = new DeviceInfo(new DateTimeOffset(2026, 12, 14, 19, 2, 15, Ist), 27, 12.6, 0, null, null, GpsFix: true);
         na.Categories["861850061719585"] = new() { ["A1"] = new("A1", At(14, 17, 40), "APM live") };
+        na.Categories["861850061510000"] = new() { ["B4"] = new("B4", At(14, 17, 0), "x"), ["B6"] = new("B6", At(14, 17, 0), "y") };
         var naChanges = new List<CategoryChange>
         {
             new("861850061719585", "B4", "Started", At(14, 17, 26), At(14, 17, 26), "no APM packets yet"),
             new("861850061719585", "B4", "Cleared", At(14, 17, 40), At(14, 17, 26), "No longer met"),
             new("861850061719585", "A1", "Started", At(14, 17, 40), At(14, 17, 40), "APM live"),
             new("861329084271502", "B1", "Started", At(14, 9, 0), At(14, 9, 0), "Main 0 V"),
-            new("861329084271502", "B1", "Cleared", At(14, 10, 30), At(14, 9, 0), "No longer met"),
         };
-        var nad = Reports.SummaryData([], [], na, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), naChanges, At(14, 19, 5));
-        var nt = R(Reports.CategoryData(nad), "Categorized devices");
-        T.Equal("IMEI,Vehicle,Category now,Category now since (IST),Starting category,Starting category since (IST),Category changes,Category history,Cause,Down since (IST),Down for,TN status,TN last data date,TN last data time (IST),APM status,APM last data date,APM last data time (IST),Main power (V),CSQ,GPS,Internal battery (V)",
-            string.Join(",", nt.Header), "categorized device columns");
-        T.Equal("861850061719585|861329084271502", string.Join("|", nt.Data.Select(r => r[0])), "devices with a category now first, then cleared ones; never-categorized left out");
-        var r0 = nt.Data[0];
-        T.Equal("A1 APM live, TN not live|14 Dec 2026 17:40", r0[2] + "|" + r0[3], "category now");
-        T.Equal("B4 No data / logs on APM|14 Dec 2026 17:26|3", r0[4] + "|" + r0[5] + "|" + r0[6], "starting category and number of changes");
-        T.Equal("14 Dec 17:26  Started B4 No data / logs on APM (no APM packets yet)\n14 Dec 17:40  Cleared B4 No data / logs on APM (No longer met)\n14 Dec 17:40  Started A1 APM live, TN not live (APM live)", r0[7], "history, oldest first, with why");
-        T.Equal("TN not receiving|14 Dec 2026 11:08|7h 57m", r0[8] + "|" + r0[9] + "|" + r0[10], "dashboard cause and down time");
-        T.Equal("Inactive|14-12-2026|11:08:00|Active|14-12-2026|19:02:15", string.Join("|", r0[11..17]), "TN and APM status with separate date and time");
-        T.Equal("12.6|27|Fixed|0", string.Join("|", r0[17..21]), "latest APM packet");
-        var r1 = nt.Data[1];
-        T.Equal("None (cleared)|B1 Main power disconnected|2|Online||", r1[2] + "|" + r1[4] + "|" + r1[6] + "|" + r1[8] + "|" + r1[9] + "|" + r1[10], "cleared device: nothing now, online, not down");
-        T.False(nad.Sheets.Any(x => x.Name == "Categorized devices"), "category report only");
-        T.False(Reports.CategoryData(Reports.SummaryData([], [], na, new DateOnly(2026, 12, 13), new DateOnly(2026, 12, 13), new DateOnly(2026, 12, 14), naChanges, At(14, 19, 5))).Sheets.Any(x => x.Name == "Categorized devices"),
-            "live columns: only in a report that ends today");
+        Dictionary<string, Dictionary<string, string>> Open(params (string Imei, string Code, string Why)[] x) =>
+            x.GroupBy(v => v.Imei).ToDictionary(g => g.Key, g => g.ToDictionary(v => v.Code, v => v.Why));
+        var loops = new List<CategoryLoop>
+        {
+            new(At(14, 17, 30), Open(("861850061719585", "B4", "no APM packets yet"), ("861329084271502", "B1", "Main 0 V"), ("861850061510000", "B6", "y"), ("861850061510000", "B4", "x"))),
+            new(At(14, 18, 10), Open(("861850061719585", "A1", "APM live"), ("861850061510000", "B4", "x"), ("861850061510000", "B6", "y"))),
+            new(At(14, 18, 50), Open(("861850061719585", "A1", "APM live"), ("861850061510000", "B4", "x"), ("861850061510000", "B6", "y"))),
+        };
+        var nad = Reports.SummaryData([], [], na, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), naChanges, At(14, 19, 5), loops);
+
+        var sm = R(nad, "Summary").All;
+        string[] Line(string label) => sm.First(r => r[0] == label);
+        T.Equal("Summary,TN server,APM server", string.Join(",", sm[0]), "TN and APM in separate columns");
+        T.Equal("1|1", Line("Active now")[1] + "|" + Line("Active now")[2], "active now");
+        T.Equal("2|0", Line("Inactive now")[1] + "|" + Line("Inactive now")[2], "inactive now");
+        T.Equal("0|2", Line("Unknown now")[1] + "|" + Line("Unknown now")[2], "unknown now");
+        T.Equal("3|3", Line("Total devices")[1] + "|" + Line("Total devices")[2], "each column adds up to the devices uploaded");
+        T.Equal("14 Dec 2026 19:00|14 Dec 2026 19:02", Line("Newest data received (IST)")[1] + "|" + Line("Newest data received (IST)")[2], "newest data per server");
+        T.Equal("3", Line("Devices uploaded")[1], "devices uploaded");
+        T.Equal("3", Line("Full TN passes (loops) in period")[1], "loops");
+        T.Equal("1|1|0|1|3", Line("A1 APM live, TN not live")[1] + "|" + Line("B4 No data / logs on APM")[1] + "|" + Line("B6 Long-term offline")[1] + "|" + Line("No category")[1] + "|" + sm.SkipWhile(r => !r[0].StartsWith("Category now", StringComparison.Ordinal)).First(r => r[0] == "Total")[1],
+            "a device in B4 and B6 counts once, under B4; total = devices uploaded");
+        T.Equal("1|1|1", Line("TN not receiving")[1] + "|" + Line("No data anywhere")[1] + "|" + Line("No issue now")[1], "cause now as on the dashboard");
+
+        var tl = R(nad, "Device timeline");
+        T.Equal("IMEI,Vehicle,Cause (now),TN status,TN last data date,TN last data time (IST),APM status,APM last data date,APM last data time (IST),Starting category,Starting since (IST),Why,Loop 1\n14-12-2026 17:30,Loop 2\n14-12-2026 18:10,Loop 3\n14-12-2026 18:50,Final category,Final status,Last APM packet",
+            string.Join(",", tl.Header), "timeline columns, loop time in the header");
+        T.Equal("861850061719585|861850061510000|861329084271502", string.Join("|", tl.Data.Select(r => r[0])), "every device, grouped by final main category, none last");
+        var t0 = tl.Data[0];
+        T.Equal("TN not receiving|Inactive|14-12-2026|11:08:00|Active|14-12-2026|19:02:15", string.Join("|", t0[2..9]), "cause and TN/APM status");
+        T.Equal("B4 No data / logs on APM|14 Dec 2026 17:26|no APM packets yet", string.Join("|", t0[9..12]), "starting category, since and why");
+        T.Equal("B4 · Start|A1 · Updated\nAPM live|A1 · Retained", string.Join("|", t0[12..15]), "loop cells");
+        T.Equal("A1 APM live, TN not live|TN Inactive · APM Active|14-12-2026 19:02:15 · Power 12.6 V · CSQ 27 · GPS fixed · Battery 0 V", string.Join("|", t0[15..18]), "final category, status, last packet");
+        var t1 = tl.Data[1];
+        T.Equal("B4 + B6 · Start|B4 + B6 · Retained|14 Dec 2026 17:30", t1[12] + "|" + t1[13] + "|" + t1[10], "several categories; no start change: since loop 1");
+        T.Equal("TN Inactive · APM Unknown|No APM packet yet", t1[16] + "|" + t1[17], "no packet");
+        var t2 = tl.Data[2];
+        T.Equal("No issue now|B1 Main power disconnected|14 Dec 2026 09:00|B1 · Start|None · Updated\nCategory cleared|None · Retained|None", t2[2] + "|" + t2[9] + "|" + t2[10] + "|" + t2[12] + "|" + t2[13] + "|" + t2[14] + "|" + t2[15], "cleared category");
+
+        var noLoops = R(Reports.SummaryData([], [], na, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), naChanges, At(14, 19, 5)), "Device timeline");
+        T.Equal("Starting category,Starting since (IST),Why,Final category", string.Join(",", noLoops.Header[9..13]), "no loop yet: no loop columns");
+        T.Equal("A1 APM live, TN not live|14 Dec 2026 17:40|APM live", string.Join("|", noLoops.Data[0][9..12]), "no loop yet: starts from what is open now");
+        T.True(Reports.CategoryData(nad).Sheets[1].Name == "Device timeline", "category report: timeline second");
 
         // Category summary: A1-B6.
         var cs = R(gc, "Category summary");
@@ -176,12 +201,12 @@ static class ReportTests
 
         // Separate category report: only the category sheets, with a category overview.
         var cr = Reports.CategoryData(gc);
-        T.Equal("Overview,Category summary,Category changes,Devices,_categories_now,_category_starts", string.Join(",", cr.Sheets.Select(x => x.Name)), "category report sheets");
+        T.Equal("Summary,Device timeline,Category summary,Category changes,Devices,_categories_now,_category_starts", string.Join(",", cr.Sheets.Select(x => x.Name)), "category report sheets");
         T.True(cr.Title.StartsWith("APM Inactive Automation category report", StringComparison.Ordinal), "category report title");
-        var co = R(cr, "Overview").All;
+        var co = R(cr, "Summary").All;
         T.Equal("3", co.First(r => r[0] == "Category changes in period")[1], "changes counted");
         T.Equal("1", co.First(r => r[0] == "Devices in any category at end of period")[1], "devices with a final category");
-        T.True(co.Any(r => r[0] == "B3 Weak signal / low GPS") && !co.Any(r => r[0] == "TN went offline"), "category rows only");
+        T.True(co.Any(r => r[0] == "B3 Weak signal / low GPS") && !co.Any(r => r[0] == "Went offline in period"), "category rows only");
 
         // Review: categories open since before the period with no change in it still count in "after" and "final".
         var withB6 = State();
@@ -216,7 +241,7 @@ static class ReportTests
         // Python missing or failing: the plain workbook still downloads, with a note on the Overview.
         var fb = await Reports.RenderAsync(g, "no-such-python.exe", AppContext.BaseDirectory, default);
         T.True(Sheet(fb, 1).Any(r => r.Length > 1 && r[0] == "Note" && r[1].StartsWith("Charts unavailable:", StringComparison.Ordinal)), "fallback note");
-        T.Equal("1", Cell(fb, 1, "Devices monitored"), "fallback keeps the data");
+        T.Equal("1", Cell(fb, 1, "Devices uploaded"), "fallback keeps the data");
         var repo = AppContext.BaseDirectory;
         while (repo is not null && !File.Exists(Path.Combine(repo, "workers", "report_xlsx.py"))) repo = Path.GetDirectoryName(repo);
         var styled = await Reports.RenderAsync(g, "python", repo!, default);

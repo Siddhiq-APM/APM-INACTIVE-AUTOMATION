@@ -5,6 +5,14 @@ namespace ApmIa;
 /// <summary>An open category period: since when the device has matched it, and why it started.</summary>
 public sealed record CategoryPeriod(string Code, DateTimeOffset Since, string Evidence);
 /// <summary>One stored change: a category Started or Cleared at a time, with evidence. Since = when the period began.</summary>
+/// <summary>Every open category at the end of one full TN pass (a "loop"); devices with none are left out.</summary>
+public sealed record CategoryLoop(DateTimeOffset At, Dictionary<string, Dictionary<string, string>> Open)
+{
+    public static CategoryLoop Of(AppState s, DateTimeOffset at) => new(at, s.Devices
+        .Where(d => s.Categories.GetValueOrDefault(d.Imei) is { Count: > 0 })
+        .ToDictionary(d => d.Imei, d => s.Categories[d.Imei].Values.ToDictionary(p => p.Code, p => p.Evidence)));
+}
+
 public sealed record CategoryChange(string Imei, string Code, string Change, DateTimeOffset At, DateTimeOffset Since, string Evidence);
 
 /// <summary>Categorization rules A1-B6 (docs/superpowers/specs/2026-12-13-device-categories-design.md).

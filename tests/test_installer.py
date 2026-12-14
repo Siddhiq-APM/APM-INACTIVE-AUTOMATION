@@ -26,7 +26,7 @@ assert "msiexec.exe" in iss and "/qn /norestart" in iss, "silent Chrome MSI"
 assert "/silent /install" in iss, "silent WebView2"
 assert re.search(r"ResultCode\s*<>\s*0", iss) and "3010" in iss, "exit codes checked (3010 = success, reboot needed)"
 assert "ssInstall" in iss and "InstallPrereqs" in iss, "prerequisites run during install"
-assert re.search(r"^AppVersion=1\.2\.8\s*$", iss, re.M), "version 1.2.8"
+assert re.search(r"^AppVersion=1\.2\.9\s*$", iss, re.M), "version 1.2.9"
 un = section("UninstallRun")
 assert "{tmp}" not in un and "Chrome" not in un.replace("Chrome workers", "") and "WebView2" not in un, "uninstall leaves Chrome/WebView2"
 sup = open(os.path.join(ROOT, "Start-Supervisor.ps1"), encoding="utf-8-sig").read()

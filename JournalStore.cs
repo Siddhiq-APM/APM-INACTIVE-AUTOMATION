@@ -32,6 +32,17 @@ public sealed class JournalStore(StateStore store)
         return all;
     }
 
+    public Task AppendLoopAsync(CategoryLoop l, CancellationToken ct) =>
+        AppendAsync(Path.Combine(Dir("loops"), Day(IstDay(l.At)) + ".jsonl"), l, ct);
+
+    public async Task<List<CategoryLoop>> ReadLoopsAsync(DateOnly fromIst, DateOnly toIst, CancellationToken ct)
+    {
+        var all = new List<CategoryLoop>();
+        for (var d = fromIst; d <= toIst; d = d.AddDays(1))
+            all.AddRange(await ReadLinesAsync<CategoryLoop>(Path.Combine(Dir("loops"), Day(d) + ".jsonl"), ct));
+        return all;
+    }
+
     public Task AppendWatchdogAsync(object row, CancellationToken ct) =>
         AppendAsync(Path.Combine(Dir("watchdog"), "watchdog.jsonl"), row, ct);
 

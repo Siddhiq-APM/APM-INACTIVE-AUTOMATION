@@ -22,7 +22,7 @@ GREEN = PatternFill("solid", fgColor="D4EDDA")
 AMBER = PatternFill("solid", fgColor="FFF3CD")
 # The dashboard's causes, coloured the same way: a server not receiving is amber, the device itself red.
 CAUSE_FILL = {"TN not receiving": AMBER, "APM not receiving": AMBER, "No data anywhere": RED, "Power cut": RED,
-              "Weak signal": AMBER, "No GPS": AMBER, "Battery low": AMBER, "Online": GREEN, "None (cleared)": GREEN}
+              "Weak signal": AMBER, "No GPS": AMBER, "Battery low": AMBER, "No issue now": GREEN}
 TOP_LINE = Border(top=Side(style="thin", color="808080"))
 WRAP = Alignment(wrap_text=True, vertical="top")
 TOP_WRAP = WRAP
@@ -72,6 +72,11 @@ def _drop_empty_columns(rows):
 
 
 def _status_fill(value):
+    if value.startswith("TN ") and " · APM " in value:  # final status, e.g. "TN Inactive · APM Active"
+        off = value.count("Inactive")
+        return RED if off == 2 else AMBER if off == 1 else GREEN if value.count("Active") == 2 else None
+    if " · Updated" in value:  # a loop where the category changed
+        return AMBER
     if value == "Inactive" or value.startswith(("TN Inactive", "APM Inactive")):
         return RED
     if value == "Active":
@@ -91,8 +96,8 @@ def _table(ws, rows):
     imei = rows[0].index("IMEI") if rows and "IMEI" in rows[0] else None
     if imei is not None and len({r[imei] for r in rows[1:]}) == len(rows) - 1:
         imei = None  # one row per IMEI: a line under every row is just noise
-    if rows and "Category now" in rows[0]:
-        imei = rows[0].index("Category now")  # categorized devices: a line between category groups instead
+    if rows and "Final category" in rows[0]:
+        imei = rows[0].index("Final category")  # device timeline: a line between final-category groups instead
     for r, row in enumerate(rows):
         if r == 0:
             ws.append([_cell(ws, v, HEADER_FILL, HEADER_FONT, align=WRAP) for v in row])
@@ -127,28 +132,28 @@ def build(data: dict) -> bytes:
     wb = Workbook(write_only=True)
     sheets = {s["name"]: s["rows"] for s in data["sheets"]}
     ws = {name: wb.create_sheet(name) for name in sheets}
-    if "Overview" in ws:
+    if "Summary" in ws:
         specs = [("_events_by_time", "Offline / online events", False, False),
                  ("_categories_now", "Devices per category now", True, False),
                  ("_category_starts", "Category starts", False, True),
                  ("_top_reasons", "Top reasons", True, False)]
         present = [s for s in specs if s[0] in sheets]  # the category report has only the two category charts
         for (name, title, horizontal, stacked), anchor in zip(present, ["E3", "N3", "E21", "N21"]):
-            ws["Overview"].add_chart(_chart(title, ws[name], sheets[name], horizontal, stacked), anchor)
+            ws["Summary"].add_chart(_chart(title, ws[name], sheets[name], horizontal, stacked), anchor)
     for name, rows in sheets.items():
         sheet = ws[name]
         if name.startswith("_"):
             sheet.sheet_state = "hidden"
             for r, row in enumerate(rows):  # numbers stay numbers for the charts; any text stays text
                 sheet.append([_cell(sheet, int(v) if r and c and v.lstrip("-").isdigit() else v) for c, v in enumerate(row)])
-        elif name == "Overview":
+        elif name == "Summary":
             _widths(sheet, rows)
             sheet.append([_cell(sheet, data["title"], font=Font(bold=True, size=14, color="1F4E79"))])
             sheet.append([])
             _table(sheet, rows)
         else:
             rows = _drop_empty_columns(rows)
-            sheet.freeze_panes = "A2"
+            sheet.freeze_panes = "B2" if name == "Device timeline" else "A2"
             if rows and rows[0]:
                 sheet.auto_filter.ref = f"A1:{get_column_letter(len(rows[0]))}{max(len(rows), 1)}"
             _widths(sheet, rows)

@@ -8,7 +8,7 @@ static class DataResetTests
         try
         {
             void Put(string rel) { var p = Path.Combine(dir, rel); Directory.CreateDirectory(Path.GetDirectoryName(p)!); File.WriteAllText(p, "x"); }
-            Put("events/2026-12-14.jsonl"); Put("readings/2026-12-14.jsonl"); Put("categories/2026-12-13.jsonl");
+            Put("events/2026-12-14.jsonl"); Put("readings/2026-12-14.jsonl"); Put("categories/2026-12-13.jsonl"); Put("loops/2026-12-14.jsonl");
             Put("logs/2026-12-14/861329083048075/e1.json");
             Put("logs/issues/2026-12-14.jsonl"); Put("logs/server/server-1.out.log"); Put("credentials.dpapi");
             Put("profiles/unified_profile/login_status.json"); Put("state.json");
@@ -24,7 +24,7 @@ static class DataResetTests
             T.Equal(0, s.Devices.Count + s.Status.Count + s.NotOnTn.Count + s.Categories.Count + s.Info.Count, "devices and their state cleared");
             T.Equal(3.0, s.Settings.TnCutoffHours, "settings kept");
             T.False(s.Running, "monitoring stopped");
-            foreach (var moved in new[] { "events/2026-12-14.jsonl", "readings/2026-12-14.jsonl", "categories/2026-12-13.jsonl", "logs/2026-12-14/861329083048075/e1.json", "state.json" })
+            foreach (var moved in new[] { "events/2026-12-14.jsonl", "readings/2026-12-14.jsonl", "categories/2026-12-13.jsonl", "loops/2026-12-14.jsonl", "logs/2026-12-14/861329083048075/e1.json", "state.json" })
                 T.True(File.Exists(Path.Combine(backup, moved)), "backed up: " + moved);
             foreach (var gone in new[] { "events/2026-12-14.jsonl", "readings/2026-12-14.jsonl", "logs/2026-12-14" })
                 T.False(Path.Exists(Path.Combine(dir, gone)), "cleared: " + gone);
