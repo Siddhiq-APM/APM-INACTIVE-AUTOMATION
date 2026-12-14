@@ -70,3 +70,36 @@ static class WatchdogTests
         finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
     }
 }
+
+static class UsageTests
+{
+    static readonly DateTimeOffset Now = new(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+    static IReadOnlyList<HealthAlert> U(int tnT = 100, int tnE = 0, int apmT = 50, int apmE = 0, int resets = 0, int mem = 200, int churn = 0, int orphans = 0) =>
+        Health.Usage(tnT, tnE, apmT, apmE, resets, mem, churn, orphans, Now);
+
+    public static void Run()
+    {
+        T.Equal(0, U().Count, "healthy usage");
+        T.Equal(0, U(tnT: 100, tnE: 20).Count, "exactly 20% TN errors is fine");
+        T.Equal("tn-errors", U(tnT: 100, tnE: 21).Single().Category, "21% TN errors");
+        T.Equal(0, U(tnT: 19, tnE: 19).Count, "under 20 TN checks not judged");
+        T.Equal("apm-errors", U(apmT: 5, apmE: 2).Single().Category, "40% APM errors");
+        T.Equal(0, U(apmT: 4, apmE: 4).Count, "under 5 APM checks not judged");
+        T.Equal(0, U(resets: 2).Count, "2 tab resets fine");
+        T.Equal("tab-resets", U(resets: 3).Single().Category, "3 tab resets");
+        T.Equal(0, U(mem: 700).Count, "700 MB fine");
+        T.Equal("memory", U(mem: 701).Single().Category, "701 MB");
+        T.Equal("category-churn", U(churn: 1).Single().Category, "churn");
+        T.Equal("orphans", U(orphans: 2).Single().Category, "orphans");
+
+        var s = new ReadingStats();
+        s.Add(Now.AddMinutes(-6), Server.Tn, true);
+        s.Add(Now.AddMinutes(-4), Server.Tn, true);
+        s.Add(Now.AddMinutes(-1), Server.Tn, false);
+        s.Add(Now.AddMinutes(-1), Server.Apm, true);
+        T.Equal((2, 1), s.Counts(Server.Tn, Now.AddMinutes(-5)), "TN window");
+        T.Equal((1, 1), s.Counts(Server.Apm, Now.AddMinutes(-12)), "APM window");
+        s.AddTabReset(Now.AddMinutes(-20)); s.AddTabReset(Now.AddMinutes(-10)); s.AddTabReset(Now);
+        T.Equal(2, s.TabResets(Now.AddMinutes(-15)), "tab resets in 15 min");
+    }
+}

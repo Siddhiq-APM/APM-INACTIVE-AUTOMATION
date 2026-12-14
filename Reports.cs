@@ -258,6 +258,7 @@ public static class Reports
                 p.StandardInput.Close();
                 await copy;
                 var err = await error;
+                if (err.Length > 0) IssueLog.Current?.Write("worker/report_xlsx", "warning", "Excel report writer reported an error", IssueLog.Tail(err));
                 await p.WaitForExitAsync(timeout.Token);
                 if (p.ExitCode == 0 && output.Length > 0) return output.ToArray();
                 why = err.Split('\n', 2)[0].Trim() is { Length: > 0 } line ? line : $"exit code {p.ExitCode}";
@@ -272,6 +273,7 @@ public static class Reports
         {
             why = e.GetType().Name;
         }
+        IssueLog.Current?.Write("worker/report_xlsx", "warning", $"Excel report charts unavailable: {why}");
         var sheets = data.Sheets.Select(s => s.Name == "Overview" ? (s.Name, (IReadOnlyList<string[]>)[.. s.Rows, ["", ""], ["Note", $"Charts unavailable: {why}"]]) : s).ToList();
         return Xlsx.Build(sheets);
     }

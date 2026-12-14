@@ -158,6 +158,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             var old = targets.Where(t => t.Type == "page" && t.Url.Contains("stavlts.tn.gov.in", StringComparison.OrdinalIgnoreCase)).ToList();
             using (var created = await Cdp.PutAsync(origin + "/json/new?https://stavlts.tn.gov.in/", null, ct)) created.EnsureSuccessStatusCode();
             foreach (var t in old) { using var _ = await Cdp.GetAsync($"{origin}/json/close/{t.Id}", ct); }
+            ReadingStats.Shared.AddTabReset(DateTimeOffset.UtcNow);
             log.LogWarning("TN worker {Slot}: tab was frozen; replaced it ({Closed} closed).", slot + 1, old.Count);
             await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "tab-reset", worker = slot + 1, closed = old.Count }, ct);
             await Task.Delay(TimeSpan.FromSeconds(8), ct); // let the new tab load before the next check

@@ -12,4 +12,5 @@ ApiTests.Run();
 ReportTests.Run();
 CategoryTests.Run();
 IssueLogTests.Run();
+UsageTests.Run();
 Console.WriteLine("ALL PASSED");

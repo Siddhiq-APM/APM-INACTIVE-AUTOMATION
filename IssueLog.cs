@@ -18,6 +18,11 @@ public sealed class IssueLog(string dataDir, Func<DateTimeOffset>? clock = null)
     readonly Dictionary<string, (DateTimeOffset Last, int Suppressed)> seen = [];
     readonly Func<DateTimeOffset> now = clock ?? (() => DateTimeOffset.UtcNow);
 
+    /// <summary>The app's log, for code that has no DI handle (workers, reports). Null in tests: writes are skipped.</summary>
+    public static IssueLog? Current { get; set; }
+
+    public static string Tail(string? text, int max = 2000) => text is null ? "" : text.Length <= max ? text.Trim() : text[^max..].Trim();
+
     public string Directory { get; } = Path.Combine(dataDir, "logs", "issues");
 
     static string Day(DateTimeOffset t) => t.ToOffset(Ist).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

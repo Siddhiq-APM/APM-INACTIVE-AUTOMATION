@@ -38,12 +38,63 @@ public static class Health
         return a;
     }
 
+    /// <summary>The failure patterns seen in the live trial: TN/APM check error rates, frozen Chrome tabs,
+    /// server memory growth, category flip-flopping and TN helpers left behind by a dead server.</summary>
+    public static IReadOnlyList<HealthAlert> Usage(int tnTotal, int tnErrors, int apmTotal, int apmErrors, int tabResets15,
+        int memoryMb, int churnPairs, int orphans, DateTimeOffset now)
+    {
+        var a = new List<HealthAlert>();
+        if (tnTotal >= 20 && tnErrors * 5 > tnTotal)
+            a.Add(new("tn-errors", "high", $"{tnErrors} of {tnTotal} TN checks failed in the last 5 minutes. Check the TN site and the Chrome workers.", now));
+        if (apmTotal >= 5 && apmErrors * 5 > apmTotal)
+            a.Add(new("apm-errors", "high", $"{apmErrors} of {apmTotal} APM checks failed in the last 12 minutes. Check APM Connect and the APM login.", now));
+        if (tabResets15 >= 3)
+            a.Add(new("tab-resets", "high", $"Chrome tabs froze {tabResets15} times in 15 minutes and were reset.", now));
+        if (memoryMb > 700)
+            a.Add(new("memory", "high", $"The server is using {memoryMb} MB of memory. Restart the app if it keeps growing.", now));
+        if (churnPairs > 0)
+            a.Add(new("category-churn", "warning", $"{churnPairs} device categories started or cleared 5 or more times in 2 hours.", now));
+        if (orphans > 0)
+            a.Add(new("orphans", "warning", $"{orphans} TN helper process(es) are still running without the server.", now));
+        return a;
+    }
+
     /// <summary>Minutes without a usable result, or null while within the 15-minute allowance.</summary>
     static int? Starved(DateTimeOffset? lastUseful, DateTimeOffset? runningSince, DateTimeOffset now)
     {
         var since = lastUseful is { } u && (runningSince is not { } r || u > r) ? u : runningSince;
         return since is { } t && now - t > UsefulStall ? (int)(now - t).TotalMinutes : null;
     }
+}
+
+/// <summary>Rolling 30-minute record of check outcomes and frozen-tab resets, for the watchdog's error-rate alerts.</summary>
+public sealed class ReadingStats
+{
+    public static readonly ReadingStats Shared = new();
+    readonly object gate = new();
+    readonly Queue<(DateTimeOffset At, Server Server, bool Error)> readings = new();
+    readonly Queue<DateTimeOffset> resets = new();
+
+    public void Add(DateTimeOffset at, Server server, bool error)
+    {
+        lock (gate) { readings.Enqueue((at, server, error)); while (readings.Count > 0 && at - readings.Peek().At > TimeSpan.FromMinutes(30)) readings.Dequeue(); }
+    }
+
+    public void AddTabReset(DateTimeOffset at)
+    {
+        lock (gate) { resets.Enqueue(at); while (resets.Count > 0 && at - resets.Peek() > TimeSpan.FromMinutes(30)) resets.Dequeue(); }
+    }
+
+    public (int Total, int Errors) Counts(Server server, DateTimeOffset since)
+    {
+        lock (gate)
+        {
+            var r = readings.Where(x => x.Server == server && x.At >= since).ToList();
+            return (r.Count, r.Count(x => x.Error));
+        }
+    }
+
+    public int TabResets(DateTimeOffset since) { lock (gate) return resets.Count(t => t >= since); }
 }
 
 /// <summary>Every 15 s: probes workers and the network, relaunches dead workers, keeps the TN login monitor alive,
@@ -59,6 +110,11 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
     readonly Task?[] recoveries = new Task?[Slots];
     volatile IReadOnlyList<HealthAlert> current = [];
     Process? loginMonitor;
+    Func<string>? loginErrors;
+    bool killedLoginMonitor;
+    readonly IssueLog? issues = IssueLog.Current;
+    DateTimeOffset nextSlowCheck;
+    int churnPairs, orphans;
     DateTimeOffset nextLoginStart, runningSince;
     string lastSignature = "";
 
@@ -105,14 +161,64 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         var dims = await Reachable("http://127.0.0.1:5187/api/health", ct, true);
         var last = monitor.LastReadingAt ?? (runningSince == default ? null : runningSince);
         DateTimeOffset? since = runningSince == default ? null : runningSince;
-        current = Health.Evaluate(running, alive, count, monitor.TnSessionError, monitor.ApmSessionError, last,
-            monitor.LastUsefulTnAt, monitor.LastUsefulApmAt, since, monitor.DeviceCount, dims, network, now);
+        var alerts = Health.Evaluate(running, alive, count, monitor.TnSessionError, monitor.ApmSessionError, last,
+            monitor.LastUsefulTnAt, monitor.LastUsefulApmAt, since, monitor.DeviceCount, dims, network, now).ToList();
+        if (running)
+        {
+            if (now >= nextSlowCheck) { nextSlowCheck = now.AddMinutes(5); (churnPairs, orphans) = (await ChurnPairsAsync(now, ct), await OrphansAsync(ct)); }
+            var stats = ReadingStats.Shared;
+            var (tnT, tnE) = stats.Counts(Server.Tn, now.AddMinutes(-5));
+            var (apmT, apmE) = stats.Counts(Server.Apm, now.AddMinutes(-12));
+            using var me = Process.GetCurrentProcess();
+            var mem = (int)(me.WorkingSet64 / (1024 * 1024));
+            alerts.AddRange(Health.Usage(tnT, tnE, apmT, apmE, stats.TabResets(now.AddMinutes(-15)), mem, churnPairs, orphans, now));
+        }
+        var before = current;
+        current = alerts;
+        foreach (var a in alerts.Where(a => a.Category != "stopped" && !before.Any(b => b.Category == a.Category)))
+            issues?.Write("watchdog/" + a.Category, a.Severity, a.Message);
+        foreach (var b in before.Where(b => b.Category != "stopped" && !alerts.Any(a => a.Category == b.Category)))
+            issues?.Write("watchdog/" + b.Category, "info", "Cleared: " + b.Message);
         var sig = string.Join('|', current.Select(a => a.Category + ":" + a.Severity));
         if (sig != lastSignature)
         {
             lastSignature = sig;
             await journal.AppendWatchdogAsync(new { at = now, kind = "alerts", alive, alerts = current.Select(a => new { a.Category, a.Severity, a.Message }) }, ct);
         }
+    }
+
+    /// <summary>Device/category pairs that started or cleared 5+ times in the last 2 hours (flip-flopping).</summary>
+    async Task<int> ChurnPairsAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        try
+        {
+            var today = JournalStore.IstDay(now);
+            var changes = await journal.ReadCategoryChangesAsync(today.AddDays(-1), today, ct);
+            return changes.Where(c => c.At >= now.AddHours(-2)).GroupBy(c => (c.Imei, c.Code)).Count(g => g.Count() >= 5);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
+    /// <summary>TN helper processes (tn_check / tn_keepalive) whose parent server is gone.</summary>
+    async Task<int> OrphansAsync(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return 0;
+        var psi = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in (string[])["-NoProfile", "-NonInteractive", "-Command",
+            "$w=[regex]::Escape((Join-Path $env:APM_IA_ROOT 'workers'));@(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ?{ $_.CommandLine -match ($w+'\\(tn_check|tn_keepalive)') -and -not (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue) }).Count"])
+            psi.ArgumentList.Add(a);
+        psi.Environment["APM_IA_ROOT"] = env.ContentRootPath;
+        try
+        {
+            using var p = Process.Start(psi);
+            if (p is null) return 0;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            var text = await p.StandardOutput.ReadToEndAsync(timeout.Token);
+            await p.WaitForExitAsync(timeout.Token);
+            return int.TryParse(text.Trim(), out var n) ? n : 0;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested && e is not OutOfMemoryException) { return 0; }
     }
 
     static string ApmBase(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) + "/" : url;
@@ -135,11 +241,19 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         return p;
     }
 
-    static void Drain(Process p)
+    /// <summary>Reads both pipes so the child never blocks; returns the last 2,000 characters of its error output.</summary>
+    static Func<string> Drain(Process p)
     {
-        p.OutputDataReceived += (_, _) => { }; p.ErrorDataReceived += (_, _) => { };
+        var tail = new System.Text.StringBuilder();
+        p.OutputDataReceived += (_, _) => { };
+        p.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is null) return;
+            lock (tail) { tail.AppendLine(e.Data); if (tail.Length > 4000) tail.Remove(0, tail.Length - 2000); }
+        };
         p.BeginOutputReadLine(); p.BeginErrorReadLine();
         try { p.StandardInput.Close(); } catch { }
+        return () => { lock (tail) return IssueLog.Tail(tail.ToString()); };
     }
 
     async Task RecoverAsync(int slot, CancellationToken ct)
@@ -148,9 +262,11 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         {
             using var p = Process.Start(Python(Path.Combine(env.ContentRootPath, "workers", "worker_recovery.py"),
                 "--slot", (slot + 1).ToString(), "--portal", "tn-suraksha")) ?? throw new InvalidOperationException("Could not start worker recovery.");
-            Drain(p);
+            var errors = Drain(p);
             await p.WaitForExitAsync(ct);
             await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "worker-recovery", slot, exitCode = p.ExitCode }, ct);
+            issues?.Write("worker/recovery", p.ExitCode == 0 ? "info" : "high",
+                $"Chrome worker {slot + 1} stopped responding; recovery {(p.ExitCode == 0 ? "relaunched it" : $"failed (exit code {p.ExitCode})")}", p.ExitCode == 0 ? null : errors());
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) { log.LogWarning(ex, "Chrome worker {Slot} recovery failed.", slot + 1); }
@@ -181,12 +297,16 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
     public void RestartLoginMonitor()
     {
         nextLoginStart = default;
+        killedLoginMonitor = true;
         try { if (loginMonitor is { HasExited: false } p) p.Kill(); } catch { } // Chrome children survive by design
     }
 
     async Task EnsureLoginMonitorAsync(DateTimeOffset now, CancellationToken ct)
     {
         if (loginMonitor is { HasExited: false } || now < nextLoginStart) return;
+        if (loginMonitor is { } old && !killedLoginMonitor)
+            issues?.Write("worker/login-monitor", "high", $"The TN login monitor stopped unexpectedly (exit code {old.ExitCode}); restarting it", loginErrors?.Invoke());
+        killedLoginMonitor = false;
         loginMonitor?.Dispose(); loginMonitor = null;
         nextLoginStart = now.AddMinutes(1); // a script that dies at once must not respawn every tick
         var start = Python("-u", Path.Combine(env.ContentRootPath, "workers", "launch_login_browser.py"), "tn-suraksha", "both", "--monitor");
@@ -207,7 +327,7 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         {
             var p = Process.Start(start);
             if (p is null) return;
-            Drain(p); loginMonitor = p;
+            loginErrors = Drain(p); loginMonitor = p;
             await journal.AppendWatchdogAsync(new { at = now, kind = "login-monitor-started" }, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogWarning(ex, "Could not start the TN login monitor."); }

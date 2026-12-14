@@ -59,19 +59,25 @@ public sealed class TnRunner(IOptions<MonitorOptions> options, IWebHostEnvironme
         try { p.Start(); }
         catch (Exception e) { return (null, $"worker start failed: {e.GetType().Name}"); }
         var stdout = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        _ = p.StandardError.ReadToEndAsync(CancellationToken.None); // drained so the worker never blocks on a full pipe
+        var stderr = p.StandardError.ReadToEndAsync(CancellationToken.None); // drained so the worker never blocks on a full pipe
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(Timeout);
         try
         {
             await p.WaitForExitAsync(timeout.Token);
             var last = (await stdout.WaitAsync(timeout.Token)).Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0);
+            if (last is null || p.ExitCode != 0)
+                IssueLog.Current?.Write("worker/" + Path.GetFileNameWithoutExtension(script), "warning",
+                    $"Python worker {Path.GetFileName(script)} {(last is null ? "produced no output" : "exited with an error")} (exit code {p.ExitCode})",
+                    IssueLog.Tail(await stderr.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None)));
             return last is null ? (null, "worker produced no output") : (last, null);
         }
         catch (OperationCanceledException)
         {
             try { p.Kill(entireProcessTree: true); } catch (Exception) { }
             ct.ThrowIfCancellationRequested();
+            IssueLog.Current?.Write("worker/" + Path.GetFileNameWithoutExtension(script), "warning",
+                $"Python worker {Path.GetFileName(script)} did not finish within {Timeout.TotalSeconds:0} s and was stopped");
             return (null, "timeout");
         }
     }

@@ -11,7 +11,7 @@ builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 // Every warning and error also lands in data\logs\issues (kept 30 days), so problems are explained after the fact.
 var dataDir = Path.GetFullPath(builder.Configuration["Monitor:DataDirectory"] ?? "data", builder.Environment.ContentRootPath);
-var issues = new IssueLog(dataDir);
+var issues = IssueLog.Current = new IssueLog(dataDir);
 builder.Services.AddSingleton(issues);
 builder.Logging.AddProvider(new IssueLoggerProvider(issues));
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
