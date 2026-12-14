@@ -1,0 +1,50 @@
+using ApmIa;
+
+static class IssueLogTests
+{
+    public static void Run()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "apm-ia-issues-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var now = new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+            var log = new IssueLog(dir, () => now);
+            log.Write("worker/tn", "warning", "TN worker failed: timeout", "trace 1");
+            now = now.AddMinutes(5);
+            log.Write("worker/tn", "warning", "TN worker failed: timeout", "trace 2");
+            T.Equal(1, log.Recent(50).Count, "repeat inside 10 min is throttled");
+            now = now.AddMinutes(6);
+            log.Write("worker/tn", "warning", "TN worker failed: timeout", "trace 3");
+            var r = log.Recent(50);
+            T.Equal(2, r.Count, "written again after 10 min");
+            T.Equal(1, r[0].Repeats, "suppressed count carried");
+            T.Equal("trace 3", r[0].Detail, "newest first");
+            log.Write("server", "info", "Server started");
+            T.Equal(3, log.Recent(50).Count, "other message not throttled");
+
+            // 18:31 UTC is 00:01 IST next day.
+            now = new DateTimeOffset(2026, 12, 14, 18, 31, 0, TimeSpan.Zero);
+            log.Write("server", "info", "after midnight");
+            T.True(File.Exists(Path.Combine(log.Directory, "2026-12-15.jsonl")), "IST day file");
+
+            File.WriteAllText(Path.Combine(log.Directory, "2026-11-13.jsonl"), "");
+            File.WriteAllText(Path.Combine(log.Directory, "2026-11-16.jsonl"), "");
+            File.WriteAllText(Path.Combine(log.Directory, "notes.txt"), "");
+            log.Prune(30); // today IST = 2026-12-15
+            T.False(File.Exists(Path.Combine(log.Directory, "2026-11-13.jsonl")), "32 days old pruned");
+            T.True(File.Exists(Path.Combine(log.Directory, "2026-11-16.jsonl")), "29 days old kept");
+            T.True(File.Exists(Path.Combine(log.Directory, "notes.txt")), "non-day file untouched");
+
+            // An unwritable log never throws to the caller.
+            var blocked = Path.Combine(dir, "blocked");
+            File.WriteAllText(blocked, "a file where the folder should be");
+            new IssueLog(blocked, () => now).Write("x", "warning", "y");
+
+            T.False(IssueLog.StartupMarker(dir), "first start is clean");
+            T.True(IssueLog.StartupMarker(dir), "marker left behind = unclean shutdown");
+            IssueLog.ClearMarker(dir);
+            T.False(IssueLog.StartupMarker(dir), "cleared marker = clean");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+}

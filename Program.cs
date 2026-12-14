@@ -9,6 +9,14 @@ if (builder.Environment.IsEnvironment("Testing") && int.TryParse(Environment.Get
 // Windows Event Log is unavailable to normal users; keep diagnostics on the console.
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
+// Every warning and error also lands in data\logs\issues (kept 30 days), so problems are explained after the fact.
+var dataDir = Path.GetFullPath(builder.Configuration["Monitor:DataDirectory"] ?? "data", builder.Environment.ContentRootPath);
+var issues = new IssueLog(dataDir);
+builder.Services.AddSingleton(issues);
+builder.Logging.AddProvider(new IssueLoggerProvider(issues));
+AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+    issues.Write("server", "critical", "Unhandled error: the server is closing (the supervisor restarts it)", e.ExceptionObject?.ToString());
+TaskScheduler.UnobservedTaskException += (_, e) => { issues.Write("server", "warning", "Unobserved background error", e.Exception.ToString()); e.SetObserved(); };
 // Bind explicitly: environment URL overrides cannot expose this app to the LAN.
 builder.WebHost.ConfigureKestrel(server =>
 {
@@ -27,6 +35,12 @@ builder.Services.AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().Add
     .AddHostedService(sp => sp.GetRequiredService<TnScheduler>()).AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var app = builder.Build();
+issues.Prune();
+if (IssueLog.StartupMarker(dataDir))
+    issues.Write("server", "warning", "The server did not shut down cleanly last time (crash, power cut or forced stop)");
+issues.Write("server", "info", "Server started");
+app.Lifetime.ApplicationStopped.Register(() => { issues.Write("server", "info", "Server stopped"); IssueLog.ClearMarker(dataDir); });
+var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Requests");
 var store = app.Services.GetRequiredService<StateStore>();
 await store.InitializeAsync(CancellationToken.None);
 if (store.Read().Running) app.Services.GetRequiredService<SleepGuard>().Enable();
@@ -54,8 +68,10 @@ app.Use(async (context, next) =>
     catch (BadHttpRequestException)
     { context.Response.StatusCode = 400; await context.Response.WriteAsJsonAsync(new { error = "Invalid request body." }); }
     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
-    catch (Exception)
-    { context.Response.StatusCode = 500; await context.Response.WriteAsJsonAsync(new { error = "The operation could not be saved. Check local data access and try again." }); }
+    catch (Exception ex)
+    {
+        requestLog.LogError(ex, "Request {Method} {Path} failed", context.Request.Method, context.Request.Path.Value);
+        context.Response.StatusCode = 500; await context.Response.WriteAsJsonAsync(new { error = "The operation could not be saved. Check local data access and try again." }); }
 });
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
