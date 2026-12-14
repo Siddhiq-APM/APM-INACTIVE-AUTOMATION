@@ -11,6 +11,31 @@ public sealed record XlsxImportRequest(string? ContentBase64);
 public sealed record CredentialRequest(string? PortalId, string? Username, string? Password);
 public sealed record PortalRequest(string? PortalId);
 public sealed record CleanupRequest(int OlderThanDays);
+public sealed record ClearDataRequest(string? Confirm);
+
+/// <summary>"Clear all data": start a new device set with its own reports. Every device, its status and its history
+/// go; the history files and a copy of state.json are moved to data/backups/cleared-*, never deleted. Settings,
+/// logins, Chrome profiles and the app's own health logs stay.</summary>
+public static class DataReset
+{
+    public static string Clear(string dataDir, AppState s, DateTimeOffset now)
+    {
+        var backup = Path.Combine(dataDir, "backups", "cleared-" + now.ToOffset(TimeSpan.FromMinutes(330)).ToString("yyyy-MM-dd_HHmm", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(backup);
+        var state = Path.Combine(dataDir, "state.json");
+        if (File.Exists(state)) File.Copy(state, Path.Combine(backup, "state.json"), true);
+        foreach (var (path, isDir, _) in Api.DayEntries(dataDir).ToList())
+        {
+            var target = Path.Combine(backup, Path.GetRelativePath(dataDir, path));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            try { if (isDir) Directory.Move(path, target); else File.Move(path, target, true); }
+            catch (IOException) { } // a file being written this instant stays; it only holds rows for devices now gone
+        }
+        s.Devices.Clear(); s.Status.Clear(); s.Info.Clear(); s.NotOnTn.Clear(); s.Categories.Clear();
+        s.Running = false; s.RunningSince = null;
+        return backup;
+    }
+}
 
 /// <summary>Local HTTP API (spec section 7). Every route value used in a path is pattern-validated first.</summary>
 public static partial class Api
@@ -462,6 +487,15 @@ public static partial class Api
             return new { bytes, oldestDay = oldest?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) };
         });
 
+        app.MapPost("/api/data/clear", async (ClearDataRequest r, CancellationToken ct) =>
+        {
+            if (r.Confirm != "CLEAR") return Bad("Type CLEAR to confirm.");
+            await monitor.StopAsync(ct);
+            var backup = await store.UpdateAsync(s => DataReset.Clear(store.DirectoryPath, s, DateTimeOffset.UtcNow), true, ct);
+            IssueLog.Current?.Write("server", "info", "All device data cleared by the operator", "Backup: " + backup);
+            return Results.Ok(new { backup });
+        });
+
         app.MapPost("/api/storage/cleanup", (CleanupRequest r) =>
         {
             if (r.OlderThanDays < 7) return Bad("olderThanDays must be at least 7.");
@@ -480,7 +514,7 @@ public static partial class Api
 
     /// <summary>Day files (events, readings: yyyy-MM-dd.jsonl) and day folders (logs: yyyy-MM-dd) directly under the three
     /// journal folders. Only names that parse as a date qualify, so state, credentials and profiles are never listed.</summary>
-    static IEnumerable<(string Path, bool IsDir, DateOnly Day)> DayEntries(string dataDir)
+    internal static IEnumerable<(string Path, bool IsDir, DateOnly Day)> DayEntries(string dataDir)
     {
         foreach (var (folder, dirs) in new[] { ("events", false), ("readings", false), ("categories", false), ("logs", true) })
         {

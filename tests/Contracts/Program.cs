@@ -15,4 +15,5 @@ IssueLogTests.Run();
 UsageTests.Run();
 DiagnosticsTests.Run();
 WorkerIssueTests.Run();
+DataResetTests.Run();
 Console.WriteLine("ALL PASSED");

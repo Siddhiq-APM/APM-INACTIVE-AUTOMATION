@@ -443,7 +443,10 @@ async function renderSettings() {
         '</div><div class="actions"><label class="check"><input id="s-auto" type="checkbox"' + (s.autoStart ? ' checked' : '') + '> Start automatically when Windows signs in</label><label class="check"><input id="s-sound" type="checkbox"' + (s.sound ? ' checked' : '') + '> Sound on TN inactive</label><button class="button" data-action="save-settings">Save settings</button></div></div></div>',
       storage: '<div class="card"><div class="card-head"><h2>Storage</h2></div><div class="card-body"><p>Used: <b>' + (st.bytes / 1048576).toFixed(1) + ' MB</b> · oldest day kept: ' + esc(st.oldestDay ? prettyDay(st.oldestDay) : 'none') + '</p>' +
         '<p class="sub">Deleting removes saved readings, event logs and evidence files older than the number of days below. Those events will no longer appear in reports or ZIP exports. The device list and logins are kept. This cannot be undone.</p>' +
-        '<div class="actions"><label for="s-days">Delete data older than</label><input id="s-days" type="number" min="7" value="90"> days <button class="button danger" data-action="cleanup">Delete old data</button></div></div></div>',
+        '<div class="actions"><label for="s-days">Delete data older than</label><input id="s-days" type="number" min="7" value="90"> days <button class="button danger" data-action="cleanup">Delete old data</button></div></div></div>' +
+        '<div class="card"><div class="card-head"><h2>Start a new device set</h2></div><div class="card-body">' +
+        '<p class="sub">Clears every device with its status, events, readings and category history, so the next Excel you upload gets its own reports. Download the current reports first. Monitoring stops. Nothing is deleted: the old data is moved to a backup folder (data\\backups). Logins, Chrome sessions and settings are kept.</p>' +
+        '<div class="actions"><button class="button danger" data-action="clear-all">Clear all data…</button></div></div></div>',
       health: '<div class="card"><div class="card-head"><h2>Health log</h2><button class="button" data-action="dl-diag">⬇ Download diagnostics (ZIP)</button></div><div class="card-body">' +
         '<p class="sub">The watchdog records every problem automatically: server errors and restarts, Chrome worker failures, login monitor stops and alerts as they start and clear. Kept 30 days in data\\logs\\issues. The diagnostics ZIP holds these logs only, never logins or Chrome profiles.</p>' +
         (iss.length ? '<table class="issues"><thead><tr><th class="c-time">Time</th><th class="c-lvl">Level</th><th class="c-src">Where</th><th>What happened</th></tr></thead><tbody>' + iss.map(i =>
@@ -521,6 +524,13 @@ document.addEventListener('click', async e => {
     else if (a === 'cleanup') {
       const n = parseInt($('s-days').value, 10);
       if (confirm('Permanently delete readings, event logs and evidence older than ' + n + ' days? This cannot be undone.')) { const r = await api('/api/storage/cleanup', { olderThanDays: n }); toast('Deleted ' + r.deleted + ' item(s).'); renderSettings(); }
+    }
+    else if (a === 'clear-all') {
+      if (prompt('This removes ALL devices and their history from the app (a backup copy is kept in data\\backups).\nDownload your reports first.\n\nType CLEAR to continue:') === 'CLEAR') {
+        const r = await api('/api/data/clear', { confirm: 'CLEAR' });
+        toast('All data cleared. Backup: ' + r.backup);
+        setTimeout(() => location.reload(), 2500);
+      } else toast('Nothing was cleared.');
     }
     else if (a === 'exit') { if (confirm('Exit the application? Monitoring will stop.')) { await api('/api/app/exit', {}); toast('Application is exiting.'); } }
   } catch (x) { toast(x.message, true); }
