@@ -115,3 +115,31 @@ public sealed class IssueLoggerProvider(IssueLog issues) : ILoggerProvider
         }
     }
 }
+
+/// <summary>The diagnostics ZIP an operator sends for support: issue logs, the watchdog log, server output and a summary.
+/// Built from these named folders only, so credentials, state, readings and Chrome profiles can never be included.</summary>
+public static class Diagnostics
+{
+    public static void WriteZip(Stream output, string dataDir, string summary)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(output, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true);
+        void Add(string path, string name)
+        {
+            try
+            {
+                // Files the server or supervisor still writes to are read with sharing allowed.
+                using var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var dst = zip.CreateEntry(name, System.IO.Compression.CompressionLevel.Optimal).Open();
+                src.CopyTo(dst);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        IEnumerable<FileInfo> Files(string rel, string pattern) =>
+            System.IO.Directory.Exists(Path.Combine(dataDir, rel)) ? new DirectoryInfo(Path.Combine(dataDir, rel)).EnumerateFiles(pattern) : [];
+        foreach (var f in Files(Path.Combine("logs", "issues"), "*.jsonl")) Add(f.FullName, "issues/" + f.Name);
+        foreach (var f in Files("watchdog", "watchdog.jsonl")) Add(f.FullName, "watchdog/" + f.Name);
+        foreach (var f in Files(Path.Combine("logs", "server"), "server-*.log").OrderByDescending(f => f.LastWriteTimeUtc).Take(20)) Add(f.FullName, "server/" + f.Name);
+        using var s = new StreamWriter(zip.CreateEntry("summary.txt").Open(), Encoding.UTF8);
+        s.Write(summary);
+    }
+}

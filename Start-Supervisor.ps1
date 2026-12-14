@@ -16,16 +16,29 @@ $stopWorkers = $false
 $server = $null
 
 function Start-Server {
-    if (Test-Path $packaged) { Start-Process $packaged -ArgumentList @('--urls', $url) -WorkingDirectory $root -WindowStyle Hidden -PassThru }
-    else {
-        # Hidden (a stray console window was easy to close by mistake) and logged, so an unexpected exit can be explained.
-        $logs = Join-Path $root 'data\logs\server'; New-Item -ItemType Directory -Force $logs | Out-Null
-        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-        $p = Start-Process dotnet -ArgumentList @($dll, '--urls', $url) -WorkingDirectory $root -WindowStyle Hidden -PassThru `
-            -RedirectStandardOutput (Join-Path $logs "server-$stamp.out.log") -RedirectStandardError (Join-Path $logs "server-$stamp.err.log")
-        $null = $p.Handle  # keeps the handle so ExitCode is readable after exit
-        $p
-    }
+    # Hidden (a stray console window was easy to close by mistake) and logged in every layout, installed PCs included,
+    # so an unexpected exit can be explained. Only the newest 30 runs' logs are kept.
+    $logs = Join-Path $root 'data\logs\server'; New-Item -ItemType Directory -Force $logs | Out-Null
+    Get-ChildItem $logs -Filter 'server-*.out.log' | Sort-Object Name -Descending | Select-Object -Skip 29 |
+        ForEach-Object { Remove-Item $_.FullName, ($_.FullName -replace '\.out\.log$', '.err.log') -ErrorAction SilentlyContinue }
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $out = Join-Path $logs "server-$stamp.out.log"; $err = Join-Path $logs "server-$stamp.err.log"
+    if (Test-Path $packaged) { $p = Start-Process $packaged -ArgumentList @('--urls', $url) -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err }
+    else { $p = Start-Process dotnet -ArgumentList @($dll, '--urls', $url) -WorkingDirectory $root -WindowStyle Hidden -PassThru -RedirectStandardOutput $out -RedirectStandardError $err }
+    $null = $p.Handle  # keeps the handle so ExitCode is readable after exit
+    $p
+}
+
+# Same format as the server's issue log (data\logs\issues\yyyy-MM-dd.jsonl, IST day), so a crash the server could not
+# record itself still shows in Settings > Health and in the diagnostics ZIP.
+function Write-Issue([string]$severity, [string]$message) {
+    try {
+        $dir = Join-Path $root 'data\logs\issues'; New-Item -ItemType Directory -Force $dir | Out-Null
+        $now = [DateTimeOffset]::UtcNow
+        $day = $now.ToOffset([TimeSpan]::FromMinutes(330)).ToString('yyyy-MM-dd')
+        $line = @{ at = $now.ToString('o'); source = 'supervisor'; severity = $severity; message = $message } | ConvertTo-Json -Compress
+        [IO.File]::AppendAllText((Join-Path $dir "$day.jsonl"), $line + "`n", [Text.UTF8Encoding]::new($false))
+    } catch { }
 }
 
 try {
@@ -43,6 +56,7 @@ try {
         if ($server.HasExited) {
             if (Test-Path $flag) { Remove-Item $flag -ErrorAction SilentlyContinue; break }  # deliberate exit: stop for good
             Write-Host "$(Get-Date -Format 'HH:mm:ss') Server exited unexpectedly (exit code $($server.ExitCode)); restarting in 5 s. Output: data\logs\server"
+            Write-Issue 'critical' "The server closed unexpectedly (exit code $($server.ExitCode)); restarted automatically. Its output is in data\logs\server."
             Start-Sleep -Seconds 5
             $server = Start-Server
             continue

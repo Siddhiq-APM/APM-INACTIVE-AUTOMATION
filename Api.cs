@@ -1,3 +1,4 @@
+using System.Text;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -405,6 +406,31 @@ public static partial class Api
             File.WriteAllText(Path.Combine(store.DirectoryPath, "exit-requested"), DateTimeOffset.UtcNow.ToString("O"));
             lifetime.StopApplication();
             return Results.Ok(new { exiting = true });
+        });
+
+        app.MapGet("/api/issues", (HttpRequest req, IssueLog issues) =>
+            issues.Recent(int.TryParse(req.Query["limit"], out var n) ? Math.Clamp(n, 1, 200) : 50));
+
+        app.MapGet("/api/diagnostics.zip", (IssueLog issues, WatchdogService watchdog) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var s = store.Read();
+            var summary = new StringBuilder()
+                .AppendLine($"APM Inactive Automation diagnostics, generated {now.ToOffset(TimeSpan.FromMinutes(330)):dd MMM yyyy HH:mm} IST")
+                .AppendLine($"Version: {typeof(Api).Assembly.GetName().Version}")
+                .AppendLine($"Monitoring: {(s.Running ? "running" : "stopped")}, devices: {s.Devices.Count}, Chrome workers configured: {Workers.Count(s.Settings)}")
+                .AppendLine($"Windows: {Environment.OSVersion.VersionString}, memory in use: {Environment.WorkingSet / (1024 * 1024)} MB")
+                .AppendLine().AppendLine("Alerts now:");
+            foreach (var a in watchdog.Current) summary.AppendLine($"  [{a.Severity}] {a.Message}");
+            summary.AppendLine().AppendLine("Newest issues:");
+            foreach (var i in issues.Recent(30)) summary.AppendLine($"  {i.At.ToOffset(TimeSpan.FromMinutes(330)):dd MMM HH:mm:ss} [{i.Severity}] {i.Source}: {i.Message}{(i.Repeats is { } r ? $" (+{r} repeats)" : "")}");
+            return Results.Stream(async body =>
+            {
+                await using var temp = new FileStream(Path.GetTempFileName(), FileMode.Create, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose);
+                Diagnostics.WriteZip(temp, store.DirectoryPath, summary.ToString());
+                temp.Position = 0;
+                await temp.CopyToAsync(body);
+            }, "application/zip", $"apm-ia-diagnostics_{now.ToOffset(TimeSpan.FromMinutes(330)):yyyy-MM-dd_HHmm}.zip");
         });
 
         app.MapGet("/api/storage", () =>

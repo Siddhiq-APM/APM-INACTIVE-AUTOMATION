@@ -48,3 +48,34 @@ static class IssueLogTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 }
+
+static class DiagnosticsTests
+{
+    public static void Run()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "apm-ia-diag-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            foreach (var (rel, text) in new[] {
+                ("logs/issues/2026-12-14.jsonl", "{}"), ("watchdog/watchdog.jsonl", "{}"), ("logs/server/server-1.out.log", "ok"),
+                ("credentials.dpapi", "secret"), ("state.json", "{}"), ("profiles/unified_profile/Cookies", "c"), ("readings/2026-12-14.jsonl", "{}") })
+            {
+                var p = Path.Combine(dir, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+                File.WriteAllText(p, text);
+            }
+            using var ms = new MemoryStream();
+            Diagnostics.WriteZip(ms, dir, "summary text");
+            ms.Position = 0;
+            using var zip = new System.IO.Compression.ZipArchive(ms);
+            var names = zip.Entries.Select(e => e.FullName.Replace('\\', '/')).ToHashSet();
+            T.True(names.Contains("issues/2026-12-14.jsonl"), "issue log included");
+            T.True(names.Contains("watchdog/watchdog.jsonl"), "watchdog log included");
+            T.True(names.Contains("server/server-1.out.log"), "server log included");
+            T.True(names.Contains("summary.txt"), "summary included");
+            T.False(names.Any(n => n.Contains("credentials") || n.Contains("state.json") || n.Contains("profiles") || n.Contains("Cookies")), "no secrets or profiles");
+            T.Equal(4, names.Count, "only named folders");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+}

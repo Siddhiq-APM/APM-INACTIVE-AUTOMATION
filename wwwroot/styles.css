@@ -262,7 +262,6 @@ tr.date-row td{background:#f3f6f4;font-weight:700;color:var(--ink);font-size:12p
 .mtable td .spill{margin-left:0}
 .mpager{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding-top:10px}.mpager .sub{display:inline}
 .button.small{padding:5px 10px;font-size:12px}
-.nowrap{white-space:nowrap}
 .evr td{border-left:0}.evr td:first-child{border-left:4px solid transparent}
 .evr.off td:first-child{border-left-color:var(--bad)}.evr.on td:first-child{border-left-color:#3fae7e}.evr.resolved td:first-child{border-left-color:#9fd3bb}
 .evr-dir{font-weight:700}.evr.off .evr-dir{color:var(--bad)}.evr.on .evr-dir{color:var(--ok)}.evr.resolved .evr-dir{color:var(--muted)}
@@ -289,3 +288,6 @@ table.compact th,table.packets th{padding:7px 10px}table.compact td,table.packet
 .catbtn b{font-family:Consolas,monospace}.catbtn strong{margin-left:4px}.catbtn.cat-A b{color:#2f5f8f}.catbtn.cat-B b{color:#8a4b00}.catbtn:hover{box-shadow:var(--shadow)}
 .cat-row td:first-child{border-left:4px solid #b9a5e0}.cat-row.cclear .evr-dir{color:var(--muted)}.cat-row .evr-dir{color:#5b3f9e}
 .catnow p{margin:4px 0;color:var(--ink)}
+
+/* Health log */
+pre.detail{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;font-size:12px;background:#f4f6f4;padding:8px;border-radius:6px;margin:6px 0 0}

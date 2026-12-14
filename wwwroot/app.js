@@ -424,7 +424,7 @@ const mask = u => u ? '•'.repeat(Math.max(3, u.length - 3)) + u.slice(-3) : ''
 async function renderSettings() {
   $('content').innerHTML = '<p>Loading…</p>';
   try {
-    const [s, cr, st] = await Promise.all([api('/api/settings'), api('/api/credentials'), api('/api/storage')]);
+    const [s, cr, st, iss] = await Promise.all([api('/api/settings'), api('/api/credentials'), api('/api/storage'), sTab === 'health' ? api('/api/issues?limit=40') : []]);
     settingsCache = s; credsCache = cr;
     const num = (id, label, v, min, max, help) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="number" step="any" min="' + min + '" max="' + max + '" value="' + v + '">' + (help ? '<small class="sub">' + help + '</small>' : '') + '</div>';
     const cred = (id, name) => '<div class="cred-row"><strong>' + name + '</strong><input id="u-' + id + '" autocomplete="off" placeholder="' + esc(cr[id] ? 'Saved: ' + mask(cr[id]) + ' (type to change)' : 'Username') + '" aria-label="' + name + ' username">' +
@@ -444,10 +444,17 @@ async function renderSettings() {
       storage: '<div class="card"><div class="card-head"><h2>Storage</h2></div><div class="card-body"><p>Used: <b>' + (st.bytes / 1048576).toFixed(1) + ' MB</b> · oldest day kept: ' + esc(st.oldestDay ? prettyDay(st.oldestDay) : 'none') + '</p>' +
         '<p class="sub">Deleting removes saved readings, event logs and evidence files older than the number of days below. Those events will no longer appear in reports or ZIP exports. The device list and logins are kept. This cannot be undone.</p>' +
         '<div class="actions"><label for="s-days">Delete data older than</label><input id="s-days" type="number" min="7" value="90"> days <button class="button danger" data-action="cleanup">Delete old data</button></div></div></div>',
+      health: '<div class="card"><div class="card-head"><h2>Health log</h2><button class="button" data-action="dl-diag">⬇ Download diagnostics (ZIP)</button></div><div class="card-body">' +
+        '<p class="sub">The watchdog records every problem automatically: server errors and restarts, Chrome worker failures, login monitor stops and alerts as they start and clear. Kept 30 days in data\\logs\\issues. The diagnostics ZIP holds these logs only, never logins or Chrome profiles.</p>' +
+        (iss.length ? '<table class="mtable"><thead><tr><th>Time</th><th>Level</th><th>Where</th><th>What happened</th></tr></thead><tbody>' + iss.map(i =>
+          '<tr><td class="nowrap">' + esc(fmt(new Date(i.at), { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</td><td>' +
+          badge(i.severity, i.severity === 'critical' || i.severity === 'high' ? 'high' : i.severity === 'warning' ? 'review' : 'neutral') + '</td><td>' + esc(i.source) + '</td><td>' + esc(i.message) +
+          (i.repeats ? ' <span class="sub">(+' + i.repeats + ' more)</span>' : '') + (i.detail ? '<details><summary class="sub">details</summary><pre class="detail">' + esc(i.detail) + '</pre></details>' : '') + '</td></tr>').join('') + '</tbody></table>'
+          : '<p>No problems recorded today or yesterday.</p>') + '</div></div>',
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
     };
     $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">SETTINGS</div><h1>Settings &amp; connection</h1></div><div class="seg">' +
-      tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('storage', 'Storage') + tab('app', 'Application') + '</div></div>' + body[sTab];
+      tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('storage', 'Storage') + tab('health', 'Health') + tab('app', 'Application') + '</div></div>' + body[sTab];
   } catch (x) { $('content').innerHTML = '<p>' + esc(x.message) + '</p>'; }
 }
 async function saveSettings() {
@@ -503,6 +510,7 @@ document.addEventListener('click', async e => {
     else if (a === 'dl-xlsx') window.location.assign('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-cats') window.location.assign('/api/reports/categories.xlsx?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
     else if (a === 'save-cred') {
       const id = p.p, username = $('u-' + id).value.trim() || credsCache[id] || '';
