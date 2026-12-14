@@ -239,7 +239,7 @@ function renderMonitor() {
   const k = (label, n, action, filter, cls) => '<button class="kpi ' + cls + '" data-action="' + action + '" data-filter="' + filter + '"><strong>' + n + '</strong><span>' + esc(label) + '</span></button>';
   const tab = (v, label, n) => '<button class="mtab' + (monTab === v ? ' on' : '') + '" data-action="mtab" data-v="' + v + '">' + label + ' <span class="acount">' + n + '</span></button>';
   $('content').innerHTML =
-    '<div class="mhead"><h1>Live monitor</h1><span class="sub">' + (s.running ? 'Running since ' + esc(fullDate(s.runningSince)) : 'Monitoring is stopped — press Start monitoring at the top.') +
+    '<div class="mhead"><h1>Live monitor</h1><span class="sub">' + (s.running ? 'Running since ' + esc(fullDate(s.runningSince)) : (s.remote ? 'Monitoring is stopped on the monitoring PC.' : 'Monitoring is stopped — press Start monitoring at the top.')) +
     (s.tnPass ? ' · TN pass ' + s.tnPass.current + ': ' + s.tnPass.checked + ' / ' + s.tnPass.total + ' checked' +
       (s.tnPass.minutesLeft ? ' (~' + (s.tnPass.minutesLeft >= 60 ? Math.floor(s.tnPass.minutesLeft / 60) + ' h ' : '') + s.tnPass.minutesLeft % 60 + ' min left)' : '') +
       ' · full passes done: <b>' + s.tnPass.done + '</b>' : '') + ' · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</span></div>' + alerts +
