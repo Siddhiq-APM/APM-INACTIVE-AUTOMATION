@@ -446,8 +446,8 @@ async function renderSettings() {
         '<div class="actions"><label for="s-days">Delete data older than</label><input id="s-days" type="number" min="7" value="90"> days <button class="button danger" data-action="cleanup">Delete old data</button></div></div></div>',
       health: '<div class="card"><div class="card-head"><h2>Health log</h2><button class="button" data-action="dl-diag">⬇ Download diagnostics (ZIP)</button></div><div class="card-body">' +
         '<p class="sub">The watchdog records every problem automatically: server errors and restarts, Chrome worker failures, login monitor stops and alerts as they start and clear. Kept 30 days in data\\logs\\issues. The diagnostics ZIP holds these logs only, never logins or Chrome profiles.</p>' +
-        (iss.length ? '<table class="mtable"><thead><tr><th>Time</th><th>Level</th><th>Where</th><th>What happened</th></tr></thead><tbody>' + iss.map(i =>
-          '<tr><td class="nowrap">' + esc(fmt(new Date(i.at), { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })) + '</td><td>' +
+        (iss.length ? '<table class="issues"><thead><tr><th class="c-time">Time</th><th class="c-lvl">Level</th><th class="c-src">Where</th><th>What happened</th></tr></thead><tbody>' + iss.map(i =>
+          '<tr><td>' + esc(fmt(new Date(i.at), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).replace(',', '')) + '</td><td>' +
           badge(i.severity, i.severity === 'critical' || i.severity === 'high' ? 'high' : i.severity === 'warning' ? 'review' : 'neutral') + '</td><td>' + esc(i.source) + '</td><td>' + esc(i.message) +
           (i.repeats ? ' <span class="sub">(+' + i.repeats + ' more)</span>' : '') + (i.detail ? '<details><summary class="sub">details</summary><pre class="detail">' + esc(i.detail) + '</pre></details>' : '') + '</td></tr>').join('') + '</tbody></table>'
           : '<p>No problems recorded today or yesterday.</p>') + '</div></div>',

@@ -79,3 +79,27 @@ static class DiagnosticsTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 }
+
+static class WorkerIssueTests
+{
+    public static void Run()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "apm-ia-wk-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var before = IssueLog.Current;
+        try
+        {
+            var script = Path.Combine(dir, "tn_check.py");
+            File.WriteAllText(script, "import sys\nsys.stderr.write('Traceback: worker blew up\\n')\nsys.exit(3)\n");
+            var log = IssueLog.Current = new IssueLog(dir);
+            var runner = new TnRunner(Microsoft.Extensions.Options.Options.Create(new MonitorOptions { TnWorkerScript = script }), new TestEnv(dir));
+            var raw = runner.CheckAsync("861329081114630", 0, CancellationToken.None).GetAwaiter().GetResult();
+            T.False(raw.Ok, "failed worker reported as not ok");
+            var e = log.Recent(5).Single();
+            T.Equal("worker/tn_check", e.Source, "worker source");
+            T.True(e.Message.Contains("exit code 3"), "exit code in message: " + e.Message);
+            T.True(e.Detail?.Contains("worker blew up") == true, "stderr kept");
+        }
+        finally { IssueLog.Current = before; try { Directory.Delete(dir, true); } catch { } }
+    }
+}

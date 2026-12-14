@@ -14,4 +14,5 @@ CategoryTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 DiagnosticsTests.Run();
+WorkerIssueTests.Run();
 Console.WriteLine("ALL PASSED");
