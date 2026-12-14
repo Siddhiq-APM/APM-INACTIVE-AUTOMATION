@@ -19,6 +19,8 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
     public int DeviceCount => store.Read().Devices.Count;
     public event Action<MonitorEvent>? EventRaised;
 
+    public TnPasses Passes { get; } = new();
+
     public async Task StartAsync(CancellationToken ct)
     {
         await store.UpdateAsync(s =>
@@ -131,4 +133,29 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
         try { EventRaised?.Invoke(e); }
         catch (Exception x) { log?.LogError(x, "Event subscriber failed."); }
     }
+}
+
+
+/// <summary>Counts TN full passes since monitoring started: a pass ends once every device has been checked on TN
+/// after the previous pass ended. ponytail: in memory, so a server restart starts the count again at 0.</summary>
+public sealed class TnPasses
+{
+    readonly object gate = new();
+    DateTimeOffset runningSince, passStart;
+    int done;
+
+    public (int Done, int Checked) Update(DateTimeOffset since, IReadOnlyList<DateTimeOffset?> lastTnCheck, DateTimeOffset now)
+    {
+        lock (gate)
+        {
+            if (since != runningSince) { runningSince = since; passStart = since; done = 0; }
+            var count = lastTnCheck.Count(t => t >= passStart);
+            if (lastTnCheck.Count > 0 && count == lastTnCheck.Count) { done++; passStart = now; count = 0; }
+            return (done, count);
+        }
+    }
+
+    /// <summary>Minutes to check <paramref name="remaining"/> devices at the rate of the last window; 0 = no rate yet.</summary>
+    public static int MinutesLeft(int remaining, int checksInWindow, int windowMinutes) =>
+        checksInWindow == 0 ? 0 : (int)Math.Ceiling(remaining / ((double)checksInWindow / windowMinutes));
 }

@@ -151,6 +151,8 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         var now = DateTimeOffset.UtcNow;
         var running = monitor.Running;
         if (!running) runningSince = default; else if (runningSince == default) runningSince = now;
+        if (running && store.Read() is { } st) // keeps counting TN passes while no dashboard is open
+            monitor.Passes.Update(st.RunningSince ?? now, [.. st.Devices.Select(d => st.Status.GetValueOrDefault(d.Imei)?.Tn.LastCheckedAt)], now);
         var count = Workers.Count(store.Read().Settings);
         var alive = count;
         var network = false;

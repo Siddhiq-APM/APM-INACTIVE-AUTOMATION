@@ -235,11 +235,13 @@ function renderMonitor() {
   const tab = (v, label, n) => '<button class="mtab' + (monTab === v ? ' on' : '') + '" data-action="mtab" data-v="' + v + '">' + label + ' <span class="acount">' + n + '</span></button>';
   $('content').innerHTML =
     '<div class="mhead"><h1>Live monitor</h1><span class="sub">' + (s.running ? 'Running since ' + esc(fullDate(s.runningSince)) : 'Monitoring is stopped — press Start monitoring at the top.') +
-    ' · TN full pass ~' + s.tnRotationMinutes + ' min · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</span></div>' + alerts +
+    (s.tnPass ? ' · TN pass ' + s.tnPass.current + ': ' + s.tnPass.checked + ' / ' + s.tnPass.total + ' checked' +
+      (s.tnPass.minutesLeft ? ' (~' + (s.tnPass.minutesLeft >= 60 ? Math.floor(s.tnPass.minutesLeft / 60) + ' h ' : '') + s.tnPass.minutesLeft % 60 + ' min left)' : '') +
+      ' · full passes done: <b>' + s.tnPass.done + '</b>' : '') + ' · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</span></div>' + alerts +
     '<div class="kpis">' + k('TN inactive', c.tnInactive, 'tile', 'tn-inactive', 'k-red') + k('APM inactive', c.apmInactive, 'tile', 'apm-inactive', 'k-amber') +
     k('Went offline today', c.offlineToday, 'evtile', 'Inactive', 'k-red-soft') + k('Came online today', c.onlineToday, 'evtile', 'Active', 'k-green') +
     k('TN active', c.tnActive, 'tile', 'tn-active', '') + k('APM active', c.apmActive, 'tile', 'apm-active', '') +
-    k(c.notOnTn ? 'Unknown (' + c.notOnTn + ' not on TN)' : 'Unknown', c.unknown, 'tile', 'unknown', 'k-blue') + k('All devices', c.devices, 'tile', '', '') + '</div>' +
+    k('Unknown' + ([c.tnNotChecked ? c.tnNotChecked + ' not checked on TN yet' : '', c.notOnTn ? c.notOnTn + ' not on TN' : ''].filter(Boolean).map(x => ' (' + x + ')').join('')), c.unknown, 'tile', 'unknown', 'k-blue') + k('All devices', c.devices, 'tile', '', '') + '</div>' +
     '<div class="catstrip"><span class="sub il">Categories now:</span>' + CATS.map(([code, title]) => '<button class="catbtn cat-' + code[0] + '" data-action="tile" data-filter="cat-' + code + '" title="' + esc(title) + '"><b>' + code + '</b> ' + esc(title) + ' <strong>' + ((c.categories || {})[code] ?? 0) + '</strong></button>').join('') + '</div>' +
     '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now', attention ? attention.length : '…') + tab('events', 'Live events today', events.length + catChanges.length) + '</div>' +
     '<div class="mbody">' + (monTab === 'attention' ? renderAttention() : renderEvents()) + '</div></section>';

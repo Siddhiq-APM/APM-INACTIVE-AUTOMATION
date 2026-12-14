@@ -162,11 +162,13 @@ public static partial class Api
                     apmActive = states.Count(d => d.Apm.Confirmed == Status.Active), apmInactive = states.Count(d => d.Apm.Confirmed == Status.Inactive),
                     unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
                     notOnTn = s.Devices.Count(d => s.NotOnTn.ContainsKey(d.Imei)),
+                    tnNotChecked = states.Count(d => d.Tn.LastCheckedAt is null),
                     categories = Categories.All.ToDictionary(c => c.Code, c => s.Devices.Count(d => s.Categories.GetValueOrDefault(d.Imei)?.ContainsKey(c.Code) == true)),
                     offlineToday = today.Where(e => e.Direction == Status.Inactive).Select(e => e.Imei).Distinct().Count(),
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
+                tnPass = s.Running ? PassInfo(monitor.Passes, s, states, now) : null,
                 alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
             };
         });
@@ -520,6 +522,13 @@ public static partial class Api
 
     /// <summary>Day files (events, readings: yyyy-MM-dd.jsonl) and day folders (logs: yyyy-MM-dd) directly under the three
     /// journal folders. Only names that parse as a date qualify, so state, credentials and profiles are never listed.</summary>
+    static object PassInfo(TnPasses passes, AppState s, List<DeviceState> states, DateTimeOffset now)
+    {
+        var (done, chk) = passes.Update(s.RunningSince ?? now, [.. states.Select(d => d.Tn.LastCheckedAt)], now);
+        var rate = ReadingStats.Shared.Counts(Server.Tn, now.AddMinutes(-15)).Total;
+        return new { done, current = done + 1, @checked = chk, total = states.Count, minutesLeft = TnPasses.MinutesLeft(states.Count - chk, rate, 15) };
+    }
+
     internal static IEnumerable<(string Path, bool IsDir, DateOnly Day)> DayEntries(string dataDir)
     {
         foreach (var (folder, dirs) in new[] { ("events", false), ("readings", false), ("categories", false), ("logs", true) })
