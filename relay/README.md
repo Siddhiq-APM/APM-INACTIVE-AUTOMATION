@@ -9,11 +9,12 @@ It never travels over the network (the PC proves it knows it).
 
 ## 2. Run on the server
 
-### Linux (`dist/relay/linux-x64/apm-ia-relay`)
+### Linux (`dist/relay/portable`, needs the .NET 10 ASP.NET Core runtime: `aspnetcore-runtime-10.0`)
 ```sh
-chmod +x apm-ia-relay
-APM_IA_RELAY_KEY='your-secret-key-here' ./apm-ia-relay
+APM_IA_RELAY_KEY='your-secret-key-here' dotnet apm-ia-relay.dll
 ```
+(A self-contained Linux build, needing no .NET install, can be made with
+`dotnet publish relay/ApmIa.Relay.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o dist/relay/linux-x64`.)
 To keep it running after reboots, `/etc/systemd/system/apm-ia-relay.service`:
 ```ini
 [Unit]
@@ -21,7 +22,7 @@ Description=APM IA remote viewer relay
 After=network-online.target
 
 [Service]
-ExecStart=/opt/apm-ia-relay/apm-ia-relay
+ExecStart=/usr/bin/dotnet /opt/apm-ia-relay/apm-ia-relay.dll
 EnvironmentFile=/etc/apm-ia-relay.env
 Restart=always
 User=nobody
