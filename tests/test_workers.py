@@ -114,6 +114,21 @@ with open(_llb.STATUS_FILE, encoding="utf-8"):
 assert not list(_d.glob("*.tmp")), "temporary status file left behind"
 _llb.write_status(False, False)
 assert json.loads(_llb.STATUS_FILE.read_text(encoding="utf-8"))["apm"] is False
+# Logged out means TN's page shows its login form; a Chrome the monitor cannot attach to is unknown (None),
+# never "logged out" (frozen workers 6 and 7 were parked for a CAPTCHA on 14 Dec).
+from launch_login_browser import worker_login_state
+class _Conn:
+    def __init__(self, ok, pages): self.ok, self.contexts = ok, [type("C", (), {"pages": pages})()] if pages is not None else []
+    def is_connected(self): return self.ok
+class _Pg:
+    def __init__(self, url): self.url = url
+async def _auth_yes(p, mode): return True
+async def _auth_no(p, mode): return False
+assert asyncio.run(worker_login_state(None, "stavlts", "tn", _auth_yes)) is None, "never attached: unknown"
+assert asyncio.run(worker_login_state(_Conn(False, []), "stavlts", "tn", _auth_yes)) is None, "connection lost: unknown"
+assert asyncio.run(worker_login_state(_Conn(True, [_Pg("https://stavlts.tn.gov.in/#")]), "stavlts", "tn", _auth_yes)) is True
+assert asyncio.run(worker_login_state(_Conn(True, [_Pg("https://stavlts.tn.gov.in/#")]), "stavlts", "tn", _auth_no)) is False
+assert asyncio.run(worker_login_state(_Conn(True, [_Pg("about:blank")]), "stavlts", "tn", _auth_yes)) is False, "no TN tab: not logged in"
 print("PY OK")
 
 # A helper must exit once the server that started it is gone (orphans froze worker tabs on restart).

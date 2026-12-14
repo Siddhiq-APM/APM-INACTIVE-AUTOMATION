@@ -324,6 +324,17 @@ async def authenticated(page, portal: str) -> bool:
     except Exception:
         return False
 
+async def worker_login_state(connection, host: str, mode: str, check=None):
+    """True/False when the worker's TN tab could be read; None when its Chrome cannot be attached (frozen or
+    restarting). A frozen worker is not logged out: calling it that parked it for a CAPTCHA nobody could type."""
+    if not connection or not connection.is_connected() or not connection.contexts:
+        return None
+    pages = [p for p in connection.contexts[0].pages if host in (p.url or "").lower()]
+    if not pages:
+        return False
+    return any(await asyncio.gather(*((check or authenticated)(p, mode) for p in pages)))
+
+
 async def restore_apm_report(page) -> bool:
     """Return an authenticated APM tab to the workflow's original report URL."""
     try:
@@ -500,11 +511,7 @@ async def main() -> None:
                 if not await authenticated(monitored_page, "apm" if portal == "apmconnect" else "tn"):
                     await autofill(monitored_page, portal, credentials)
             async def worker_authenticated(worker_port):
-                connection = monitored_browsers.get(worker_port)
-                if not connection or not connection.is_connected() or not connection.contexts:
-                    return False
-                pages = [p for p in connection.contexts[0].pages if primary_host in (p.url or "").lower()]
-                return any(await asyncio.gather(*(authenticated(p, primary_mode) for p in pages))) if pages else False
+                return await worker_login_state(monitored_browsers.get(worker_port), primary_host, primary_mode)
             if not MONITOR_MODE and (fronted is None or await authenticated(fronted, "tn")):
                 # Walk the operator through each logged-out worker in turn: one CAPTCHA per tab.
                 fronted = None
@@ -515,8 +522,10 @@ async def main() -> None:
                             print("Showing the next TN tab that needs its CAPTCHA.", flush=True)
                         break
             checks = await asyncio.gather(*(worker_authenticated(port) for _, port in WORKERS), return_exceptions=True)
-            worker_status = {str(slot + 1): result is True for (slot, _), result in zip(WORKERS, checks)}
-            tn_ok = any(worker_status.values())
+            # true / false / null (could not attach: unknown, not logged out)
+            worker_status = {str(slot + 1): result if result is None or isinstance(result, bool) else None
+                             for (slot, _), result in zip(WORKERS, checks)}
+            tn_ok = any(v is True for v in worker_status.values())
             apm_ok = await authenticated(apm_page, "apm") if INCLUDE_APM and apm_page is not None else True
             if apm_ok and INCLUDE_APM:
                 # The queue retries the original job immediately after this

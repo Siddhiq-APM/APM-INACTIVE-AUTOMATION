@@ -430,7 +430,10 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
             using var doc = JsonDocument.Parse(loginStatusJson);
             if (doc.RootElement.ValueKind != JsonValueKind.Object ||
                 !doc.RootElement.TryGetProperty("workers", out var w) || w.ValueKind != JsonValueKind.Object) return [];
-            return [.. brokenSlots.Where(s => w.TryGetProperty((s + 1).ToString(CultureInfo.InvariantCulture), out var v) && v.ValueKind == JsonValueKind.True)];
+            // null = the login monitor could not attach (a frozen Chrome): release it so its next check finds the
+            // frozen tab and the tab is replaced; parked, it waited for a CAPTCHA nobody could type.
+            return [.. brokenSlots.Where(s => w.TryGetProperty((s + 1).ToString(CultureInfo.InvariantCulture), out var v)
+                && v.ValueKind is JsonValueKind.True or JsonValueKind.Null)];
         }
         catch (JsonException) { return []; }
     }
