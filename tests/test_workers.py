@@ -47,9 +47,14 @@ class FakeKeyboard:
 
 
 class FakePage:
-    def __init__(self, raises=False, modal_open=False, stuck=False):
+    def __init__(self, raises=False, modal_open=False, stuck=False, survives_reload=False):
         self.url, self.raises, self.modal_open, self.stuck = "https://tn/vehicles", raises, modal_open, stuck
+        self.survives_reload, self.reloads = survives_reload, 0
         self.keyboard = FakeKeyboard(self)
+
+    async def goto(self, url, **kw):
+        self.reloads += 1
+        self.modal_open = self.modal_open and self.survives_reload
 
     def locator(self, sel):
         return FakeLocator(self, sel)
@@ -58,8 +63,13 @@ class FakePage:
 assert asyncio.run(login_form_visible(FakePage(raises=True))) is True, "login check fails closed"
 assert asyncio.run(login_form_visible(FakePage())) is False
 asyncio.run(close_stale_modal(FakePage(modal_open=True)))  # closes via Escape: no error
+# A pop-up that ignores Close and Escape failed every later check on that worker (76x in 30 min, laptop
+# 14 Dec 16:30): reload the TN page, which always clears it, instead of failing forever.
+_p = FakePage(modal_open=True, stuck=True)
+asyncio.run(close_stale_modal(_p))
+assert _p.reloads == 1 and not _p.modal_open, "stuck pop-up cleared by reloading TN"
 try:
-    asyncio.run(close_stale_modal(FakePage(modal_open=True, stuck=True)))
+    asyncio.run(close_stale_modal(FakePage(modal_open=True, stuck=True, survives_reload=True)))
     raise AssertionError("stale #info1 must raise")
 except RuntimeError:
     pass

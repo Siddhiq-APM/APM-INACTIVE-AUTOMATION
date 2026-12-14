@@ -130,7 +130,12 @@ async def close_stale_modal(page) -> None:
     (ok:false -> Unknown) when it cannot be closed."""
     await dismiss_locate_modal(page)
     if await page.locator("#info1:visible").first.count():
-        raise RuntimeError("stale #info1 modal could not be closed")
+        # Ignored Close and Escape: left alone it failed every later check on this worker (76x in 30 min).
+        # Reloading TN always clears it; the check then re-opens Vehicle List as after a logout.
+        log("[TN] stale #info1 modal would not close; reloading TN")
+        await page.goto(f"https://{ia_config.TN_HOST}/", wait_until="commit", timeout=40000)
+        if await page.locator("#info1:visible").first.count():
+            raise RuntimeError("stale #info1 modal could not be closed")
 
 
 async def info_ready(page, wait=5.0):

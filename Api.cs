@@ -422,6 +422,16 @@ public static partial class Api
                 .AppendLine($"Windows: {Environment.OSVersion.VersionString}, memory in use: {Environment.WorkingSet / (1024 * 1024)} MB")
                 .AppendLine().AppendLine("Alerts now:");
             foreach (var a in watchdog.Current) summary.AppendLine($"  [{a.Severity}] {a.Message}");
+            {
+                // Why devices are TN inactive: the laptop showed 0 TN active of 4705 while this PC shows most active.
+                var tn = s.Devices.Select(d => s.Status.GetValueOrDefault(d.Imei)?.Tn).Where(t => t is not null).ToList();
+                var inactive = tn.Where(t => t!.Confirmed == Status.Inactive).ToList();
+                var seen = inactive.Where(t => t!.LastDataAt is not null).Select(t => t!.LastDataAt!.Value).ToList();
+                summary.AppendLine().AppendLine($"TN results (cutoff TN {s.Settings.TnCutoffHours} h, APM {s.Settings.ApmCutoffHours} h):")
+                    .AppendLine($"  active {tn.Count(t => t!.Confirmed == Status.Active)}, inactive {inactive.Count} ({inactive.Count - seen.Count} from TN 'no data' pop-up, {seen.Count} with an old last-seen time), unknown {tn.Count(t => t!.Confirmed == Status.Unknown)}")
+                    .AppendLine($"  latest readings: active {tn.Count(t => t!.LastReading == Status.Active)}, inactive {tn.Count(t => t!.LastReading == Status.Inactive)}, unknown {tn.Count(t => t!.LastReading == Status.Unknown)}")
+                    .AppendLine($"  newest last-seen among inactive: {(seen.Count == 0 ? "none" : seen.Max().ToOffset(TimeSpan.FromMinutes(330)).ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture))}");
+            }
             foreach (var (name, server) in new[] { ("TN", Server.Tn), ("APM", Server.Apm) })
             {
                 var top = ReadingStats.Shared.TopErrors(server, DateTimeOffset.UtcNow.AddMinutes(-30));
