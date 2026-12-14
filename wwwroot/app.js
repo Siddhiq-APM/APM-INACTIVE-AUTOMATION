@@ -494,7 +494,7 @@ document.addEventListener('click', async e => {
     else if (a === 'mpage') { if (p.kind === 'att') attPage = +p.v; else evPage = +p.v; renderMonitor(); }
     else if (a === 'evrow') { openEv.has(p.id) ? openEv.delete(p.id) : openEv.add(p.id); renderMonitor(); }
     else if (a === 'toggle') {
-      if (status?.running && !confirm('Stop monitoring? Devices will no longer be checked.')) return;
+      if (status?.running && !confirm('Stop monitoring? Devices will no longer be checked and all Chrome worker windows will close. Start opens them again (TN CAPTCHA needed).')) return;
       t.disabled = true; await api(status?.running ? '/api/monitor/stop' : '/api/monitor/start', {}); await poll();
     }
     else if (a === 'sound') { const s = await api('/api/settings'); await api('/api/settings', { ...s, sound: !s.sound }); toast(s.sound ? 'Alert sound off.' : 'Alert sound on.'); await poll(); }

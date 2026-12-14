@@ -172,7 +172,12 @@ public static partial class Api
         });
 
         app.MapPost("/api/monitor/start", async (CancellationToken ct) => { await monitor.StartAsync(ct); return new { running = monitor.Running }; });
-        app.MapPost("/api/monitor/stop", async (CancellationToken ct) => { await monitor.StopAsync(ct); return new { running = monitor.Running }; });
+        app.MapPost("/api/monitor/stop", async (WatchdogService watchdog, CancellationToken ct) =>
+        {
+            await monitor.StopAsync(ct);
+            await watchdog.CloseWorkersAsync(ct); // Stop closes every worker Chrome; Start opens them again
+            return new { running = monitor.Running };
+        });
 
         app.MapPost("/api/devices/import", async (DeviceImportRequest r, CancellationToken ct) =>
         {
@@ -491,6 +496,7 @@ public static partial class Api
         {
             if (r.Confirm != "CLEAR") return Bad("Type CLEAR to confirm.");
             await monitor.StopAsync(ct);
+            await app.Services.GetRequiredService<WatchdogService>().CloseWorkersAsync(ct);
             var backup = await store.UpdateAsync(s => DataReset.Clear(store.DirectoryPath, s, DateTimeOffset.UtcNow), true, ct);
             IssueLog.Current?.Write("server", "info", "All device data cleared by the operator", "Backup: " + backup);
             return Results.Ok(new { backup });

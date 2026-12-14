@@ -312,6 +312,26 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         }
     }
 
+    /// <summary>Stop pressed: close every worker Chrome. The login monitor goes first, since it would reopen them;
+    /// it restarts with the workers when monitoring is started again.</summary>
+    public async Task CloseWorkersAsync(CancellationToken ct)
+    {
+        RestartLoginMonitor();
+        nextLoginStart = DateTimeOffset.UtcNow.AddSeconds(30); // a tick already past its Running check must not respawn it
+        if (!options.Value.RequireChromeWorkers) return;
+        try
+        {
+            using var p = Process.Start(Python(Path.Combine(env.ContentRootPath, "workers", "stop_worker_browsers.py")));
+            if (p is null) return;
+            Drain(p);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(60));
+            await p.WaitForExitAsync(limit.Token);
+            if (p.ExitCode != 0) issues?.Write("worker/stop", "warning", $"Closing the Chrome workers after Stop failed (exit code {p.ExitCode})");
+        }
+        catch (Exception ex) { log.LogWarning(ex, "Could not close the Chrome workers after Stop."); }
+    }
+
     /// <summary>Stops the login monitor so the next tick respawns it with freshly saved credentials.</summary>
     public void RestartLoginMonitor()
     {
