@@ -14,6 +14,8 @@ var dataDir = Path.GetFullPath(builder.Configuration["Monitor:DataDirectory"] ??
 var issues = IssueLog.Current = new IssueLog(dataDir);
 builder.Services.AddSingleton(issues);
 builder.Logging.AddProvider(new IssueLoggerProvider(issues));
+// Kestrel warns on every start that Program binds the port itself (deliberate): only its errors are issues.
+builder.Logging.AddFilter<IssueLoggerProvider>("Microsoft.AspNetCore.Server.Kestrel", LogLevel.Error);
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
     issues.Write("server", "critical", "Unhandled error: the server is closing (the supervisor restarts it)", e.ExceptionObject?.ToString());
 TaskScheduler.UnobservedTaskException += (_, e) => { issues.Write("server", "warning", "Unobserved background error", e.Exception.ToString()); e.SetObserved(); };
