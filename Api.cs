@@ -422,6 +422,13 @@ public static partial class Api
                 .AppendLine($"Windows: {Environment.OSVersion.VersionString}, memory in use: {Environment.WorkingSet / (1024 * 1024)} MB")
                 .AppendLine().AppendLine("Alerts now:");
             foreach (var a in watchdog.Current) summary.AppendLine($"  [{a.Severity}] {a.Message}");
+            foreach (var (name, server) in new[] { ("TN", Server.Tn), ("APM", Server.Apm) })
+            {
+                var top = ReadingStats.Shared.TopErrors(server, DateTimeOffset.UtcNow.AddMinutes(-30));
+                if (top.Count == 0) continue;
+                summary.AppendLine().AppendLine($"Why {name} checks failed (last 30 minutes):");
+                foreach (var t in top) summary.AppendLine("  " + t);
+            }
             summary.AppendLine().AppendLine("Newest issues:");
             foreach (var i in issues.Recent(30)) summary.AppendLine($"  {i.At.ToOffset(TimeSpan.FromMinutes(330)):dd MMM HH:mm:ss} [{i.Severity}] {i.Source}: {i.Message}{(i.Repeats is { } r ? $" (+{r} repeats)" : "")}");
             return Results.Stream(async body =>

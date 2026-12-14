@@ -94,6 +94,16 @@ try:
 except RuntimeError as e:
     assert "frozen tab" in str(e) and _c.opened == 0, e
 assert asyncio.run(tn_page(_c, lambda: 0)) == "new" and _c.opened == 1, "no TN tab at all: open one"
+# The server reads login_status.json while the login monitor replaces it; on Windows that replace is
+# "Access is denied" and it crashed the login monitor on the laptop (14 Dec 14:35). It must ride it out.
+import tempfile, pathlib, launch_login_browser as _llb
+_d = pathlib.Path(tempfile.mkdtemp()); _llb.STATUS_FILE = _d / "login_status.json"
+_llb.write_status(True, True)
+with open(_llb.STATUS_FILE, encoding="utf-8"):
+    _llb.write_status(False, True)  # target held open by a reader: must not raise
+assert not list(_d.glob("*.tmp")), "temporary status file left behind"
+_llb.write_status(False, False)
+assert json.loads(_llb.STATUS_FILE.read_text(encoding="utf-8"))["apm"] is False
 print("PY OK")
 
 # A helper must exit once the server that started it is gone (orphans froze worker tabs on restart).

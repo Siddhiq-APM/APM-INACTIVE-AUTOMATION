@@ -211,7 +211,14 @@ def write_status(tn_ok: bool, apm_ok: bool, apm_error: str | None = None,
                     "verifiedAt": datetime.now(timezone.utc).isoformat() if tn_ok and apm_ok else None}),
         encoding="utf-8",
     )
-    os.replace(temporary, STATUS_FILE)
+    # The server may be reading the file right now; Windows then refuses the replace (crashed the monitor, 14 Dec).
+    for _ in range(20):
+        try:
+            os.replace(temporary, STATUS_FILE)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    temporary.unlink(missing_ok=True)  # still busy after 1 s: skip this write, the next check rewrites it
 
 
 def chrome_path() -> Path:

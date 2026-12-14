@@ -74,11 +74,14 @@ public sealed class ReadingStats
 {
     public static readonly ReadingStats Shared = new();
     readonly object gate = new();
-    readonly Queue<(DateTimeOffset At, Server Server, bool Error)> readings = new();
+    readonly Queue<(DateTimeOffset At, Server Server, string? Error)> readings = new();
     readonly Queue<DateTimeOffset> resets = new();
 
-    public void Add(DateTimeOffset at, Server server, bool error)
+    public void Add(DateTimeOffset at, Server server, string? error)
     {
+        // First line only, numbers folded (IMEIs, timeouts) so the same failure groups together.
+        if (string.IsNullOrWhiteSpace(error)) error = null;
+        else error = System.Text.RegularExpressions.Regex.Replace(error.Split('\n')[0].Trim(), @"\d+", "#") is var e && e.Length > 120 ? e[..120] : e;
         lock (gate) { readings.Enqueue((at, server, error)); while (readings.Count > 0 && at - readings.Peek().At > TimeSpan.FromMinutes(30)) readings.Dequeue(); }
     }
 
@@ -92,8 +95,16 @@ public sealed class ReadingStats
         lock (gate)
         {
             var r = readings.Where(x => x.Server == server && x.At >= since).ToList();
-            return (r.Count, r.Count(x => x.Error));
+            return (r.Count, r.Count(x => x.Error is not null));
         }
+    }
+
+    /// <summary>The most common failure reasons since <paramref name="since"/>, as "N× reason", commonest first.</summary>
+    public IReadOnlyList<string> TopErrors(Server server, DateTimeOffset since, int max = 5)
+    {
+        lock (gate)
+            return readings.Where(x => x.Server == server && x.At >= since && x.Error is not null)
+                .GroupBy(x => x.Error!).OrderByDescending(g => g.Count()).Take(max).Select(g => $"{g.Count()}× {g.Key}").ToList();
     }
 
     public int TabResets(DateTimeOffset since) { lock (gate) return resets.Count(t => t >= since); }
@@ -179,7 +190,12 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         var before = current;
         current = alerts;
         foreach (var a in alerts.Where(a => a.Category != "stopped" && !before.Any(b => b.Category == a.Category)))
-            issues?.Write("watchdog/" + a.Category, a.Severity, a.Message);
+            issues?.Write("watchdog/" + a.Category, a.Severity, a.Message, a.Category switch
+            {
+                "tn-errors" => string.Join('\n', ReadingStats.Shared.TopErrors(Server.Tn, DateTimeOffset.UtcNow.AddMinutes(-5))),
+                "apm-errors" => string.Join('\n', ReadingStats.Shared.TopErrors(Server.Apm, DateTimeOffset.UtcNow.AddMinutes(-10))),
+                _ => null,
+            });
         foreach (var b in before.Where(b => b.Category != "stopped" && !alerts.Any(a => a.Category == b.Category)))
             issues?.Write("watchdog/" + b.Category, "info", "Cleared: " + b.Message);
         var sig = string.Join('|', current.Select(a => a.Category + ":" + a.Severity));

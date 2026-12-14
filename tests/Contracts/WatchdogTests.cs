@@ -105,13 +105,17 @@ static class UsageTests
         T.True(TnScheduler.TabResetAllowed("not json", 0), "unreadable status: old behaviour");
 
         var s = new ReadingStats();
-        s.Add(Now.AddMinutes(-6), Server.Tn, true);
-        s.Add(Now.AddMinutes(-4), Server.Tn, true);
-        s.Add(Now.AddMinutes(-1), Server.Tn, false);
-        s.Add(Now.AddMinutes(-1), Server.Apm, true);
+        s.Add(Now.AddMinutes(-6), Server.Tn, "old");
+        s.Add(Now.AddMinutes(-4), Server.Tn, "Timeout 30000ms exceeded waiting for IMEI 861329083048075\n  at line 3");
+        s.Add(Now.AddMinutes(-1), Server.Tn, null);
+        s.Add(Now.AddMinutes(-1), Server.Apm, "boom");
         T.Equal((2, 1), s.Counts(Server.Tn, Now.AddMinutes(-5)), "TN window");
         T.Equal((1, 1), s.Counts(Server.Apm, Now.AddMinutes(-12)), "APM window");
         s.AddTabReset(Now.AddMinutes(-20)); s.AddTabReset(Now.AddMinutes(-10)); s.AddTabReset(Now);
         T.Equal(2, s.TabResets(Now.AddMinutes(-15)), "tab resets in 15 min");
+        // The reasons travel with the alert: the laptop's 15:31 diagnostics said "100 of 214 failed" but not why.
+        s.Add(Now, Server.Tn, "Timeout 30000ms exceeded waiting for IMEI 861850061674566");
+        T.Equal("2× Timeout #ms exceeded waiting for IMEI #", s.TopErrors(Server.Tn, Now.AddMinutes(-5)).Single(), "grouped TN reasons");
+        T.Equal(0, s.TopErrors(Server.Tn, Now.AddMinutes(-0.5)).Count - 1, "window respected");
     }
 }

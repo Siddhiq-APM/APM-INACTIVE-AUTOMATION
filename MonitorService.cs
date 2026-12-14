@@ -47,7 +47,7 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
     {
         await journal.AppendReadingAsync(r, ct);
         LastReadingAt = r.CheckedAt;
-        ReadingStats.Shared.Add(r.CheckedAt, r.Server, !string.IsNullOrEmpty(r.Error));
+        ReadingStats.Shared.Add(r.CheckedAt, r.Server, r.Error);
         if (r.Status != Status.Unknown)
         {
             if (r.Server == Server.Tn) LastUsefulTnAt = r.CheckedAt; else LastUsefulApmAt = r.CheckedAt;
