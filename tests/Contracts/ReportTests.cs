@@ -161,24 +161,28 @@ static class ReportTests
         T.Equal("1|1|1", Line("TN not receiving")[1] + "|" + Line("No data anywhere")[1] + "|" + Line("No issue now")[1], "cause now as on the dashboard");
 
         var tl = R(nad, "Device timeline");
-        T.Equal("IMEI,Vehicle,Cause (now),TN status,TN last data date,TN last data time (IST),APM status,APM last data date,APM last data time (IST),Starting category,Starting since (IST),Why,Loop 1\n14-12-2026 17:30,Loop 2\n14-12-2026 18:10,Loop 3\n14-12-2026 18:50,Final category,Final status,Last APM packet",
+        T.Equal("IMEI,Vehicle,Cause (now),TN status,TN last data (IST),APM status,APM last data (IST),Starting category,Starting since (IST),Why,Loop 1\n14-12-2026 17:30,Loop 2\n14-12-2026 18:10,Loop 3\n14-12-2026 18:50,Final category,Final status,Last APM packet",
             string.Join(",", tl.Header), "timeline columns, loop time in the header");
         T.Equal("861850061719585|861850061510000|861329084271502", string.Join("|", tl.Data.Select(r => r[0])), "every device, grouped by final main category, none last");
         var t0 = tl.Data[0];
-        T.Equal("TN not receiving|Inactive|14-12-2026|11:08:00|Active|14-12-2026|19:02:15", string.Join("|", t0[2..9]), "cause and TN/APM status");
-        T.Equal("B4 No data / logs on APM|14 Dec 2026 17:26|no APM packets yet", string.Join("|", t0[9..12]), "starting category, since and why");
-        T.Equal("B4 · Start|A1 · Updated\nAPM live|A1 · Retained", string.Join("|", t0[12..15]), "loop cells");
-        T.Equal("A1 APM live, TN not live|TN Inactive · APM Active|14-12-2026 19:02:15 · Power 12.6 V · CSQ 27 · GPS fixed · Battery 0 V", string.Join("|", t0[15..18]), "final category, status, last packet");
+        T.Equal("TN not receiving|Inactive|14-12-2026 11:08:00|Active|14-12-2026 19:02:15", string.Join("|", t0[2..7]), "cause and TN/APM status, date and time together");
+        T.Equal("B4 No data / logs on APM|14 Dec 2026 17:26|no APM packets yet", string.Join("|", t0[7..10]), "starting category, since and why");
+        T.Equal("B4 · Start|A1 · Updated\nAPM live|A1 · Retained", string.Join("|", t0[10..13]), "loop cells");
+        T.Equal("A1 APM live, TN not live|TN Inactive · APM Active|14-12-2026 19:02:15 · Power 12.6 V · CSQ 27 · GPS fixed · Battery 0 V", string.Join("|", t0[13..16]), "final category, status, last packet");
         var t1 = tl.Data[1];
-        T.Equal("B4 + B6 · Start|B4 + B6 · Retained|14 Dec 2026 17:30", t1[12] + "|" + t1[13] + "|" + t1[10], "several categories; no start change: since loop 1");
-        T.Equal("TN Inactive · APM Unknown|No APM packet yet", t1[16] + "|" + t1[17], "no packet");
+        T.Equal("B4 + B6 · Start|B4 + B6 · Retained|14 Dec 2026 17:30", t1[10] + "|" + t1[11] + "|" + t1[8], "several categories; no start change: since loop 1");
+        T.Equal("TN Inactive · APM Unknown|No APM packet yet", t1[14] + "|" + t1[15], "no packet");
         var t2 = tl.Data[2];
-        T.Equal("No issue now|B1 Main power disconnected|14 Dec 2026 09:00|B1 · Start|None · Updated\nCategory cleared|None · Retained|None", t2[2] + "|" + t2[9] + "|" + t2[10] + "|" + t2[12] + "|" + t2[13] + "|" + t2[14] + "|" + t2[15], "cleared category");
+        T.Equal("No issue now|B1 Main power disconnected|14 Dec 2026 09:00|B1 · Start|None · Updated\nCategory cleared|None · Retained|None", t2[2] + "|" + t2[7] + "|" + t2[8] + "|" + t2[10] + "|" + t2[11] + "|" + t2[12] + "|" + t2[13], "cleared category");
 
         var noLoops = R(Reports.SummaryData([], [], na, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14), naChanges, At(14, 19, 5)), "Device timeline");
-        T.Equal("Starting category,Starting since (IST),Why,Final category", string.Join(",", noLoops.Header[9..13]), "no loop yet: no loop columns");
-        T.Equal("A1 APM live, TN not live|14 Dec 2026 17:40|APM live", string.Join("|", noLoops.Data[0][9..12]), "no loop yet: starts from what is open now");
+        T.Equal("Starting category,Starting since (IST),Why,Final category", string.Join(",", noLoops.Header[7..11]), "no loop yet: no loop columns");
+        T.Equal("A1 APM live, TN not live|14 Dec 2026 17:40|APM live", string.Join("|", noLoops.Data[0][7..10]), "no loop yet: starts from what is open now");
         T.True(Reports.CategoryData(nad).Sheets[1].Name == "Device timeline", "category report: timeline second");
+        // 15 Dec: the downloads leave out Devices, Category summary, Category changes and Currently offline.
+        T.Equal("Summary,Device timeline,Offline events,Online events,_events_by_time,_categories_now,_category_starts,_top_reasons",
+            string.Join(",", Reports.ForDownload(nad).Sheets.Select(x => x.Name)), "summary report sheets");
+        T.Equal("Summary,Device timeline,_categories_now,_category_starts", string.Join(",", Reports.ForDownload(Reports.CategoryData(nad)).Sheets.Select(x => x.Name)), "category report sheets");
 
         // Category summary: A1-B6.
         var cs = R(gc, "Category summary");

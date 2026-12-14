@@ -11,6 +11,7 @@ public sealed record XlsxImportRequest(string? ContentBase64);
 public sealed record CredentialRequest(string? PortalId, string? Username, string? Password);
 public sealed record PortalRequest(string? PortalId);
 public sealed record CleanupRequest(int OlderThanDays);
+public sealed record RelayRequest(string? Address, string? Key, bool? Off);
 public sealed record ClearDataRequest(string? Confirm);
 
 /// <summary>"Clear all data": start a new device set with its own reports. Every device, its status and its history
@@ -142,16 +143,17 @@ public static partial class Api
             return await journal.ReadEventsAsync(today, today, ct);
         }
 
-        app.MapGet("/api/status", async (TnScheduler scheduler, WatchdogService watchdog, CancellationToken ct) =>
+        app.MapGet("/api/status", async (HttpRequest req, TnScheduler scheduler, WatchdogService watchdog, CancellationToken ct) =>
         {
             var now = DateTimeOffset.UtcNow;
             var s = store.Read();
             var states = s.Devices.Select(d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList();
             var today = await TodayEvents(ct);
+            var remote = req.Headers["X-ApmIa-Remote"] == "1"; // asked through the remote viewer relay: the page shows view only
             var ages = states.Where(d => d.Tn.LastCheckedAt is not null).Select(d => (now - d.Tn.LastCheckedAt!.Value).TotalMinutes).ToList();
             return new
             {
-                running = s.Running, runningSince = s.RunningSince,
+                running = s.Running, runningSince = s.RunningSince, remote,
                 workers = new { alive = scheduler.ReachableWorkers, configured = Workers.Count(store.Read().Settings) },
                 tnSession = new { ok = monitor.TnSessionError is null, error = monitor.TnSessionError },
                 apmSession = new { ok = monitor.ApmSessionError is null, error = monitor.ApmSessionError },
@@ -348,6 +350,7 @@ public static partial class Api
             var loops = await journal.ReadLoopsAsync(from, to, ct); // ponytail: a 31-day report reads ~900 snapshots; summarise if ever slow
             var data = Reports.SummaryData(range, history, snapshot, from, to, today, catChanges, null, loops);
             if (categoriesOnly) data = Reports.CategoryData(data);
+            data = Reports.ForDownload(data);
             return Results.File(await Reports.RenderAsync(data, options.PythonExecutable, env.ContentRootPath, ct),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-{(categoriesOnly ? "categories" : "summary")}_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
         }
@@ -421,6 +424,24 @@ public static partial class Api
         });
 
         app.MapGet("/api/settings", () => store.Read().Settings);
+        // Remote viewer relay settings: set on this PC only (not on the relay's allowlist); the key is never returned.
+        app.MapGet("/api/relay", (RelayConfig cfg, RelayAgentService agent) =>
+        {
+            RelaySettings? r = null;
+            try { r = cfg.Read(); } catch (Exception e) when (e is IOException or System.Text.Json.JsonException or System.Security.SecurityException) { }
+            return Results.Ok(new { address = r?.Address ?? "ws://78.46.190.117:50201/relay/connect", keySet = r is not null, state = agent.State });
+        });
+        app.MapPost("/api/relay", (RelayRequest body, RelayConfig cfg, RelayAgentService agent) =>
+        {
+            RelaySettings? old = null;
+            try { old = cfg.Read(); } catch (Exception e) when (e is IOException or System.Text.Json.JsonException or System.Security.SecurityException) { }
+            if (body.Off == true) { cfg.Delete(); agent.Changed(); IssueLog.Current?.Write("relay", "info", "Remote viewer turned off"); return Results.Ok(new { state = "Off" }); }
+            if (RelayConfig.Validate(body.Address, body.Key, old is not null) is { } error) return Bad(error);
+            cfg.Save(new RelaySettings(body.Address!.Trim(), string.IsNullOrEmpty(body.Key) ? old!.Key : body.Key));
+            agent.Changed();
+            return Results.Ok(new { state = "Connecting" });
+        });
+
         app.MapPost("/api/settings", async (MonitorSettings next, WatchdogService watchdog, CancellationToken ct) =>
         {
             if (ValidateSettings(next, testing) is { } error) return Bad(error);

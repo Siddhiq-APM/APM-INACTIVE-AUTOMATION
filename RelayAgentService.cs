@@ -1,0 +1,92 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace ApmIa;
+
+public sealed record RelaySettings(string Address, string Key);
+
+/// <summary>Remote viewer settings of this monitoring PC: relay address and key, DPAPI-encrypted like the portal credentials.</summary>
+public sealed class RelayConfig(string dataDir)
+{
+    readonly string path = Path.Combine(dataDir, "relay.dpapi");
+
+    public RelaySettings? Read()
+    {
+        if (!File.Exists(path)) return null;
+        var plain = ProtectedData.Unprotect(File.ReadAllBytes(path), null, ProtectedData.DataProtectionScope.CurrentUser);
+        try { return JsonSerializer.Deserialize<RelaySettings>(plain); }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
+
+    public void Save(RelaySettings s)
+    {
+        Directory.CreateDirectory(dataDir);
+        var plain = JsonSerializer.SerializeToUtf8Bytes(s);
+        File.WriteAllBytes(path, ProtectedData.Protect(plain, null, ProtectedData.DataProtectionScope.CurrentUser));
+        CryptographicOperations.ZeroMemory(plain);
+    }
+
+    public void Delete() { try { File.Delete(path); } catch (IOException) { } }
+
+    /// <summary>Error text, or null when the address and key can be saved.</summary>
+    public static string? Validate(string? address, string? key, bool keyStored)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var u) || u.Scheme is not ("ws" or "wss"))
+            return "Enter the relay address, for example ws://78.46.190.117:50201/relay/connect.";
+        if (string.IsNullOrEmpty(key)) return keyStored ? null : "Enter the relay key (the same as APM_IA_RELAY_KEY on the server).";
+        return key.Length < 16 ? "The relay key must be at least 16 characters." : null;
+    }
+}
+
+/// <summary>Keeps this PC connected to the remote viewer relay while settings exist; reconnects with backoff.</summary>
+public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri local) : BackgroundService
+{
+    readonly SemaphoreSlim changed = new(0);
+    CancellationTokenSource? current;
+    public string State { get; private set; } = "Off";
+
+    /// <summary>Settings were saved or removed: drop the connection and start over with them.</summary>
+    public void Changed() { try { current?.Cancel(); } catch (ObjectDisposedException) { } changed.Release(); }
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        var delay = 5;
+        while (!ct.IsCancellationRequested)
+        {
+            RelaySettings? cfg;
+            try { cfg = config.Read(); }
+            catch (Exception e) when (e is IOException or JsonException or System.Security.SecurityException) { cfg = null; issues.Write("relay", "warning", "Remote viewer settings could not be read; enter them again"); }
+            if (cfg is null) { State = "Off"; await changed.WaitAsync(ct); continue; }
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            current = cts;
+            var host = new Uri(cfg.Address).Authority;
+            try
+            {
+                var outcome = await RelayAgent.RunAsync(new Uri(cfg.Address), cfg.Key, local, http, () =>
+                {
+                    State = "Connected"; delay = 5;
+                    issues.Write("relay", "info", $"Remote viewer: connected to {host}");
+                }, cts.Token);
+                if (outcome == RelayAgent.Outcome.WrongKey)
+                {
+                    if (State != "Wrong key") issues.Write("relay", "warning", $"Remote viewer: {host} rejected the key");
+                    State = "Wrong key";
+                }
+                else Offline(host, "the connection closed");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) { delay = 5; continue; } // settings changed: reconnect now
+            catch (Exception e) { Offline(host, e.Message.Split('\n')[0]); }
+            finally { current = null; }
+            if (await changed.WaitAsync(TimeSpan.FromSeconds(delay), ct)) delay = 5;
+            else delay = Math.Min(60, delay * 2);
+        }
+    }
+
+    void Offline(string host, string why)
+    {
+        if (State == "Connected") issues.Write("relay", "warning", $"Remote viewer: lost the connection to {host} ({why}); reconnecting");
+        State = "Offline";
+    }
+}

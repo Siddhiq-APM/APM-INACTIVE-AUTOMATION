@@ -253,8 +253,8 @@ public static class Reports
     {
         static string Part(DateTimeOffset? t, string f) => t is { } v ? v.ToOffset(Ist).ToString(f, CultureInfo.InvariantCulture) : "";
         static string Name(string? code) => code is null ? "None" : $"{code} {Categories.Title(code)}";
-        var header = new List<string> { "IMEI", "Vehicle", "Cause (now)", "TN status", "TN last data date", "TN last data time (IST)",
-            "APM status", "APM last data date", "APM last data time (IST)", "Starting category", "Starting since (IST)", "Why" };
+        var header = new List<string> { "IMEI", "Vehicle", "Cause (now)", "TN status", "TN last data (IST)",
+            "APM status", "APM last data (IST)", "Starting category", "Starting since (IST)", "Why" };
         header.AddRange(loops.Select((l, i) => $"Loop {i + 1}\n{Part(l.At, "dd-MM-yyyy HH:mm")}"));
         header.AddRange(["Final category", "Final status", "Last APM packet"]);
         var rows = new List<(string? Main, string[] Row)>();
@@ -270,8 +270,8 @@ public static class Reports
             var started = startCode is null ? null : changesBy[d.Imei].Where(c => c.Code == startCode && c.Change == "Started").Select(c => (DateTimeOffset?)c.At).LastOrDefault(t => loops.Count == 0 || t <= loops[0].At);
             var since = startCode is null ? "" : Time(started ?? (loops.Count > 0 ? loops[0].At : open[startCode].Since));
             var row = new List<string> { d.Imei, d.Vehicle, CauseLabel(state, d.Imei),
-                st.Tn.Confirmed.ToString(), Part(st.Tn.LastDataAt, "dd-MM-yyyy"), Part(st.Tn.LastDataAt, "HH:mm:ss"),
-                st.Apm.Confirmed.ToString(), Part(st.Apm.LastDataAt, "dd-MM-yyyy"), Part(st.Apm.LastDataAt, "HH:mm:ss"),
+                st.Tn.Confirmed.ToString(), Part(st.Tn.LastDataAt, "dd-MM-yyyy HH:mm:ss"),
+                st.Apm.Confirmed.ToString(), Part(st.Apm.LastDataAt, "dd-MM-yyyy HH:mm:ss"),
                 startCode is null ? "None" : string.Join("\n", start.Keys.Order(StringComparer.Ordinal).Select(Name)), since,
                 startCode is null ? "" : start[startCode] };
             for (var i = 0; i < perLoop.Count; i++)
@@ -294,6 +294,11 @@ public static class Reports
         }
         return [[.. header], .. rows.OrderBy(r => r.Main is null).ThenBy(r => r.Main, StringComparer.Ordinal).ThenBy(r => r.Row[0], StringComparer.Ordinal).Select(r => r.Row)];
     }
+
+    /// <summary>Sheets left out of the downloads (15 Dec request); still built, since the category overview counts from them.</summary>
+    static readonly string[] NotDownloaded = ["Devices", "Category summary", "Category changes", "Currently offline"];
+
+    public static ReportData ForDownload(ReportData d) => d with { Sheets = [.. d.Sheets.Where(x => !NotDownloaded.Contains(x.Name))] };
 
     /// <summary>The separate category report: the category sheets of the summary, with an overview of categories only.</summary>
     public static ReportData CategoryData(ReportData summary)

@@ -14,10 +14,10 @@ def sample(empty=False):
     def rows(header, *data): return [header] + ([] if empty else [list(r) for r in data])
     return {"title": "APM Inactive Automation report, 13 Dec 2026", "sheets": [
         {"name": "Summary", "rows": [["Summary", "TN server", "APM server"], ["Active now", "1", "2"], ["Newest data received (IST)", "13 Dec 2026 10:00", ""], ["Period", "13 Dec 2026", ""]]},
-        {"name": "Device timeline", "rows": rows(["IMEI", "Cause (now)", "Loop 1\n13-12-2026 10:00", "Loop 2\n13-12-2026 10:40", "Final category", "Final status"],
-            [A, "TN not receiving", "B4 · Start", "A1 · Updated\nAPM live", "A1 APM live, TN not live", "TN Inactive · APM Active"],
-            [B, "No data anywhere", "B4 · Start", "B4 · Retained", "A1 APM live, TN not live", "TN Inactive · APM Inactive"],
-            ["861329081155377", "No issue now", "None · Start", "None · Retained", "None", "TN Active · APM Active"])},
+        {"name": "Device timeline", "rows": rows(["IMEI", "TN last data (IST)", "Cause (now)", "Loop 1\n13-12-2026 10:00", "Loop 2\n13-12-2026 10:40", "Final category", "Final status"],
+            [A, "12-10-2026 12:24:32", "TN not receiving", "B4 · Start", "A1 · Updated\nAPM live", "A1 APM live, TN not live", "TN Inactive · APM Active"],
+            [B, "", "No data anywhere", "B4 · Start", "B4 · Retained", "A1 APM live, TN not live", "TN Inactive · APM Inactive"],
+            ["861329081155377", "", "No issue now", "None · Start", "None · Retained", "None", "TN Active · APM Active"])},
         {"name": "Devices", "rows": rows(["IMEI", "Vehicle", "TN now", "APM now", "Times offline TN", "Main power (V)", "TN last data date", "TN last data time (IST)"], [A, "", "Inactive", "Active", "3", "12.6", "12-10-2026", "12:24:32"], [B, "", "Active", "Active", "0", "", "", ""])},
         {"name": "Category summary", "rows": [["Code", "Devices now"]] + [[c, "0"] for c in CODES]},
         {"name": "Category changes", "rows": rows(["Time (IST)", "IMEI", "Vehicle", "Why"], ["13 Dec 2026 10:00", A, "", "=1+1"], ["13 Dec 2026 11:00", A, "", "-80 dBm"], ["13 Dec 2026 09:00", B, "", "x"])},
@@ -46,10 +46,12 @@ assert imei.value == int(A) and imei.number_format == "0", "IMEI is a whole numb
 t = ch.cell(2, 1)
 assert t.value == datetime.datetime(2026, 12, 13, 10, 0) and t.number_format == "dd mmm yyyy hh:mm", "times are real dates"
 _tl = wb["Device timeline"]
-assert _tl.cell(2, 2).fill.fgColor.rgb.endswith("FFF3CD") and _tl.cell(3, 2).fill.fgColor.rgb.endswith("F8D7DA"), "cause colours"
-assert _tl.cell(2, 4).fill.fgColor.rgb.endswith("FFF3CD") and _tl.cell(3, 4).fill.fgColor.rgb in ("00000000", None), "updated loop amber, retained plain"
-assert [_tl.cell(r, 6).fill.fgColor.rgb[-6:] for r in (2, 3, 4)] == ["FFF3CD", "F8D7DA", "D4EDDA"], "final status: one off amber, both off red, both on green"
+assert _tl.cell(2, 3).fill.fgColor.rgb.endswith("FFF3CD") and _tl.cell(3, 3).fill.fgColor.rgb.endswith("F8D7DA"), "cause colours"
+assert _tl.cell(2, 5).fill.fgColor.rgb.endswith("FFF3CD") and _tl.cell(3, 5).fill.fgColor.rgb in ("00000000", None), "updated loop amber, retained plain"
+assert [_tl.cell(r, 7).fill.fgColor.rgb[-6:] for r in (2, 3, 4)] == ["FFF3CD", "F8D7DA", "D4EDDA"], "final status: one off amber, both off red, both on green"
 assert _tl.cell(4, 1).border.top.style == "thin" and _tl.cell(3, 1).border.top.style is None, "a line between final-category groups only"
+_ts = _tl.cell(2, 2)
+assert _ts.value == datetime.datetime(2026, 10, 12, 12, 24, 32) and _ts.number_format == "dd-mm-yyyy hh:mm:ss", ("date and time in one real cell", _ts.value, _ts.number_format)
 assert _tl.freeze_panes == "B2", "IMEI column and header stay in view"
 assert wb["Summary"].cell(3, 2).value == "TN server", "summary: TN and APM columns"
 _dv = wb["Devices"]; _h = [c.value for c in _dv[1]]

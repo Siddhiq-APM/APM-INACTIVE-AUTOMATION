@@ -87,13 +87,18 @@ function renderHealth(error) {
   if (error || !status) { box.innerHTML = hp('bad', error ? 'Disconnected from the app' : 'Connecting…'); return; }
   const s = status, run = s.running, w = s.workers, sound = s.settings?.sound;
   const chrome = !run ? 'idle' : w.alive === w.configured ? 'ok' : w.alive ? 'warn' : 'bad';
+  // Opened through the remote viewer relay: view only, no controls (the relay refuses changes anyway).
+  document.body.classList.toggle('remote', !!s.remote);
+  const navSettings = document.querySelector('[data-view="settings"]');
+  if (navSettings && s.remote) navSettings.innerHTML = '<span>⚕</span> Health log';
   box.innerHTML =
     hp(run ? 'ok' : 'bad', run ? '● Monitoring' : '■ Stopped', run ? 'Running since ' + fullDate(s.runningSince) : 'Devices are not being checked') +
-    '<button class="hbtn ' + (run ? 'stop' : 'start') + '" data-action="toggle">' + (run ? 'Stop' : '▶ Start monitoring') + '</button>' +
+    (s.remote ? hp('warn', '👁 View only', 'Remote view: monitoring is controlled on the monitoring PC') :
+    '<button class="hbtn ' + (run ? 'stop' : 'start') + '" data-action="toggle">' + (run ? 'Stop' : '▶ Start monitoring') + '</button>') +
     hp(chrome, 'Chrome ' + w.alive + '/' + w.configured) +
     hp(s.tnSession.ok ? 'ok' : 'bad', 'TN login ' + (s.tnSession.ok ? '✓' : '✗'), s.tnSession.error || '') +
     hp(s.apmSession.ok ? 'ok' : 'bad', 'APM login ' + (s.apmSession.ok ? '✓' : '✗'), s.apmSession.error || '') +
-    '<button class="hpill ' + (sound ? 'ok' : 'warn') + '" data-action="sound" title="Alert sound for TN inactive">' + (sound ? '🔔 Sound on' : '🔕 Sound off') + '</button>' +
+    (s.remote ? '' : '<button class="hpill ' + (sound ? 'ok' : 'warn') + '" data-action="sound" title="Alert sound for TN inactive">' + (sound ? '🔔 Sound on' : '🔕 Sound off') + '</button>') +
     '<span class="hnote">Times in IST</span>';
 }
 
@@ -425,8 +430,11 @@ function setRange(from, to) { if (!from || !to || to < from) return; rFrom = fro
 const mask = u => u ? '•'.repeat(Math.max(3, u.length - 3)) + u.slice(-3) : '';
 async function renderSettings() {
   $('content').innerHTML = '<p>Loading…</p>';
+  if (status?.remote) sTab = 'health'; // remote viewers only get the health log
   try {
-    const [s, cr, st, iss] = await Promise.all([api('/api/settings'), api('/api/credentials'), api('/api/storage'), sTab === 'health' ? api('/api/issues?limit=40') : []]);
+    const remote = !!status?.remote;
+    const [s, cr, st, iss, rv] = await Promise.all([remote ? {} : api('/api/settings'), remote ? {} : api('/api/credentials'), remote ? { bytes: 0 } : api('/api/storage'),
+      sTab === 'health' ? api('/api/issues?limit=40') : [], sTab === 'remote' ? api('/api/relay') : {}]);
     settingsCache = s; credsCache = cr;
     const num = (id, label, v, min, max, help) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="number" step="any" min="' + min + '" max="' + max + '" value="' + v + '">' + (help ? '<small class="sub">' + help + '</small>' : '') + '</div>';
     const cred = (id, name) => '<div class="cred-row"><strong>' + name + '</strong><input id="u-' + id + '" autocomplete="off" placeholder="' + esc(cr[id] ? 'Saved: ' + mask(cr[id]) + ' (type to change)' : 'Username') + '" aria-label="' + name + ' username">' +
@@ -456,10 +464,15 @@ async function renderSettings() {
           badge(i.severity, i.severity === 'critical' || i.severity === 'high' ? 'high' : i.severity === 'warning' ? 'review' : 'neutral') + '</td><td>' + esc(i.source) + '</td><td>' + esc(i.message) +
           (i.repeats ? ' <span class="sub">(+' + i.repeats + ' more)</span>' : '') + (i.detail ? '<details><summary class="sub">details</summary><pre class="detail">' + esc(i.detail) + '</pre></details>' : '') + '</td></tr>').join('') + '</tbody></table>'
           : '<p>No problems recorded today or yesterday.</p>') + '</div></div>',
+      remote: '<div class="card"><div class="card-head"><h2>Remote viewer</h2><span class="hpill ' + (rv.state === 'Connected' ? 'ok' : rv.state === 'Off' ? 'idle' : 'bad') + '">' + esc(rv.state || '') + '</span></div><div class="card-body">' +
+        '<p class="sub">Shows these pages read-only at the relay server (no login there). Viewers can see the monitor, devices and events and download reports and the health log; they cannot change anything. The key must match APM_IA_RELAY_KEY on the server.</p>' +
+        '<div class="set-grid"><div class="field"><label for="rv-addr">Relay address</label><input id="rv-addr" value="' + esc(rv.address || '') + '"></div>' +
+        '<div class="field"><label for="rv-key">Relay key</label><input id="rv-key" type="password" autocomplete="new-password" placeholder="' + (rv.keySet ? 'Saved (type to change)' : 'At least 16 characters') + '"></div></div>' +
+        '<div class="actions"><button class="button" data-action="save-relay">Save and connect</button>' + (rv.keySet ? '<button class="button secondary" data-action="relay-off">Turn off</button>' : '') + '</div></div></div>',
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
     };
-    $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">SETTINGS</div><h1>Settings &amp; connection</h1></div><div class="seg">' +
-      tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('storage', 'Storage') + tab('health', 'Health') + tab('app', 'Application') + '</div></div>' + body[sTab];
+    $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (remote ? 'HEALTH' : 'SETTINGS') + '</div><h1>' + (remote ? 'Health log' : 'Settings &amp; connection') + '</h1></div><div class="seg">' +
+      (remote ? '' : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
   } catch (x) { $('content').innerHTML = '<p>' + esc(x.message) + '</p>'; }
 }
 async function saveSettings() {
@@ -517,6 +530,8 @@ document.addEventListener('click', async e => {
     else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
+    else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
+    else if (a === 'relay-off') { if (!confirm('Turn off the remote viewer? The remote page will show "offline".')) return; await api('/api/relay', { off: true }); toast('Remote viewer turned off.'); renderSettings(); }
     else if (a === 'save-cred') {
       const id = p.p, username = $('u-' + id).value.trim() || credsCache[id] || '';
       await api('/api/credentials', { portalId: id, username, password: $('p-' + id).value }); toast('Login saved.'); renderSettings();
