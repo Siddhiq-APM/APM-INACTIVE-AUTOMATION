@@ -5,6 +5,27 @@ static class StatusTests
     static TnRaw Raw(string? seen = null, string? popup = null, bool na = false, bool nf = false, bool ok = true, string? err = null)
         => new("861329084271502", ok, na, nf, popup, seen, null, null, err, 1);
 
+    // 15 Dec: live monitor tiles count each server on its own row.
+    static void ServerCountsSplit(DateTimeOffset now)
+    {
+        ServerState St(Status x) => ServerState.New() with { Confirmed = x };
+        var states = new List<DeviceState>
+        {
+            new("1", St(Status.Inactive), St(Status.Unknown)),
+            new("2", St(Status.Active), St(Status.Unknown)),
+            new("3", St(Status.Unknown), St(Status.Active)),
+        };
+        MonitorEvent Ev(string imei, Server sv, Status d) => new(imei + sv + d, imei, "", sv, d, now, "tn", now, now, null, null, "", [], "");
+        var today = new[] { Ev("1", Server.Tn, Status.Inactive), Ev("1", Server.Tn, Status.Inactive), Ev("1", Server.Apm, Status.Inactive), Ev("2", Server.Tn, Status.Active) };
+        T.Equal(new ServerCounts(1, 1, 1, 1, 1), ServerCounts.Of(states, today, Server.Tn), "TN row: one each, repeat event counted once");
+        T.Equal(new ServerCounts(1, 0, 2, 1, 0), ServerCounts.Of(states, today, Server.Apm), "APM row: only APM states and events");
+        T.Equal(new ServerCounts(0, 0, 0, 0, 0), ServerCounts.Of([], [], Server.Tn), "no devices");
+        foreach (var (f, sv, want) in new[] { ("tn-unknown", Server.Tn, Status.Unknown), ("apm-unknown", Server.Apm, Status.Unknown), ("tn-inactive", Server.Tn, Status.Inactive), ("apm-active", Server.Apm, Status.Active) })
+            T.Equal(string.Join(",", states.Where(d => (sv == Server.Tn ? d.Tn : d.Apm).Confirmed == want).Select(d => d.Imei)),
+                string.Join(",", states.Where(d => ServerCounts.Matches(f, d) == true).Select(d => d.Imei)), "filter " + f + " = the tile's devices");
+        T.Null(ServerCounts.Matches("cat-A1", states[0]), "other filters are not server filters");
+    }
+
     public static void Run()
     {
         var now = DateTimeOffset.Parse("2026-12-12T06:30:00Z");
@@ -25,6 +46,7 @@ static class StatusTests
         T.Null(fut.LastDataAt, "future last data");
         T.Equal(Status.Active, StatusRules.ClassifyTn(Raw("12-12-26 10:00:00"), s, now).Status, "exactly 2h");
         T.Equal(Status.Active, StatusRules.ClassifyTn(Raw("12-12-26 12:05:00"), s, now).Status, "exactly 5m ahead");
+        ServerCountsSplit(now);
         T.Equal(Status.Unknown, StatusRules.ClassifyApm(null, s, now), "apm null is unknown");
         T.Equal(Status.Active, StatusRules.ClassifyApm(now.AddHours(-1), s, now), "apm 1h");
         T.Equal(Status.Inactive, StatusRules.ClassifyApm(now.AddHours(-3), s, now), "apm 3h");

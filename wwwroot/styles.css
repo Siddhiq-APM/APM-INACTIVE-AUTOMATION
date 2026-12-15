@@ -296,3 +296,13 @@ pre.detail{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:
 
 /* Remote viewer (opened through the relay): view only */
 .remote [data-action="import"],.remote [data-action="remove"],.remote [data-action="login"],.remote .dlg-danger{display:none}
+
+/* Live monitor tiles: one row per server (15 Dec) */
+.kall{display:flex;align-items:baseline;gap:12px;margin:0 0 8px}.kall-btn{all:unset;cursor:pointer;font-size:14px}.kall-btn b{font-size:16px}.kall-btn:hover{text-decoration:underline}
+.srow{display:grid;grid-template-columns:64px repeat(5,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.slab{display:flex;flex-direction:column;justify-content:center;font-weight:700;font-size:15px}.slab small{font-weight:400;font-size:11px;color:var(--muted)}
+.kpi em{font-style:normal;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kbar{display:block;height:4px;background:#edf1ee;border-radius:2px;margin:4px 0 2px;overflow:hidden}.kbar i{display:block;height:4px;background:currentColor}
+.kpi.k-red .kbar{color:var(--bad)}.kpi.k-green .kbar{color:#3fae7e}.kpi.k-green strong{color:#2e8a5f}.kpi.k-gray{border-top-color:#a8b2ac}
+.srow:last-of-type{margin-bottom:14px}
+@media(max-width:900px){.srow{grid-template-columns:repeat(3,minmax(0,1fr))}.slab{grid-column:1/-1;flex-direction:row;gap:6px;align-items:baseline}}

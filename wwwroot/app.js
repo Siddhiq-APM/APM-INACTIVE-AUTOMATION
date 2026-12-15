@@ -236,6 +236,18 @@ function renderMonitor() {
     return '<div class="mbanner sev-' + esc(a.severity) + '" role="alert"><span>' + (a.severity === 'info' ? 'ℹ ' : '⚠ ') + esc(a.message) + '</span>' +
       (login ? '<button class="button small" data-action="login">Open Chrome login</button>' : '') + '</div>';
   }).join('');
+  // One server's row (15 Dec): inactive, active, unknown, went offline / came online today, counting that server only.
+  const serverRow = (name, r, total, unknownNote) => {
+    const id = name.toLowerCase(), srv = name === 'TN' ? 'Tn' : 'Apm';
+    const share = n => { const pc = total ? Math.round(n * 100 / total) : 0; return '<em>of ' + total + ' · ' + pc + '%</em><i class="kbar"><i style="width:' + pc + '%"></i></i>'; };
+    const t = (label, n, sub, attrs, cls) => '<button class="kpi ' + cls + '" ' + attrs + '><strong>' + n + '</strong>' + sub + '<span>' + esc(label) + '</span></button>';
+    return '<div class="srow"><div class="slab">' + name + '<small>server</small></div>' +
+      t(name + ' inactive', r.inactive, share(r.inactive), 'data-action="tile" data-filter="' + id + '-inactive"', 'k-red') +
+      t(name + ' active', r.active, share(r.active), 'data-action="tile" data-filter="' + id + '-active"', 'k-green') +
+      t(name + ' unknown', r.unknown, '<em>' + esc(unknownNote) + '</em>', 'data-action="tile" data-filter="' + id + '-unknown"', 'k-gray') +
+      t('Went offline on ' + name, r.offlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Inactive"', 'k-amber') +
+      t('Came online on ' + name, r.onlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Active"', 'k-blue') + '</div>';
+  };
   const k = (label, n, action, filter, cls) => '<button class="kpi ' + cls + '" data-action="' + action + '" data-filter="' + filter + '"><strong>' + n + '</strong><span>' + esc(label) + '</span></button>';
   const tab = (v, label, n) => '<button class="mtab' + (monTab === v ? ' on' : '') + '" data-action="mtab" data-v="' + v + '">' + label + ' <span class="acount">' + n + '</span></button>';
   $('content').innerHTML =
@@ -243,10 +255,9 @@ function renderMonitor() {
     (s.tnPass ? ' · TN pass ' + s.tnPass.current + ': ' + s.tnPass.checked + ' / ' + s.tnPass.total + ' checked' +
       (s.tnPass.minutesLeft ? ' (~' + (s.tnPass.minutesLeft >= 60 ? Math.floor(s.tnPass.minutesLeft / 60) + ' h ' : '') + s.tnPass.minutesLeft % 60 + ' min left)' : '') +
       ' · full passes done: <b>' + s.tnPass.done + '</b>' : '') + ' · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</span></div>' + alerts +
-    '<div class="kpis">' + k('TN inactive', c.tnInactive, 'tile', 'tn-inactive', 'k-red') + k('APM inactive', c.apmInactive, 'tile', 'apm-inactive', 'k-amber') +
-    k('Went offline today', c.offlineToday, 'evtile', 'Inactive', 'k-red-soft') + k('Came online today', c.onlineToday, 'evtile', 'Active', 'k-green') +
-    k('TN active', c.tnActive, 'tile', 'tn-active', '') + k('APM active', c.apmActive, 'tile', 'apm-active', '') +
-    k('Unknown' + ([c.tnNotChecked ? c.tnNotChecked + ' not checked on TN yet' : '', c.notOnTn ? c.notOnTn + ' not on TN' : ''].filter(Boolean).map(x => ' (' + x + ')').join('')), c.unknown, 'tile', 'unknown', 'k-blue') + k('All devices', c.devices, 'tile', '', '') + '</div>' +
+    '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only · % of all devices</span></div>' +
+    serverRow('TN', s.tn, c.devices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
+    serverRow('APM', s.apm, c.devices, 'no APM data yet') +
     '<div class="catstrip"><span class="sub il">Categories now:</span>' + CATS.map(([code, title]) => '<button class="catbtn cat-' + code[0] + '" data-action="tile" data-filter="cat-' + code + '" title="' + esc(title) + '"><b>' + code + '</b> ' + esc(title) + ' <strong>' + ((c.categories || {})[code] ?? 0) + '</strong></button>').join('') + '</div>' +
     '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now', attention ? attention.length : '…') + tab('events', 'Live events today', events.length + catChanges.length) + '</div>' +
     '<div class="mbody">' + (monTab === 'attention' ? renderAttention() : renderEvents()) + '</div></section>';
@@ -305,7 +316,7 @@ window.addEventListener('focus', () => poll());
 function renderDevices() {
   $('content').innerHTML =
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div><button class="button" data-action="import">Upload IMEIs</button></div>' +
-    '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option>' +
+    '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="tn-unknown">TN unknown</option><option value="apm-unknown">APM unknown</option>' +
     '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
     '<div class="table-wrap"><table class="devtable mtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Categories</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
@@ -502,7 +513,7 @@ document.addEventListener('click', async e => {
   const a = t.dataset.action, p = t.dataset;
   try {
     if (a === 'tile') { devFilter = p.filter; devPage = 1; devQ = ''; setView('devices'); }
-    else if (a === 'evtile') { monTab = 'events'; evDir = p.filter; evPage = 1; renderMonitor(); }
+    else if (a === 'evtile') { monTab = 'events'; evDir = p.filter; evFilter = p.server || 'all'; evPage = 1; renderMonitor(); }
     else if (a === 'evdir') { evDir = p.v; evPage = 1; renderMonitor(); }
     else if (a === 'mtab') { monTab = p.v; renderMonitor(); }
     else if (a === 'cause') { attCause = p.v; attPage = 1; renderMonitor(); }

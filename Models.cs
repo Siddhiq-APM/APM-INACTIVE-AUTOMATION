@@ -33,6 +33,27 @@ public sealed record MonitorEvent(string Id, string Imei, string Vehicle, Server
     DateTimeOffset LastDataAt, string LastDataSource, DateTimeOffset DetectedAt, DateTimeOffset ConfirmedAt,
     DateTimeOffset? PreviousStatusSince, TimeSpan? DurationOfPreviousState, string PrimaryReason,
     string[] SupportingReasons, string EvidenceFile, Finding[]? Findings = null);
+/// <summary>One server's row of live monitor tiles (15 Dec): its own states and today's events only.</summary>
+public sealed record ServerCounts(int Active, int Inactive, int Unknown, int OfflineToday, int OnlineToday)
+{
+    public static ServerCounts Of(IReadOnlyList<DeviceState> states, IEnumerable<MonitorEvent> today, Server server)
+    {
+        int Is(Status x) => states.Count(d => (server == Server.Tn ? d.Tn : d.Apm).Confirmed == x);
+        var mine = today.Where(e => e.Server == server).ToList();
+        int Went(Status d) => mine.Where(e => e.Direction == d).Select(e => e.Imei).Distinct().Count();
+        return new(Is(Status.Active), Is(Status.Inactive), Is(Status.Unknown), Went(Status.Inactive), Went(Status.Active));
+    }
+
+    /// <summary>Devices-page filters for one server's status ("tn-inactive", "apm-unknown", ...); null when the filter is not one of these.</summary>
+    public static bool? Matches(string filter, DeviceState d)
+    {
+        var parts = filter.Split('-');
+        if (parts.Length != 2) return null;
+        var side = parts[0] switch { "tn" => d.Tn, "apm" => d.Apm, _ => null };
+        Status? want = parts[1] switch { "active" => Status.Active, "inactive" => Status.Inactive, "unknown" => Status.Unknown, _ => null };
+        return side is null || want is null ? null : side.Confirmed == want;
+    }
+}
 public sealed class AppState
 {
     public List<Device> Devices { get; set; } = [];

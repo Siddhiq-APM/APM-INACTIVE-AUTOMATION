@@ -157,6 +157,7 @@ public static partial class Api
                 workers = new { alive = scheduler.ReachableWorkers, configured = Workers.Count(store.Read().Settings) },
                 tnSession = new { ok = monitor.TnSessionError is null, error = monitor.TnSessionError },
                 apmSession = new { ok = monitor.ApmSessionError is null, error = monitor.ApmSessionError },
+                tn = ServerCounts.Of(states, today, Server.Tn), apm = ServerCounts.Of(states, today, Server.Apm),
                 counts = new
                 {
                     devices = s.Devices.Count,
@@ -237,11 +238,8 @@ public static partial class Api
             var perDevice = (await TodayEvents(ct)).GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
             var rows = s.Devices.Select(d => (Device: d, State: s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei))).Where(x => filter switch
             {
-                "tn-inactive" => x.State.Tn.Confirmed == Status.Inactive,
-                "tn-active" => x.State.Tn.Confirmed == Status.Active,
-                "apm-active" => x.State.Apm.Confirmed == Status.Active,
+                _ when ServerCounts.Matches(filter, x.State) is { } own => own, // tn-/apm- active, inactive, unknown: same rule as the tiles
                 "unknown" => x.State.Tn.Confirmed == Status.Unknown || x.State.Apm.Confirmed == Status.Unknown,
-                "apm-inactive" => x.State.Apm.Confirmed == Status.Inactive,
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
                 "not-on-tn" => s.NotOnTn.ContainsKey(x.Device.Imei),
