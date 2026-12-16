@@ -187,7 +187,10 @@ def scenario(data_dir, restart):
     with zipfile.ZipFile(io.BytesIO(fetch_bytes(f"/api/reports/summary.xlsx?from={day}&to={day}"))) as z:
         book, sheet = z.read("xl/workbook.xml").decode(), z.read("xl/worksheets/sheet1.xml").decode()
     check("summary sheet name", 'name="Summary"' in book)
-    check("summary: TN went offline = 1", re.search(r"TN went offline</t></is></c><c[^>]*><is><t[^>]*>1</t>", sheet) is not None)
+    # One row, separate TN and APM columns: one device (A) went offline on each server.
+    row = next((r for r in re.findall(r"<row .*?</row>", sheet, re.S) if "Went offline in period" in r), "")
+    cells = re.findall(r"<(?:t|v)(?: [^>]*)?>([^<]*)</(?:t|v)>", row)
+    check("summary: went offline, TN 1 and APM 1", cells[-3:] == ["Went offline in period", "1", "1"], (cells, row[:600]))
     with zipfile.ZipFile(io.BytesIO(fetch_bytes(f"/api/reports/logs.zip?from={day}&to={day}"))) as z:
         names = z.namelist()
     jsons = [n for n in names if n.endswith(".json")]
