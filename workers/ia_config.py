@@ -3,6 +3,7 @@ MAX_WORKERS = 15  # matches Workers.Max in Models.cs
 WORKER_PORTS = tuple(9323 + i for i in range(MAX_WORKERS))
 ENV_PREFIX = "APM_IA_"
 TN_HOST = "stavlts.tn.gov.in"
+TN_URL = f"https://{TN_HOST}/"
 
 
 def exit_with_parent(max_seconds: float | None = None) -> None:

@@ -193,3 +193,23 @@ assert asyncio.run(page_state(TnPage(""))) == "dead", "grey page after Read page
 _s = _t.monotonic()
 assert asyncio.run(page_state(TnPage(MENU, hangs=True), timeout=0.3)) == "dead" and _t.monotonic() - _s < 3, "hung page is bounded"
 print("PY OK (page state)")
+
+# Keep-alive reloaded the login form every 4 minutes, wiping a half-typed CAPTCHA. It must leave that page alone.
+from tn_keepalive import keep_warm, choose_page
+def _warm(page): return asyncio.run(keep_warm(page, wait=0.5)), page.loads
+assert _warm(TnPage(login=True)) == ("login", 0), "login form is never reloaded"
+assert _warm(TnPage(MENU)) == ("in", 1), "a good session is reloaded to stay warm"
+assert _warm(TnPage(EXPIRED, after={"body": MENU})) == ("in", 1), "dead page that recovers"
+assert _warm(TnPage(EXPIRED, after={"body": "", "login": True})) == ("login", 1), "expired session reaches the login form"
+assert _warm(TnPage("")) == ("dead", 1), "still dead"
+_login, _in = TnPage(login=True), TnPage(MENU)
+assert asyncio.run(choose_page([_login, _in])) is _in, "a logged-in tab wins"
+assert asyncio.run(choose_page([TnPage(""), _login])) is _login, "never load over the operator's login form"
+
+# A search on a refused session must never report the device as missing or inactive.
+from tn_check import reload_unusable
+for _after, _want in (({"body": "", "login": True}, (True, False)), ({"body": MENU}, (False, True))):
+    _out = build_result("1")
+    asyncio.run(reload_unusable(TnPage(EXPIRED, after=_after), _out))
+    assert (_out["notAuthenticated"], bool(_out["error"])) == _want and not _out["ok"] and not _out["notFound"], _out
+print("PY OK (dead page repair)")

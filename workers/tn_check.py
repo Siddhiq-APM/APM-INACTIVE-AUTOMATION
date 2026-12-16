@@ -11,6 +11,7 @@ import sys
 import time
 
 import ia_config
+from tn_state import page_state, session_dialog
 
 LAST_SEEN_RE = re.compile(
     r"Date\s*&\s*Time\s*:\s*([0-9]{2,4}-[0-9]{2}-[0-9]{2,4}\s+[0-9]{2}:[0-9]{2}:[0-9]{2})", re.I)
@@ -108,6 +109,16 @@ async def logged_in_or_out(page, wait: float = 20) -> bool:
     return not ("login" in body or "sign in" in body)
 
 
+async def reload_unusable(page, out: dict) -> None:
+    """TN refused this page (expired session, "Read page error") or stopped answering searches: load TN again so the
+    next check starts clean. Says logged out or error, never anything about the device."""
+    await page.goto(ia_config.TN_URL, wait_until="commit", timeout=40000)
+    if await logged_in_or_out(page):
+        out["error"] = "TN page had stopped working; reloaded it"
+    else:
+        out["notAuthenticated"] = True
+
+
 async def dismiss_locate_modal(page) -> None:
     if await page.locator("#info1:visible").first.count() == 0:
         return
@@ -133,7 +144,7 @@ async def close_stale_modal(page) -> None:
         # Ignored Close and Escape: left alone it failed every later check on this worker (76x in 30 min).
         # Reloading TN always clears it; the check then re-opens Vehicle List as after a logout.
         log("[TN] stale #info1 modal would not close; reloading TN")
-        await page.goto(f"https://{ia_config.TN_HOST}/", wait_until="commit", timeout=40000)
+        await page.goto(ia_config.TN_URL, wait_until="commit", timeout=40000)
         if await page.locator("#info1:visible").first.count():
             raise RuntimeError("stale #info1 modal could not be closed")
 
@@ -173,11 +184,13 @@ async def run(imei: str, slot: int, out: dict) -> None:
         try:
             await close_stale_modal(page)
             search_box = page.locator("#datatable_wrapper input[type='search']:visible").first
-            if await search_box.count() and await search_box.is_visible() and not await overlay_stuck(page):
+            # An expired session keeps the menu and search box on screen but never answers a search.
+            if (await search_box.count() and await search_box.is_visible() and await page_state(page) == "in"
+                    and not await overlay_stuck(page)):
                 await search_box.fill("")
                 await asyncio.sleep(0.3)
             else:
-                await page.goto(f"https://{ia_config.TN_HOST}/", wait_until="commit", timeout=40000)
+                await page.goto(ia_config.TN_URL, wait_until="commit", timeout=40000)
                 # Wait for the menu (logged in) or the login form (logged out). The TN login page shows a
                 # CAPTCHA box and "Login", not "Sign In", so text alone missed it and timed out on the menu.
                 if not await logged_in_or_out(page):
@@ -192,6 +205,7 @@ async def run(imei: str, slot: int, out: dict) -> None:
                 await page.locator("#datatable_wrapper #datatable tbody tr:visible").first.wait_for(
                     state="visible", timeout=60000)
 
+            dialogs.clear()  # an alert from loading the page says nothing about this search
             await search_box.fill(imei)
             actions = page.locator("#datatable_wrapper .dt-search.dataTables_filter button:visible")
             for i in range(await actions.count()):
@@ -210,6 +224,8 @@ async def run(imei: str, slot: int, out: dict) -> None:
             step = 0.5
             found, empty_for = False, 0.0
             for _ in range(int(60 / step)):
+                if any(session_dialog(d) for d in dialogs):
+                    break
                 if await row.count() and await row.is_visible():
                     found = True
                     break
@@ -221,9 +237,9 @@ async def run(imei: str, slot: int, out: dict) -> None:
                 if await login_form_visible(page):
                     out["notAuthenticated"] = True
                     return
-                if not await empty.count():
-                    # Neither the device nor TN's empty-result row: TN is slow, not proof the IMEI is missing.
-                    out["error"] = "TN search gave no result in 60 s"
+                if any(session_dialog(d) for d in dialogs) or not await empty.count():
+                    # Refused, or neither the device nor TN's empty-result row: not proof the IMEI is missing.
+                    await reload_unusable(page, out)
                     return
                 out["notFound"] = True
                 out["ok"] = True  # TN completed the lookup and listed no such IMEI
@@ -273,6 +289,9 @@ async def run(imei: str, slot: int, out: dict) -> None:
                 await page.locator("#info1").wait_for(state="visible", timeout=25000)
             except Exception:
                 msg = dialogs[-1] if dialogs else ""
+                if any(session_dialog(d) for d in dialogs):
+                    await reload_unusable(page, out)
+                    return
                 if "no vehicle details" in msg.lower() or "no data received" in msg.lower():
                     if await login_form_visible(page):
                         out["notAuthenticated"] = True
