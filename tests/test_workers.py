@@ -142,3 +142,54 @@ while _pid in _sp.run(["tasklist", "/FI", f"PID eq {_pid}"], capture_output=True
     assert _t.monotonic() < _deadline, "orphaned helper did not exit"
     _t.sleep(0.5)
 print("PY OK (orphan exit)")
+
+# 16 Dec screenshots: TN keeps its menu on an expired session ("Session out in 0-9:0-4"), so the menu alone is not
+# proof of a login; and "Read page error" leaves a page that is neither logged in nor the login form.
+from tn_state import session_expired, session_dialog, page_state
+assert session_expired("Session out in 0-9:0-4")
+assert session_expired("Session out in 00:0-1")
+assert not session_expired("Session out in 14:59")
+assert not session_expired("Session out in 00:00")
+assert not session_expired("VTU Tagging"), "timer missing: not proof of expiry"
+assert session_dialog("Read page error Unauthorized") and session_dialog("Read page error")
+assert not session_dialog("No Vehicle Details found") and not session_dialog(None)
+
+
+class TnPage:
+    """A TN tab: `login` = login form visible, `body` = its text. Loading it applies `after` (attribute changes)."""
+    def __init__(self, body="", login=False, hangs=False, after=None, url="https://stavlts.tn.gov.in/#"):
+        self.url, self.body, self.login, self.hangs, self.after, self.loads = url, body, login, hangs, after or {}, 0
+        self.handlers = []
+
+    def locator(self, sel):
+        page = self
+
+        class L:
+            first = property(lambda s: s)
+            async def count(s):
+                if page.hangs: await asyncio.sleep(3600)
+                return 1 if page.login and "captext" in sel else 0
+            async def inner_text(s, **kw):
+                if page.hangs: await asyncio.sleep(3600)
+                return page.body
+            async def is_visible(s): return "VTU Tagging" in sel and "VTU Tagging" in page.body
+        return L()
+
+    async def reload(self, **kw):
+        self.loads += 1; self.__dict__.update(self.after)
+
+    async def goto(self, url, **kw):
+        self.loads += 1; self.__dict__.update(self.after)
+
+    def on(self, event, handler): self.handlers.append(event)
+
+
+MENU = "VTU Tagging\nSession out in 14:59"
+EXPIRED = "VTU Tagging\nSession out in 0-9:0-4"
+assert asyncio.run(page_state(TnPage(login=True))) == "login"
+assert asyncio.run(page_state(TnPage(MENU))) == "in"
+assert asyncio.run(page_state(TnPage(EXPIRED))) == "dead", "expired session still showing the menu"
+assert asyncio.run(page_state(TnPage(""))) == "dead", "grey page after Read page error"
+_s = _t.monotonic()
+assert asyncio.run(page_state(TnPage(MENU, hangs=True), timeout=0.3)) == "dead" and _t.monotonic() - _s < 3, "hung page is bounded"
+print("PY OK (page state)")
