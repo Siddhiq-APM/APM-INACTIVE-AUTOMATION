@@ -38,10 +38,10 @@ def launch_slot(slot: int, portal: str) -> None:
     subprocess.run([sys.executable, str(ROOT / "workers" / "launch_worker_browsers.py"), "--slot", str(slot), "--portal", portal], check=True, timeout=40)
 
 
-def recover_slot(slot: int, portal: str) -> bool:
+def recover_slot(slot: int, portal: str, force: bool = False) -> bool:
     if slot not in range(1, ia_config.MAX_WORKERS + 1) or portal not in PORTALS:
         raise ValueError("Invalid worker slot or portal")
-    if cdp_available(slot):
+    if not force and cdp_available(slot):
         return True
     stop_slot(slot)
     if port_in_use(slot):
@@ -51,9 +51,14 @@ def recover_slot(slot: int, portal: str) -> bool:
     return cdp_available(slot)
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--slot", type=int, choices=range(1, 11), required=True)
+    parser.add_argument("--slot", type=int, choices=range(1, ia_config.MAX_WORKERS + 1), required=True)
     parser.add_argument("--portal", choices=PORTALS, required=True)
-    args = parser.parse_args()
-    raise SystemExit(0 if recover_slot(args.slot, args.portal) else 1)
+    parser.add_argument("--force", action="store_true", help="Restart Chrome even if its port answers (its tabs are hung)")
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    raise SystemExit(0 if recover_slot(args.slot, args.portal, args.force) else 1)

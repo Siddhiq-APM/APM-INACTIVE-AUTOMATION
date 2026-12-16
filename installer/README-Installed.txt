@@ -8,6 +8,11 @@ FIRST RUN ON A NEW COMPUTER
 4. Log in to TN in the worker Chrome window and type the CAPTCHA yourself.
 5. Press Start on the Live monitor page.
 
+24/7 RUNNING: keep the charger connected. The setup option "Keep this PC awake" turns off sleep and makes
+closing the lid do nothing while plugged in. Uninstalling does not restore these settings: change them in
+Windows Settings > System > Power. Hung or expired TN pages repair themselves; only the CAPTCHA needs you.
+After a Windows restart, sign in to Windows so monitoring can resume.
+
 TN LOGIN: give each computer its own TN login. Computers that share one TN login can log each other
 out, so monitoring stops on one of them.
 

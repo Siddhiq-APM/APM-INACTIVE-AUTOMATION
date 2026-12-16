@@ -225,3 +225,19 @@ assert current_tn_pages({9323: _w1, 9324: _w2}, "stavlts") == [_old, _new], "a r
 assert asyncio.run(_llb.authenticated(TnPage(MENU), "tn")) is True
 assert asyncio.run(_llb.authenticated(TnPage(EXPIRED), "tn")) is False, "expired session is not logged in"
 print("PY OK (login monitor)")
+
+# Workers 11-15 could never be relaunched: "invalid choice: '12'" (laptop, 15 Dec 17:31).
+import worker_recovery as _wr
+_calls = []
+_wr.cdp_available = lambda slot: True
+_wr.port_in_use = lambda slot: False
+_wr.stop_slot = lambda slot: _calls.append(("stop", slot))
+_wr.launch_slot = lambda slot, portal: _calls.append(("launch", slot))
+assert _wr.parse_args(["--slot", "15", "--portal", "tn-suraksha"]).slot == 15
+try:
+    _wr.parse_args(["--slot", "16", "--portal", "tn-suraksha"]); raise AssertionError("slot 16 must be rejected")
+except SystemExit:
+    pass
+assert _wr.recover_slot(12, "tn-suraksha") and _calls == [], "a Chrome that answers is left alone"
+assert _wr.recover_slot(12, "tn-suraksha", force=True) and _calls == [("stop", 12), ("launch", 12)], "--force restarts a hung one"
+print("PY OK (worker recovery)")

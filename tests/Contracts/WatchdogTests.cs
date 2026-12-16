@@ -165,5 +165,17 @@ static class TabRepairTests
         T.Equal(2, t.FailedRepairs(2), "failed repairs counted per worker"); T.Equal(0, t.FailedRepairs(1), "other workers unaffected");
         t.RepairOk(2);
         T.Equal(0, t.FailedRepairs(2), "an attach resets the count");
+
+        // Restarting Chrome can cost a CAPTCHA: only after 3 failed repairs, never while TN is down, at most every 30 min.
+        var now = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero);
+        T.True(WatchdogService.RestartDue(3, true, null, now), "3 failed repairs");
+        T.False(WatchdogService.RestartDue(2, true, null, now), "2 is not enough");
+        T.False(WatchdogService.RestartDue(3, false, null, now), "TN down: keep the session");
+        T.False(WatchdogService.RestartDue(3, true, now.AddMinutes(-29), now), "at most one per 30 min");
+        T.True(WatchdogService.RestartDue(3, true, now.AddMinutes(-30), now), "30 min later");
+
+        // 16 Dec: 44 min of silence at 17:15 because the laptop slept.
+        T.Null(WatchdogService.SleptFor(now.AddSeconds(-60), now), "a slow minute is not sleep");
+        T.Equal(TimeSpan.FromMinutes(44), WatchdogService.SleptFor(now.AddMinutes(-44), now), "44 min asleep");
     }
 }

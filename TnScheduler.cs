@@ -70,6 +70,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
     {
         var lastWork = DateTimeOffset.UtcNow;
         var nextRepair = DateTimeOffset.MinValue;
+        var probes = trust.Probes;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -78,10 +79,11 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
                 if (!await CdpUp(slot, ct)) { await Task.Delay(TimeSpan.FromSeconds(10), ct); continue; }
                 Interlocked.Exchange(ref lastReachable[slot], DateTimeOffset.UtcNow.UtcTicks);
                 StampAlive(slot);
-                if (trust.Broken(slot))
+                if (trust.Broken(slot) || probes != trust.Probes)
                 {
-                    if (DateTimeOffset.UtcNow >= nextRepair)
+                    if (DateTimeOffset.UtcNow >= nextRepair || probes != trust.Probes)
                     {
+                        probes = trust.Probes;
                         await RepairAsync(slot, ct);
                         lastWork = DateTimeOffset.UtcNow;
                         nextRepair = lastWork.AddSeconds(30);

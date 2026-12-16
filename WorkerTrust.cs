@@ -18,5 +18,9 @@ public sealed class WorkerTrust
     /// <summary>Repairs since this worker's Chrome last let a helper attach; the watchdog restarts that Chrome at 3.</summary>
     public int FailedRepairs(int slot) { lock (_gate) return _failedRepairs.GetValueOrDefault(slot); }
     public void RepairFailed(int slot) { lock (_gate) _failedRepairs[slot] = _failedRepairs.GetValueOrDefault(slot) + 1; }
+    /// <summary>Asks every worker to test and repair its page now (after the PC wakes). Each worker compares Probes.</summary>
+    public int Probes => Volatile.Read(ref _probes);
+    public void ProbeAll() => Interlocked.Increment(ref _probes);
+    int _probes;
     public void RepairOk(int slot) { lock (_gate) _failedRepairs.Remove(slot); }
 }
