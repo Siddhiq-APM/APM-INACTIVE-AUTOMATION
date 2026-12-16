@@ -19,12 +19,12 @@ import urllib.request
 from playwright.async_api import async_playwright
 import ia_config
 from login_lock import LoginLock
+from tn_state import page_state
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET_PORTAL = sys.argv[1] if len(sys.argv) > 1 else "tn-suraksha"
 LOGIN_SCOPE = sys.argv[2] if len(sys.argv) > 2 else ""
 MONITOR_MODE = "--monitor" in sys.argv[3:]
-INCLUDE_APM = False  # APM Connect checks are API-only; never open its browser flow.
 SUPPORTED_PORTALS = {"tn-suraksha"}
 if TARGET_PORTAL not in SUPPORTED_PORTALS:
     raise SystemExit(f"Unsupported portal '{TARGET_PORTAL}'. Refusing to launch with fallback credentials.")
@@ -47,9 +47,6 @@ WORKER_RUNTIME_FLAGS = [
 ]
 if WORKER_NO_SANDBOX:
     WORKER_RUNTIME_FLAGS.append("--no-sandbox")
-CDP_URL = f"http://127.0.0.1:{ALL_WORKER_PORTS[0]}"
-APM_RETURN_URL = "https://apmconnect.app/Report/Reports?reportView.ReportType=DeviceSerach"
-
 def load_credentials() -> dict:
     # Credentials come only from the launcher's environment (APM_IA_*).
     supplied = {}
@@ -262,14 +259,12 @@ def start_chrome() -> None:
         if cdp_available(port):
             print(f"Using existing Chrome worker {slot + 1} on port {port}.", flush=True)
             continue
-        primary_url = f"https://{ia_config.TN_HOST}/"
-        portal_urls = [primary_url] + (["https://apmconnect.app/"] if INCLUDE_APM else [])
         # The optional no-sandbox flag applies only to these dedicated workers.
         args = [str(exe), "--remote-debugging-address=127.0.0.1",
                 f"--remote-debugging-port={port}", "--remote-allow-origins=*",
                 f"--user-data-dir={profile}", *WORKER_RUNTIME_FLAGS,
                 "--no-first-run", "--no-default-browser-check",
-                "--new-window", "--start-maximized", *portal_urls]
+                "--new-window", "--start-maximized", ia_config.TN_URL]
         process = subprocess.Popen(args, close_fds=True, creationflags=flags)
         remember_worker_pid(process.pid)
         # A previously elevated Chrome instance can leave the visible profile
@@ -297,7 +292,10 @@ def start_chrome() -> None:
             return
         time.sleep(0.25)
     missing = [str(port) for _, port in WORKERS if not cdp_available(port)]
-    raise RuntimeError("Chrome workers not available on ports: " + ", ".join(missing))
+    message = "Chrome workers not available on ports: " + ", ".join(missing)
+    if not MONITOR_MODE:
+        raise RuntimeError(message)
+    print(message, flush=True)  # the watchdog relaunches them; the other workers still need this monitor
 
 
 async def front_for_captcha(page) -> bool:
@@ -313,13 +311,12 @@ async def front_for_captcha(page) -> bool:
 
 
 async def authenticated(page, portal: str) -> bool:
+    if portal == "tn":
+        return await page_state(page) == "in"
     try:
         url = (page.url or "").lower()
         title = (await page.title()).lower()
         body = (await page.locator("body").inner_text(timeout=2000)).lower()
-        if portal == "tn":
-            login_form = await page.locator("#username:visible, #password:visible, #captext:visible").count()
-            return login_form == 0 and "vtu tagging" in body and "login" not in url
         return ("/home/" in url or "/report/" in url or "reports" in title or "fleet intelligence" in body) and "login" not in url and "userregister" not in url and "/auth/" not in url and "sign in" not in body
     except Exception:
         return False
@@ -335,39 +332,10 @@ async def worker_login_state(connection, host: str, mode: str, check=None):
     return any(await asyncio.gather(*((check or authenticated)(p, mode) for p in pages)))
 
 
-async def restore_apm_report(page) -> bool:
-    """Return an authenticated APM tab to the workflow's original report URL."""
-    try:
-        if not await authenticated(page, "apm"):
-            return False
-        if APM_RETURN_URL.lower() not in (page.url or "").lower():
-            await page.goto(APM_RETURN_URL, wait_until="domcontentloaded", timeout=30000)
-        return await authenticated(page, "apm")
-    except Exception as error:
-        print(f"APM login verified but report URL could not be restored: {type(error).__name__}", flush=True)
-        return False
-
-async def apm_login_error(page) -> str | None:
-    """Return a user-facing APM failure reason when the portal rejects login."""
-    try:
-        body = (await page.locator("body").inner_text(timeout=2000)).lower()
-        for phrase in ("invalid password", "incorrect password", "wrong password", "invalid credentials", "invalid username", "login failed"):
-            if phrase in body:
-                return "APM Connect rejected the username or password. Update the saved APM credential and retry."
-        if "reason=timeout" in (page.url or "").lower():
-            return "APM Connect session timed out. Re-login was not completed."
-    except Exception:
-        pass
-    return None
-
-async def autofill_with_retries(page, portal: str, credentials: dict) -> None:
-    auth_mode = "apm" if portal == "apmconnect" else "tn"
-    for attempt in range(5):
-        await autofill(page, portal, credentials)
-        if await authenticated(page, auth_mode):
-            return
-        if attempt < 4:
-            await asyncio.sleep(2)
+def current_tn_pages(browsers: dict, host: str) -> list:
+    """Every TN tab open right now in the connected workers. Read on each pass: tabs are replaced while we run."""
+    return [p for b in browsers.values() if b.is_connected() for c in b.contexts for p in c.pages
+            if host in (p.url or "").lower()]
 
 
 def install_safe_dialog_handler(page) -> None:
@@ -393,170 +361,65 @@ def install_safe_dialog_handler(page) -> None:
 
     page.on("dialog", lambda dialog: asyncio.create_task(handle(dialog)))
 
-async def wait_for_portal_pages(context, host: str, timeout: float = 45.0) -> list:
-    """Wait for this worker's own portal tabs, not whichever tab is ready first."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        pages = [page for page in context.pages if host in (page.url or "").lower()]
-        if pages:
-            for page in pages:
-                try:
-                    await page.wait_for_load_state("domcontentloaded", timeout=5000)
-                except Exception:
-                    pass
-            return pages
-        await asyncio.sleep(0.5)
-    return []
-
-
 async def main() -> None:
-    # A monitor is launched only after a successful interactive login. Do not
-    # overwrite that valid receipt with a false status during monitor startup.
-    if not MONITOR_MODE:
+    if MONITOR_MODE:
+        ia_config.exit_with_parent()  # the monitor loops until the server stops it; never outlive a crashed server
+    else:
+        # A monitor must not overwrite a valid receipt with a false status while it starts.
         write_status(False, False)
     start_chrome()
     credentials = load_credentials()
-    primary_host = ia_config.TN_HOST
-    primary_mode = "tn"
-    primary_label = "TN"
-    print(f"{len(WORKERS)} Google Chrome workers are open for {primary_label}. APM Connect is API-only; CAPTCHA remains manual.", flush=True)
+    host = ia_config.TN_HOST
+    print(f"{len(WORKERS)} Google Chrome workers are open for TN. APM Connect is API-only; CAPTCHA remains manual.", flush=True)
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.connect_over_cdp(CDP_URL, timeout=10000)
-        if not browser.contexts:
-            raise RuntimeError("Chrome worker has no browser context; it may need a manual restart.")
-        context = browser.contexts[0]
-        tn_pages = await wait_for_portal_pages(context, primary_host)
-        apm_pages = await wait_for_portal_pages(context, "apmconnect.app") if INCLUDE_APM else []
-        tn_page = tn_pages[0] if tn_pages else None
-        apm_page = apm_pages[0] if apm_pages else None
-        if tn_page is None:
-            tn_page = await context.new_page()
+        browsers = {}
+
+        async def attach(port):
+            """(Re)connects one worker; a hung or closed Chrome is skipped and tried again on the next pass."""
             try:
-                primary_url = f"https://{ia_config.TN_HOST}/"
-                await tn_page.goto(primary_url, wait_until="commit", timeout=25000)
+                browsers[port] = await playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=10000)
             except Exception as error:
-                print(f"{primary_label} tab opened; navigation will be completed manually: {type(error).__name__}", flush=True)
-        if INCLUDE_APM and apm_page is None:
-            apm_page = await context.new_page()
-            try:
-                await apm_page.goto("https://apmconnect.app/", wait_until="commit", timeout=25000)
-            except Exception as error:
-                print(f"APM tab opened; navigation will be completed manually: {type(error).__name__}", flush=True)
-        install_safe_dialog_handler(tn_page)
-        if apm_page is not None:
-            install_safe_dialog_handler(apm_page)
-        if MONITOR_MODE:
-            await autofill(tn_page, TARGET_PORTAL, credentials)
-        else:
-            await autofill_with_retries(tn_page, TARGET_PORTAL, credentials)
-        if apm_page is not None:
-            await autofill_with_retries(apm_page, "apmconnect", credentials)
-        # Keep the selected portal identity attached to every page. A previous
-        # hard-coded label could refill a page with the wrong portal's
-        # credentials during the monitor loop.
-        monitored_pages = [(tn_page, TARGET_PORTAL)] + ([(apm_page, "apmconnect")] if apm_page is not None else [])
-        monitored_browsers = {ALL_WORKER_PORTS[0]: browser}
-        async def attach_worker(worker_port):
-            try:
-                worker_browser = await playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{worker_port}", timeout=10000)
-                worker_context = worker_browser.contexts[0] if worker_browser.contexts else None
-                if worker_context:
-                    worker_tn_pages = await wait_for_portal_pages(worker_context, primary_host)
-                    worker_apm_pages = await wait_for_portal_pages(worker_context, "apmconnect.app") if INCLUDE_APM else []
-                    for worker_tn in worker_tn_pages:
-                        install_safe_dialog_handler(worker_tn)
-                        if MONITOR_MODE:
-                            await autofill(worker_tn, TARGET_PORTAL, credentials)
-                        else:
-                            await autofill_with_retries(worker_tn, TARGET_PORTAL, credentials)
-                        monitored_pages.append((worker_tn, TARGET_PORTAL))
-                    for worker_apm in worker_apm_pages:
-                        install_safe_dialog_handler(worker_apm)
-                        await autofill_with_retries(worker_apm, "apmconnect", credentials)
-                        monitored_pages.append((worker_apm, "apmconnect"))
-                    monitored_browsers[worker_port] = worker_browser
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                print(f"Worker {worker_port} autofill skipped: {type(error).__name__}", flush=True)
-        await asyncio.gather(*(attach_worker(port) for _, port in WORKERS if port != ALL_WORKER_PORTS[0]))
+                print(f"Worker {port} not attached: {type(error).__name__}", flush=True)
 
         deadline = time.monotonic() + 300
-        last_health = None
+        last_ok = None
         fronted = None  # manual mode: the logged-out TN tab currently shown to the operator
-        while browser.is_connected() and (MONITOR_MODE or time.monotonic() < deadline):
-            # A recovered secondary worker has a new CDP connection and page.
-            # Reattach it without disturbing the remaining browser sessions.
-            for _, worker_port in WORKERS:
-                previous = monitored_browsers.get(worker_port)
-                if previous is not None and previous.is_connected():
-                    continue
-                try:
-                    replacement = await playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{worker_port}", timeout=2000)
-                    replacement_context = replacement.contexts[0] if replacement.contexts else None
-                    if not replacement_context:
-                        continue
-                    pages = await wait_for_portal_pages(replacement_context, primary_host, timeout=2)
-                    for replacement_page in pages:
-                        install_safe_dialog_handler(replacement_page)
-                        await autofill(replacement_page, TARGET_PORTAL, credentials)
-                        monitored_pages.append((replacement_page, TARGET_PORTAL))
-                    if pages:
-                        monitored_browsers[worker_port] = replacement
-                except Exception:
-                    pass
-            # Keep login fields populated while the portal hydrates or refreshes
-            # its CAPTCHA widget. APM pages already authenticated are skipped.
-            for monitored_page, portal in monitored_pages:
-                if not await authenticated(monitored_page, "apm" if portal == "apmconnect" else "tn"):
-                    await autofill(monitored_page, portal, credentials)
-            async def worker_authenticated(worker_port):
-                return await worker_login_state(monitored_browsers.get(worker_port), primary_host, primary_mode)
+        while MONITOR_MODE or time.monotonic() < deadline:
+            await asyncio.gather(*(attach(port) for _, port in WORKERS
+                                   if port not in browsers or not browsers[port].is_connected()))
+            pages = current_tn_pages(browsers, host)
+            for page in pages:
+                install_safe_dialog_handler(page)
+            states = await asyncio.gather(*(page_state(page) for page in pages))
+            for page, state in zip(pages, states):
+                if state == "login":  # dead pages are reloaded by the server, which owns the tab while it checks
+                    await autofill(page, TARGET_PORTAL, credentials)
             if not MONITOR_MODE and (fronted is None or await authenticated(fronted, "tn")):
                 # Walk the operator through each logged-out worker in turn: one CAPTCHA per tab.
                 fronted = None
-                for candidate, portal in monitored_pages:
-                    if portal == TARGET_PORTAL and not candidate.is_closed() and not await authenticated(candidate, "tn"):
-                        if await front_for_captcha(candidate):
-                            fronted = candidate
+                for page, state in zip(pages, states):
+                    if state != "in" and not page.is_closed():
+                        if await front_for_captcha(page):
+                            fronted = page
                             print("Showing the next TN tab that needs its CAPTCHA.", flush=True)
                         break
-            checks = await asyncio.gather(*(worker_authenticated(port) for _, port in WORKERS), return_exceptions=True)
+            checks = await asyncio.gather(*(worker_login_state(browsers.get(port), host, "tn") for _, port in WORKERS),
+                                          return_exceptions=True)
             # true / false / null (could not attach: unknown, not logged out)
-            worker_status = {str(slot + 1): result if result is None or isinstance(result, bool) else None
+            worker_status = {str(slot + 1): result if isinstance(result, bool) else None
                              for (slot, _), result in zip(WORKERS, checks)}
             tn_ok = any(v is True for v in worker_status.values())
-            apm_ok = await authenticated(apm_page, "apm") if INCLUDE_APM and apm_page is not None else True
-            if apm_ok and INCLUDE_APM:
-                # The queue retries the original job immediately after this
-                # helper exits. Keep every connected APM tab on the same
-                # workflow entry point so a stale /Auth/UserRegister tab
-                # cannot become the next worker's starting page.
-                restored_pages = []
-                for monitored_page, portal in monitored_pages:
-                    if portal == "apmconnect":
-                        restored_pages.append(await restore_apm_report(monitored_page))
-                apm_ok = bool(restored_pages) and all(restored_pages)
-            apm_error = None if apm_ok else await apm_login_error(apm_page)
-            portal_error = None if tn_ok else (
-                f"{primary_label} worker session is not authenticated. "
-                "Credentials were autofilled; complete any CAPTCHA or portal prompt in Chrome."
-            )
-            write_status(tn_ok, apm_ok, apm_error, portal_error, worker_status)
-            health = (tn_ok, apm_ok, portal_error)
-            if health != last_health:
-                if portal_error:
-                    print(f"GOVERNMENT PORTAL LOGIN ALERT: {portal_error}", flush=True)
-                last_health = health
-            if apm_error:
-                print(f"APM LOGIN ALERT: {apm_error}", flush=True)
-                raise RuntimeError(apm_error)
-            if tn_ok and apm_ok:
-                print(f"{primary_label} login verified. Google Chrome remains open for checks.", flush=True)
-                # Manual mode stays until every worker is logged in (or the 5-minute deadline), so the
-                # operator is shown each remaining CAPTCHA instead of only the first one.
-                if not MONITOR_MODE and (fronted is None or all(worker_status.values())):
-                    return
+            error = None if tn_ok else ("TN worker session is not authenticated. "
+                                        "Credentials were autofilled; complete any CAPTCHA or portal prompt in Chrome.")
+            write_status(tn_ok, True, None, error, worker_status)
+            if tn_ok != last_ok:
+                print("TN login verified. Google Chrome remains open for checks." if tn_ok
+                      else f"GOVERNMENT PORTAL LOGIN ALERT: {error}", flush=True)
+                last_ok = tn_ok
+            # Manual mode stays until every worker is logged in (or the 5-minute deadline), so the
+            # operator is shown each remaining CAPTCHA instead of only the first one.
+            if tn_ok and not MONITOR_MODE and (fronted is None or all(worker_status.values())):
+                return
             await asyncio.sleep(3 if MONITOR_MODE else 2)
     raise RuntimeError("Login verification did not complete. Keep the APM-IA Google Chrome window open and retry.")
 

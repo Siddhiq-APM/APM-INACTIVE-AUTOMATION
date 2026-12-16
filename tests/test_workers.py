@@ -213,3 +213,15 @@ for _after, _want in (({"body": "", "login": True}, (True, False)), ({"body": ME
     asyncio.run(reload_unusable(TnPage(EXPIRED, after=_after), _out))
     assert (_out["notAuthenticated"], bool(_out["error"])) == _want and not _out["ok"] and not _out["notFound"], _out
 print("PY OK (dead page repair)")
+
+# A tab opened by a reset was never auto-filled (the page list was built once, at attach), and the monitor quit
+# whenever worker 1's Chrome closed (15 Dec 17:33, 17:59).
+from launch_login_browser import current_tn_pages
+_old, _new, _other = TnPage(MENU), TnPage(login=True), TnPage(url="about:blank")
+_w1, _w2 = _Conn(False, [_old]), _Conn(True, [_old, _other])
+assert current_tn_pages({9323: _w1, 9324: _w2}, "stavlts") == [_old], "worker 1 gone: the others still count"
+_w2.contexts[0].pages.append(_new)
+assert current_tn_pages({9323: _w1, 9324: _w2}, "stavlts") == [_old, _new], "a replaced tab is picked up"
+assert asyncio.run(_llb.authenticated(TnPage(MENU), "tn")) is True
+assert asyncio.run(_llb.authenticated(TnPage(EXPIRED), "tn")) is False, "expired session is not logged in"
+print("PY OK (login monitor)")
