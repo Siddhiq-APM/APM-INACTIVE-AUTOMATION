@@ -15,7 +15,7 @@ from tn_state import page_state
 async def choose_page(pages):
     """The logged-in tab, else the login form, else the first one."""
     states = [await page_state(p) for p in pages]
-    for wanted in ("in", "login"):
+    for wanted in ("in", "login", "unknown"):
         if wanted in states:
             return pages[states.index(wanted)]
     return pages[0]
@@ -23,8 +23,10 @@ async def choose_page(pages):
 
 async def keep_warm(page, wait: float = 20) -> str:
     """Returns the page's state after the reload. The login form is left alone: someone may be typing the CAPTCHA."""
-    state = await page_state(page)
-    if state == "login":
+    deadline = time.monotonic() + min(wait, 5)
+    while (state := await page_state(page)) == "dead" and time.monotonic() < deadline:
+        await asyncio.sleep(0.5)  # may be loading, such as just after the operator pressed Login
+    if state in ("login", "unknown"):
         return state
     try:
         if state == "in":
@@ -46,14 +48,14 @@ async def run(slot: int) -> dict:
         browser = await pw.chromium.connect_over_cdp(
             f"http://127.0.0.1:{ia_config.WORKER_PORTS[slot]}", timeout=10000)
         context = browser.contexts[0]
-        pages = [p for p in context.pages if ia_config.TN_HOST in (p.url or "").lower()]
+        pages = [p for p in context.pages if ia_config.is_tn_tab(p.url)]
         page = await choose_page(pages) if pages else await tn_page(context, lambda: listed_tn_tabs(slot))
         state = await keep_warm(page)
         return {"ok": state == "in", "notAuthenticated": state == "login", "attached": True}
 
 
 if __name__ == "__main__":
-    ia_config.exit_with_parent(90)
+    ia_config.exit_with_parent(110)  # server timeout is 120 s
     try:
         res = asyncio.run(run(int(sys.argv[1])))
     except Exception as e:

@@ -177,6 +177,10 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         try { if (loginMonitor is { HasExited: false }) loginMonitor.Kill(); } catch { } // Chrome children survive by design
     }
 
+    /// <summary>The login monitor is about to open Chromes: give it 3 minutes before relaunching any it has not opened yet,
+    /// or both open the same worker.</summary>
+    void ForgetChromes() { Array.Clear(seen); Array.Clear(misses); }
+
     /// <summary>How long the PC was suspended between two ticks, or null.</summary>
     public static TimeSpan? SleptFor(DateTimeOffset lastTick, DateTimeOffset now) =>
         now - lastTick > TimeSpan.FromMinutes(2) ? now - lastTick : null;
@@ -191,7 +195,7 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         var o = options.Value;
         var now = DateTimeOffset.UtcNow;
         var running = monitor.Running;
-        if (!running) runningSince = default; else if (runningSince == default) runningSince = now;
+        if (!running) runningSince = default; else if (runningSince == default) { runningSince = now; ForgetChromes(); }
         if (running && store.Read() is { } st) // keeps counting TN passes while no dashboard is open
         {
             var (done, _) = monitor.Passes.Update(st.RunningSince ?? now, [.. st.Devices.Select(d => st.Status.GetValueOrDefault(d.Imei)?.Tn.LastCheckedAt)], now);
@@ -218,10 +222,13 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
             network = net.All(x => !x);
             for (var s = 0; s < count; s++)
             {
+                // Failures while TN is down, or from a Chrome that is gone, are not this Chrome's fault.
+                if (!net[0] || !up[s]) trust.RepairOk(s);
                 if (!running || !up[s] || recoveries[s] is { IsCompleted: false } || !RestartDue(trust.FailedRepairs(s), net[0], lastRestart[s], now)) continue;
                 lastRestart[s] = now;
                 trust.RepairOk(s);
                 recoveries[s] = RecoverAsync(s, true, ct);
+                break; // one at a time, so a mistake costs one CAPTCHA and not fifteen
             }
             if (woke && !network) // after a wake Wi-Fi can take a while; repairs before that would only fail
             {
@@ -363,6 +370,7 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
     /// workers beyond the new count are closed. Runs in the background so the settings save returns at once.</summary>
     public void WorkerCountChanged(int before, int after)
     {
+        ForgetChromes();
         RestartLoginMonitor();
         for (var slot = after + 1; slot <= before; slot++)
         {
@@ -471,10 +479,10 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
             using var doc = JsonDocument.Parse(loginStatusJson);
             if (doc.RootElement.ValueKind != JsonValueKind.Object ||
                 !doc.RootElement.TryGetProperty("workers", out var w) || w.ValueKind != JsonValueKind.Object) return [];
-            // null = the login monitor could not attach (a frozen Chrome): release it so its next check finds the
-            // frozen tab and the tab is replaced; parked, it waited for a CAPTCHA nobody could type.
+            // Only a proven login releases. null (the monitor could not attach) does not: the worker's own repair,
+            // every 30 s, replaces a hung tab and releases it.
             return [.. brokenSlots.Where(s => w.TryGetProperty((s + 1).ToString(CultureInfo.InvariantCulture), out var v)
-                && v.ValueKind is JsonValueKind.True or JsonValueKind.Null)];
+                && v.ValueKind == JsonValueKind.True)];
         }
         catch (JsonException) { return []; }
     }

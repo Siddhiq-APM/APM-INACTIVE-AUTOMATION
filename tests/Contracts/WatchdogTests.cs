@@ -47,9 +47,9 @@ static class WatchdogTests
         T.Equal("1,9", string.Join(",", WatchdogService.SlotsLoggedInAgain(status, [0, 1, 2, 9])), "slots logged in again");
         T.Equal(0, WatchdogService.SlotsLoggedInAgain("""{"tn": true, "workers": {}}""", [0, 1]).Length, "any-worker tn flag ignored");
         T.Equal(0, WatchdogService.SlotsLoggedInAgain("""{"tn": true}""", [0]).Length, "no workers map");
-        // 14 Dec 18:38: workers 6 and 7 froze; the login monitor could not attach and called them logged out, so
-        // they sat parked waiting for a CAPTCHA nobody could type. Unknown (null) releases them for a tab reset.
-        T.Equal("5,6", string.Join(",", WatchdogService.SlotsLoggedInAgain("""{"workers": {"6": null, "7": null, "3": false}}""", [2, 5, 6])), "unreachable workers released");
+        // null = the login monitor could not attach. That is no proof of a login: released on it, a worker was given a
+        // check that loaded over its login form. Parked workers repair themselves every 30 s instead.
+        T.Equal(0, WatchdogService.SlotsLoggedInAgain("""{"workers": {"6": null, "7": null, "3": false}}""", [2, 5, 6]).Length, "unknown never releases");
         T.Equal(0, WatchdogService.SlotsLoggedInAgain("", [0]).Length, "unreadable file");
         T.Equal(0, WatchdogService.SlotsLoggedInAgain("{\"workers\":{\"1\":tr", [0]).Length, "torn file");
 

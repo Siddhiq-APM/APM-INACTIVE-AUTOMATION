@@ -17,7 +17,8 @@ static class MonitorTests
         public readonly List<int> KeepAlives = [];
         public Task<TnRaw> CheckAsync(string imei, int slot, CancellationToken ct) => Task.FromResult(check(imei, slot));
         public TnPage Page = TnPage.In;
-        public Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct) { lock (KeepAlives) KeepAlives.Add(slot); return Task.FromResult(Page); }
+        public TaskCompletionSource? Hold;
+        public async Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct) { lock (KeepAlives) KeepAlives.Add(slot); if (Hold is { } h) await h.Task; return Page; }
     }
 
     /// <summary>CheckAsync waits until Release: keeps a slot mid-check.</summary>
@@ -197,6 +198,17 @@ static class MonitorTests
             runner.Page = TnPage.Unreachable;
             await sched.RepairAsync(5, default);
             T.Equal(1, trust.FailedRepairs(5), "Chrome did not let us attach"); T.False(trust.Broken(5), "unreachable is not logged out");
+            runner.Page = TnPage.Unknown;
+            await sched.RepairAsync(5, default);
+            T.Equal(1, trust.FailedRepairs(5), "a helper that ran out of time says nothing about Chrome");
+
+            // After a wake every worker repairs at once; counted as not alive, one worker could suspect and confirm alone.
+            runner.Page = TnPage.In; runner.Hold = new TaskCompletionSource();
+            var woken = new TnScheduler(m, store, new JournalStore(store), new TnQueue(), trust, runner,
+                Options.Create(new MonitorOptions { RequireChromeWorkers = false }), NullLogger<TnScheduler>.Instance);
+            var both = new[] { woken.RepairAsync(0, default), woken.RepairAsync(1, default) };
+            T.Equal(2, woken.AliveWorkers, "workers under repair stay counted");
+            runner.Hold.SetResult(); await Task.WhenAll(both); runner.Hold = null;
         }
 
         // (a) untrusted slot, popup even with a stale time, no canary: withheld, confirm re-requested

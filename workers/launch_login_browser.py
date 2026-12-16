@@ -393,7 +393,10 @@ async def main() -> None:
             states = await asyncio.gather(*(page_state(page) for page in pages))
             for page, state in zip(pages, states):
                 if state == "login":  # dead pages are reloaded by the server, which owns the tab while it checks
-                    await autofill(page, TARGET_PORTAL, credentials)
+                    try:
+                        await asyncio.wait_for(autofill(page, TARGET_PORTAL, credentials), 60)
+                    except asyncio.TimeoutError:  # one hung page must not stop the others being filled
+                        print("Autofill timed out on one page.", flush=True)
             if not MONITOR_MODE and (fronted is None or await authenticated(fronted, "tn")):
                 # Walk the operator through each logged-out worker in turn: one CAPTCHA per tab.
                 fronted = None

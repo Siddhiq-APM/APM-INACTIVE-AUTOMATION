@@ -50,7 +50,7 @@ def listed_tn_tabs(slot: int) -> int:
 
 
 async def tn_page(context, listed_tn=lambda: 0):
-    pages = [p for p in context.pages if ia_config.TN_HOST in (p.url or "").lower()]
+    pages = [p for p in context.pages if ia_config.is_tn_tab(p.url)]
     for p in pages:
         try:
             if "login" not in (p.url or "").lower() and not await p.locator(
@@ -112,6 +112,13 @@ async def logged_in_or_out(page, wait: float = 20) -> bool:
 async def reload_unusable(page, out: dict) -> None:
     """TN refused this page (expired session, "Read page error") or stopped answering searches: load TN again so the
     next check starts clean. Says logged out or error, never anything about the device."""
+    state = await page_state(page)
+    if state == "login":  # someone may be typing the CAPTCHA
+        out["notAuthenticated"] = True
+        return
+    if state == "unknown":
+        out["error"] = "TN page did not answer"
+        return
     await page.goto(ia_config.TN_URL, wait_until="commit", timeout=40000)
     if await logged_in_or_out(page):
         out["error"] = "TN page had stopped working; reloaded it"
@@ -182,10 +189,14 @@ async def run(imei: str, slot: int, out: dict) -> None:
 
         page.on("dialog", on_dialog)
         try:
+            state = await page_state(page)
+            if state in ("login", "unknown"):
+                await reload_unusable(page, out)  # reports it; never loads over a login form
+                return
             await close_stale_modal(page)
             search_box = page.locator("#datatable_wrapper input[type='search']:visible").first
             # An expired session keeps the menu and search box on screen but never answers a search.
-            if (await search_box.count() and await search_box.is_visible() and await page_state(page) == "in"
+            if (await search_box.count() and await search_box.is_visible() and state == "in"
                     and not await overlay_stuck(page)):
                 await search_box.fill("")
                 await asyncio.sleep(0.3)
@@ -234,11 +245,9 @@ async def run(imei: str, slot: int, out: dict) -> None:
                     break
                 await asyncio.sleep(step)
             if not found:
-                if await login_form_visible(page):
-                    out["notAuthenticated"] = True
-                    return
-                if any(session_dialog(d) for d in dialogs) or not await empty.count():
-                    # Refused, or neither the device nor TN's empty-result row: not proof the IMEI is missing.
+                if (any(session_dialog(d) for d in dialogs) or not await empty.count()
+                        or await page_state(page) != "in"):
+                    # Refused, session over, or neither the device nor TN's empty-result row: not proof it is missing.
                     await reload_unusable(page, out)
                     return
                 out["notFound"] = True
@@ -293,8 +302,8 @@ async def run(imei: str, slot: int, out: dict) -> None:
                     await reload_unusable(page, out)
                     return
                 if "no vehicle details" in msg.lower() or "no data received" in msg.lower():
-                    if await login_form_visible(page):
-                        out["notAuthenticated"] = True
+                    if await page_state(page) != "in":  # an expired session shows this pop-up for every device
+                        await reload_unusable(page, out)
                         return
                     out["popup"] = resolve_popup("", msg)
                     out["ok"] = True  # completed lookup; TN returned no telemetry

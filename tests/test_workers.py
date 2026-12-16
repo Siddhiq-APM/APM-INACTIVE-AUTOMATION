@@ -191,7 +191,7 @@ assert asyncio.run(page_state(TnPage(MENU))) == "in"
 assert asyncio.run(page_state(TnPage(EXPIRED))) == "dead", "expired session still showing the menu"
 assert asyncio.run(page_state(TnPage(""))) == "dead", "grey page after Read page error"
 _s = _t.monotonic()
-assert asyncio.run(page_state(TnPage(MENU, hangs=True), timeout=0.3)) == "dead" and _t.monotonic() - _s < 3, "hung page is bounded"
+assert asyncio.run(page_state(TnPage(MENU, hangs=True), timeout=0.3)) == "unknown" and _t.monotonic() - _s < 3, "hung page is bounded"
 print("PY OK (page state)")
 
 # Keep-alive reloaded the login form every 4 minutes, wiping a half-typed CAPTCHA. It must leave that page alone.
@@ -241,3 +241,22 @@ except SystemExit:
 assert _wr.recover_slot(12, "tn-suraksha") and _calls == [], "a Chrome that answers is left alone"
 assert _wr.recover_slot(12, "tn-suraksha", force=True) and _calls == [("stop", 12), ("launch", 12)], "--force restarts a hung one"
 print("PY OK (worker recovery)")
+
+# Final review, 16 Dec. A page that could not be read in time is unknown, not dead: it may be a slow login form.
+_h = TnPage(login=True, hangs=True)
+import tn_state as _ts
+_read = _ts.READ_TIMEOUT; _ts.READ_TIMEOUT = 0.3
+assert asyncio.run(keep_warm(_h, wait=0.5)) == "unknown" and _h.loads == 0, "an unreadable page is never loaded over"
+_out = build_result("1"); asyncio.run(reload_unusable(_h, _out))
+assert _h.loads == 0 and _out["error"] and not _out["notAuthenticated"], _out
+_ts.READ_TIMEOUT = _read
+_f = TnPage(login=True); _out = build_result("1"); asyncio.run(reload_unusable(_f, _out))
+assert _f.loads == 0 and _out["notAuthenticated"], "login form on screen: reported, never reloaded"
+# An address with "login" but no form (a 502 page) has no CAPTCHA to type: load TN again instead of waiting forever.
+_p502 = TnPage("502 Bad Gateway", url="https://stavlts.tn.gov.in/login", after={"body": MENU, "url": "https://stavlts.tn.gov.in/#"})
+assert _warm(_p502) == ("in", 1), "login address without a form is repaired"
+# TN down: the tab becomes chrome-error://. That is a page to load again, not a hung tab to restart Chrome for.
+_err = TnPage("This site can't be reached", url="chrome-error://chromewebdata/")
+assert asyncio.run(tn_page(type("C", (), {"pages": [_err]})(), lambda: 1)) is _err, "error page is a TN tab"
+assert asyncio.run(page_state(_err)) == "dead"
+print("PY OK (final review)")

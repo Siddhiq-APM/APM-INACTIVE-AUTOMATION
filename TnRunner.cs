@@ -7,8 +7,8 @@ using Microsoft.Extensions.Options;
 namespace ApmIa;
 
 /// <summary>In: usable. Login: login form on screen. Dead: expired or blank, even after loading TN again.
-/// Unreachable: Chrome did not let the helper attach.</summary>
-public enum TnPage { In, Login, Dead, Unreachable }
+/// Unreachable: Chrome did not let the helper attach. Unknown: the helper itself failed or ran out of time.</summary>
+public enum TnPage { In, Login, Dead, Unreachable, Unknown }
 
 public interface ITnRunner
 {
@@ -40,7 +40,7 @@ public sealed class TnRunner(IOptions<MonitorOptions> options, IWebHostEnvironme
     {
         var script = Path.Combine(Path.GetDirectoryName(CheckScript)!, "tn_keepalive.py");
         var (line, _) = await RunAsync(script, [slot.ToString(CultureInfo.InvariantCulture)], ct);
-        if (line is null) return TnPage.Unreachable;
+        if (line is null) return TnPage.Unknown;
         try
         {
             using var doc = JsonDocument.Parse(line);
@@ -48,7 +48,7 @@ public sealed class TnRunner(IOptions<MonitorOptions> options, IWebHostEnvironme
             if (doc.RootElement.ValueKind != JsonValueKind.Object || !Is("attached")) return TnPage.Unreachable;
             return Is("ok") ? TnPage.In : Is("notAuthenticated") ? TnPage.Login : TnPage.Dead;
         }
-        catch (JsonException) { return TnPage.Unreachable; }
+        catch (JsonException) { return TnPage.Unknown; }
     }
 
     async Task<(string? LastLine, string? Error)> RunAsync(string script, string[] args, CancellationToken ct)

@@ -210,13 +210,14 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
     {
         TnPage page;
         await slotGate[slot].WaitAsync(ct);
+        Volatile.Write(ref busy[slot], true); // stays in the alive count: see AliveSlots
         try
         {
             await ResetTabAsync(slot, ct);
             page = await runner.KeepAliveAsync(slot, ct);
         }
-        finally { slotGate[slot].Release(); }
-        if (page == TnPage.Unreachable) trust.RepairFailed(slot); else trust.RepairOk(slot);
+        finally { Volatile.Write(ref busy[slot], false); slotGate[slot].Release(); }
+        if (page == TnPage.Unreachable) trust.RepairFailed(slot); else if (page != TnPage.Unknown) trust.RepairOk(slot);
         if (page == TnPage.Login) SessionBroken(slot);
         else if (page == TnPage.In) SessionOk(slot);
         if (lastPage[slot] == page) return; // a worker waiting hours for its CAPTCHA must not fill the journal

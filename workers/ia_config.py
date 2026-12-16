@@ -6,6 +6,12 @@ TN_HOST = "stavlts.tn.gov.in"
 TN_URL = f"https://{TN_HOST}/"
 
 
+def is_tn_tab(url) -> bool:
+    """Worker Chromes open only TN, so an error page (TN or the network was down) is a TN tab that needs loading again."""
+    url = (url or "").lower()
+    return TN_HOST in url or url.startswith("chrome-error://")
+
+
 def exit_with_parent(max_seconds: float | None = None) -> None:
     """Hard-exit this helper when the server that started it is gone, or after max_seconds.
 
