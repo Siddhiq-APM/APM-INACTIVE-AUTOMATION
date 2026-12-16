@@ -1,3 +1,4 @@
+using System.Net.WebSockets;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 
@@ -52,7 +53,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         foreach (var slot in Enumerable.Range(0, Workers.Count(store.Read().Settings)).OrderByDescending(i => now - Interlocked.Read(ref lastAlive[i]) <= TimeSpan.FromSeconds(30).Ticks))
         {
             if (!slotGate[slot].Wait(0)) continue;
-            try { return await runner.KeepAliveAsync(slot, ct); }
+            try { return await runner.KeepAliveAsync(slot, ct) == TnPage.In; }
             finally { slotGate[slot].Release(); }
         }
         return null;
@@ -68,6 +69,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
     async Task SlotLoop(int slot, CancellationToken ct)
     {
         var lastWork = DateTimeOffset.UtcNow;
+        var nextRepair = DateTimeOffset.MinValue;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -76,7 +78,18 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
                 if (!await CdpUp(slot, ct)) { await Task.Delay(TimeSpan.FromSeconds(10), ct); continue; }
                 Interlocked.Exchange(ref lastReachable[slot], DateTimeOffset.UtcNow.UtcTicks);
                 StampAlive(slot);
-                if (monitor.Running && !trust.Broken(slot) && await RunOneAsync(slot, ct))
+                if (trust.Broken(slot))
+                {
+                    if (DateTimeOffset.UtcNow >= nextRepair)
+                    {
+                        await RepairAsync(slot, ct);
+                        lastWork = DateTimeOffset.UtcNow;
+                        nextRepair = lastWork.AddSeconds(30);
+                    }
+                    await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                    continue;
+                }
+                if (monitor.Running && await RunOneAsync(slot, ct))
                 {
                     lastWork = DateTimeOffset.UtcNow;
                     await Task.Delay(TimeSpan.FromSeconds(5), ct); // gap after each TN search
@@ -84,13 +97,8 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
                 }
                 if (DateTimeOffset.UtcNow - lastWork >= TimeSpan.FromMinutes(4))
                 {
-                    // ok:false without notAuthenticated just means no TN page yet; never marks the slot broken.
-                    bool ok;
-                    await slotGate[slot].WaitAsync(ct);
-                    try { ok = await runner.KeepAliveAsync(slot, ct); }
-                    finally { slotGate[slot].Release(); }
+                    await RepairAsync(slot, ct); // also finds a page that expired or hung while idle
                     lastWork = DateTimeOffset.UtcNow;
-                    await journal.AppendWatchdogAsync(new { at = lastWork, kind = "keepalive", worker = slot + 1, slot, ok }, ct);
                 }
                 await Task.Delay(TimeSpan.FromSeconds(2), ct);
             }
@@ -122,14 +130,15 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
                 var raw = await runner.CheckAsync(work.Imei, slot, ct);
                 // A frozen TN tab: the port answers but Playwright can never attach. Two in a row -> replace the tab.
                 // "frozen tab": Chrome lists TN tabs Playwright cannot attach (tn_check no longer stacks new tabs on them).
-                if (raw.Error?.Contains("frozen tab", StringComparison.Ordinal) == true) { attachFails[slot] = 0; await ResetTabAsync(slot, ct); }
+                if (raw.Error?.Contains("frozen tab", StringComparison.Ordinal) == true) { attachFails[slot] = 0; trust.RepairFailed(slot); await ResetTabAsync(slot, ct); }
                 else if (raw.Error?.Contains("connect_over_cdp", StringComparison.Ordinal) == true)
                 {
-                    if (++attachFails[slot] >= 2) { attachFails[slot] = 0; await ResetTabAsync(slot, ct); }
+                    if (++attachFails[slot] >= 2) { attachFails[slot] = 0; trust.RepairFailed(slot); await ResetTabAsync(slot, ct); }
                 }
-                else
+                else if (raw.Error is not ("worker produced no output" or "timeout")) // those two say nothing about Chrome
                 {
                     attachFails[slot] = 0;
+                    trust.RepairOk(slot);
                     // The check attached to Chrome, so the worker was reachable just now (not only before a long check).
                     Interlocked.Exchange(ref lastReachable[slot], DateTimeOffset.UtcNow.UtcTicks);
                 }
@@ -148,57 +157,90 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
 
     sealed record CdpTarget(string Id, string Type, string Url);
 
-    /// <summary>False only when the login monitor's status (login_status.json "workers": {"1": true, ...}) says this
-    /// 0-based slot is logged out. Missing or unreadable status keeps the old behaviour (reset allowed).</summary>
-    public static bool TabResetAllowed(string? loginStatusJson, int slot)
+    /// <summary>True when the tab runs script. An open alert or a hung renderer never replies, although Chrome itself does.</summary>
+    public static async Task<bool> TabAnswersAsync(string webSocketUrl, TimeSpan timeout, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(loginStatusJson)) return true;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(timeout);
         try
         {
-            using var doc = System.Text.Json.JsonDocument.Parse(loginStatusJson);
-            return !(doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("workers", out var w) && w.ValueKind == System.Text.Json.JsonValueKind.Object
-                && w.TryGetProperty((slot + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), out var v)
-                && v.ValueKind == System.Text.Json.JsonValueKind.False);
+            using var ws = new ClientWebSocket();
+            ws.Options.Proxy = null;
+            await ws.ConnectAsync(new Uri(webSocketUrl), limit.Token);
+            await ws.SendAsync("""{"id":1,"method":"Runtime.evaluate","params":{"expression":"1"}}"""u8.ToArray(), WebSocketMessageType.Text, true, limit.Token);
+            return (await ws.ReceiveAsync(new byte[4096], limit.Token)).MessageType == WebSocketMessageType.Text;
         }
-        catch (System.Text.Json.JsonException) { return true; }
+        catch (Exception) when (!ct.IsCancellationRequested) { return false; }
     }
 
-    /// <summary>Opens a fresh TN tab in the worker's Chrome and closes the old TN tabs. The browser process (and
-    /// with it the TN login cookie) stays, so no CAPTCHA is needed; a frozen renderer goes away with its tab.</summary>
-    async Task ResetTabAsync(int slot, CancellationToken ct)
+    /// <summary>Replaces this worker's hung TN tabs; true when there were any. An alert that opened while nothing was
+    /// attached can no longer be dismissed, only closed with its tab. The browser process (and with it the TN login
+    /// cookie) stays. A tab that answers is never closed: it may be the login page someone is typing the CAPTCHA into.</summary>
+    async Task<bool> ResetTabAsync(int slot, CancellationToken ct)
     {
-        if (!options.Value.RequireChromeWorkers) return;
-        string? status = null;
-        try { status = await File.ReadAllTextAsync(Path.Combine(store.DirectoryPath, "profiles", "unified_profile", "login_status.json"), ct); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        if (!TabResetAllowed(status, slot))
-        {
-            // Closing this worker's tabs would throw away the login page the operator is typing the CAPTCHA into.
-            // Park the worker instead: it gets no checks until the login monitor sees it logged in again.
-            log.LogWarning("TN worker {Slot} is not responding while logged out; waiting for its TN login instead of replacing the tab.", slot + 1);
-            SessionBroken(slot);
-            return;
-        }
-        var origin = $"http://127.0.0.1:{9323 + slot}";
+        if (!options.Value.RequireChromeWorkers) return false;
+        var port = 9323 + slot;
+        var origin = $"http://127.0.0.1:{port}";
         try
         {
-            var targets = JsonSerializer.Deserialize<List<CdpTarget>>(await Cdp.GetStringAsync(origin + "/json/list", ct), Web) ?? [];
-            var old = targets.Where(t => t.Type == "page" && t.Url.Contains("stavlts.tn.gov.in", StringComparison.OrdinalIgnoreCase)).ToList();
-            using (var created = await Cdp.PutAsync(origin + "/json/new?https://stavlts.tn.gov.in/", null, ct)) created.EnsureSuccessStatusCode();
-            foreach (var t in old) { using var _ = await Cdp.GetAsync($"{origin}/json/close/{t.Id}", ct); }
+            var tabs = (JsonSerializer.Deserialize<List<CdpTarget>>(await Cdp.GetStringAsync(origin + "/json/list", ct), Web) ?? [])
+                .Where(t => t.Type == "page" && t.Url.Contains("stavlts.tn.gov.in", StringComparison.OrdinalIgnoreCase)).ToList();
+            var answers = await Task.WhenAll(tabs.Select(t => TabAnswersAsync($"ws://127.0.0.1:{port}/devtools/page/{t.Id}", TimeSpan.FromSeconds(10), ct)));
+            var hung = tabs.Where((_, i) => !answers[i]).ToList();
+            if (hung.Count == 0) return false;
+            if (hung.Count == tabs.Count)
+                using (var created = await Cdp.PutAsync(origin + "/json/new?https://stavlts.tn.gov.in/", null, ct)) created.EnsureSuccessStatusCode();
+            foreach (var t in hung) { using var _ = await Cdp.GetAsync($"{origin}/json/close/{t.Id}", ct); }
             ReadingStats.Shared.AddTabReset(DateTimeOffset.UtcNow);
-            log.LogWarning("TN worker {Slot}: tab was frozen; replaced it ({Closed} closed).", slot + 1, old.Count);
-            await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "tab-reset", worker = slot + 1, closed = old.Count }, ct);
+            log.LogWarning("TN worker {Slot}: tab was frozen; replaced it ({Closed} closed).", slot + 1, hung.Count);
+            await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "tab-reset", worker = slot + 1, closed = hung.Count }, ct);
             await Task.Delay(TimeSpan.FromSeconds(8), ct); // let the new tab load before the next check
+            return true;
         }
-        catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "TN worker {Slot}: tab reset failed.", slot + 1); }
+        catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning(e, "TN worker {Slot}: tab reset failed.", slot + 1); return false; }
+    }
+
+    readonly TnPage?[] lastPage = new TnPage?[Slots];
+
+    /// <summary>Brings one worker's TN page back: replaces a hung tab, reloads an expired page, and returns a parked
+    /// worker to work as soon as its page is logged in. A login form on screen parks it for the CAPTCHA.</summary>
+    public async Task RepairAsync(int slot, CancellationToken ct)
+    {
+        TnPage page;
+        await slotGate[slot].WaitAsync(ct);
+        try
+        {
+            await ResetTabAsync(slot, ct);
+            page = await runner.KeepAliveAsync(slot, ct);
+        }
+        finally { slotGate[slot].Release(); }
+        if (page == TnPage.Unreachable) trust.RepairFailed(slot); else trust.RepairOk(slot);
+        if (page == TnPage.Login) SessionBroken(slot);
+        else if (page == TnPage.In) SessionOk(slot);
+        if (lastPage[slot] == page) return; // a worker waiting hours for its CAPTCHA must not fill the journal
+        lastPage[slot] = page;
+        await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "keepalive", worker = slot + 1, slot, ok = page == TnPage.In, page = page.ToString() }, ct);
+    }
+
+    readonly object sessionGate = new();
+    void SessionOk(int slot)
+    {
+        lock (sessionGate)
+        {
+            if (!trust.Broken(slot)) return;
+            trust.ClearBroken(slot);
+            var left = Enumerable.Range(0, Workers.Max).Where(trust.Broken).ToList();
+            monitor.TnSessionError = left.Count == 0 ? null : SessionMessage(left);
+        }
     }
 
     void SessionBroken(int slot)
     {
-        trust.MarkBroken(slot);
-        monitor.TnSessionError = SessionMessage(Enumerable.Range(0, Workers.Max).Where(trust.Broken));
+        lock (sessionGate)
+        {
+            trust.MarkBroken(slot);
+            monitor.TnSessionError = SessionMessage(Enumerable.Range(0, Workers.Max).Where(trust.Broken));
+        }
     }
 
     /// <summary>"TN logged out on workers 3, 4, 5 — ..." for every broken slot (0-based in, 1-based out).</summary>

@@ -6,10 +6,14 @@ using Microsoft.Extensions.Options;
 
 namespace ApmIa;
 
+/// <summary>In: usable. Login: login form on screen. Dead: expired or blank, even after loading TN again.
+/// Unreachable: Chrome did not let the helper attach.</summary>
+public enum TnPage { In, Login, Dead, Unreachable }
+
 public interface ITnRunner
 {
     Task<TnRaw> CheckAsync(string imei, int slot, CancellationToken ct);
-    Task<bool> KeepAliveAsync(int slot, CancellationToken ct);
+    Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct);
 }
 
 /// <summary>Runs the Python TN workers (0-based slot). Worker failures never throw; they come back as ok:false.</summary>
@@ -32,18 +36,19 @@ public sealed class TnRunner(IOptions<MonitorOptions> options, IWebHostEnvironme
         catch (JsonException) { return Fail("malformed worker output"); }
     }
 
-    public async Task<bool> KeepAliveAsync(int slot, CancellationToken ct)
+    public async Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct)
     {
         var script = Path.Combine(Path.GetDirectoryName(CheckScript)!, "tn_keepalive.py");
         var (line, _) = await RunAsync(script, [slot.ToString(CultureInfo.InvariantCulture)], ct);
-        if (line is null) return false;
+        if (line is null) return TnPage.Unreachable;
         try
         {
             using var doc = JsonDocument.Parse(line);
-            return doc.RootElement.ValueKind == JsonValueKind.Object &&
-                doc.RootElement.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True;
+            bool Is(string name) => doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !Is("attached")) return TnPage.Unreachable;
+            return Is("ok") ? TnPage.In : Is("notAuthenticated") ? TnPage.Login : TnPage.Dead;
         }
-        catch (JsonException) { return false; }
+        catch (JsonException) { return TnPage.Unreachable; }
     }
 
     async Task<(string? LastLine, string? Error)> RunAsync(string script, string[] args, CancellationToken ct)

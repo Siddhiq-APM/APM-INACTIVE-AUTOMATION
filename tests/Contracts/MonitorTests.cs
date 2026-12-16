@@ -16,7 +16,8 @@ static class MonitorTests
     {
         public readonly List<int> KeepAlives = [];
         public Task<TnRaw> CheckAsync(string imei, int slot, CancellationToken ct) => Task.FromResult(check(imei, slot));
-        public Task<bool> KeepAliveAsync(int slot, CancellationToken ct) { lock (KeepAlives) KeepAlives.Add(slot); return Task.FromResult(true); }
+        public TnPage Page = TnPage.In;
+        public Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct) { lock (KeepAlives) KeepAlives.Add(slot); return Task.FromResult(Page); }
     }
 
     /// <summary>CheckAsync waits until Release: keeps a slot mid-check.</summary>
@@ -25,7 +26,8 @@ static class MonitorTests
         public readonly TaskCompletionSource<TnRaw> Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly List<int> KeepAlives = [];
         public Task<TnRaw> CheckAsync(string imei, int slot, CancellationToken ct) => Gate.Task;
-        public Task<bool> KeepAliveAsync(int slot, CancellationToken ct) { lock (KeepAlives) KeepAlives.Add(slot); return Task.FromResult(true); }
+        public TnPage Page = TnPage.In;
+        public Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct) { lock (KeepAlives) KeepAlives.Add(slot); return Task.FromResult(Page); }
     }
 
     static TnRaw Seen(string imei, DateTimeOffset at) =>
@@ -168,6 +170,33 @@ static class MonitorTests
             T.Equal("1", string.Join(",", runner.KeepAlives), "idle slot used, not busy slot 0");
             runner.Gate.SetResult(new TnRaw(Imei, false, false, false, null, null, null, null, "x", 1));
             T.True(await check, "check finished");
+        }
+
+        // 16 Dec: worker 4's keep-alive was ok 10 times over 37 min while it stayed parked. A parked worker whose page is
+        // logged in goes back to work, and the message then names only the workers still logged out.
+        await using (var store = await Store(Temp(), false))
+        {
+            var trust = new WorkerTrust();
+            var m = Make(store, new TnQueue(), new FakeApm(() => new(true, 200, null, null, [])));
+            var runner = new FakeRunner((i, _) => Popup(i));
+            var sched = new TnScheduler(m, store, new JournalStore(store), new TnQueue(), trust, runner,
+                Options.Create(new MonitorOptions { RequireChromeWorkers = false }), NullLogger<TnScheduler>.Instance);
+            runner.Page = TnPage.Login;
+            await sched.RepairAsync(3, default); await sched.RepairAsync(5, default);
+            T.True(trust.Broken(3) && trust.Broken(5), "login form on screen: parked");
+            T.Equal("TN logged out on workers 4, 6 — open Chrome login and type the CAPTCHA", m.TnSessionError, "both named");
+            runner.Page = TnPage.Dead;
+            await sched.RepairAsync(3, default);
+            T.True(trust.Broken(3), "dead page stays parked"); T.Equal(0, trust.FailedRepairs(3), "a dead page is not a hung Chrome");
+            runner.Page = TnPage.In;
+            await sched.RepairAsync(3, default);
+            T.False(trust.Broken(3), "logged in again: released");
+            T.Equal("TN logged out on worker 6 — open Chrome login and type the CAPTCHA", m.TnSessionError, "only the other one left");
+            await sched.RepairAsync(5, default);
+            T.Null(m.TnSessionError, "all released: error cleared");
+            runner.Page = TnPage.Unreachable;
+            await sched.RepairAsync(5, default);
+            T.Equal(1, trust.FailedRepairs(5), "Chrome did not let us attach"); T.False(trust.Broken(5), "unreachable is not logged out");
         }
 
         // (a) untrusted slot, popup even with a stale time, no canary: withheld, confirm re-requested

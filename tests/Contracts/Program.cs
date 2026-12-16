@@ -13,6 +13,7 @@ ReportTests.Run();
 CategoryTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
+TabRepairTests.Run();
 DiagnosticsTests.Run();
 WorkerIssueTests.Run();
 DataResetTests.Run();
