@@ -34,13 +34,19 @@ async def main():
             return page
 
         # ---- reading the tables
-        t = await tn_list.read_table(await portal(), "vehicles")
+        t = await tn_list.read_table(await portal(size=100), "vehicles")
         assert t["ok"] and t["total"] == 25 and len(t["rows"]) == 25, t
         assert set(t["rows"][0]) == {"imei", "vehicle", "chassis", "rto", "class", "status", "franchisee"}
         assert "SECRET" not in str(t), "owner data never leaves the browser"
-        t = await tn_list.read_table(await portal(shuffle=True), "vehicles")
-        assert len({r["imei"] for r in t["rows"]}) == len(t["rows"]), "moving rows are merged, not repeated"
-        assert t["rounds"] > 1, "a moved row costs another round"
+        t = await tn_list.read_table(await portal(shuffle=True, gap=10 ** 11), "vehicles")
+        assert len({r["imei"] for r in t["rows"]}) == len(t["rows"]) == 25 and t["ok"], "rows that move cannot hide a device"
+        assert t["rounds"] == 1, "searching by IMEI prefix needs no second read"
+        p = await portal(shuffle=True, gap=10 ** 11)
+        await tn_list.read_table(p, "vehicles")
+        s = await p.evaluate("window.F.searches")
+        assert s[-1] == "" and all(len(x) <= 15 for x in s) and len(s) < 60, ("the search box is cleared and the walk is short", s)
+        t = await tn_list.read_table(await portal(hide=7, size=100), "vehicles")
+        assert not t["ok"] and len(t["rows"]) == 24 and "24 of 25" in t["error"], ("a missing device is an incomplete list", t["ok"], t["error"])
         t = await tn_list.read_table(await portal(), "report")
         assert t["ok"] and t["refreshedText"] == "17/12/2026 13:16:12" and len(t["rows"]) == 25, t
         assert t["rows"][0]["lastDataText"] == "11/12/2026 07:26:00 PM" and t["rows"][0]["hours"] == 138.0, t["rows"][0]

@@ -7,8 +7,8 @@
 <div id="info1" style="display:none"><button class="close" onclick="info1.style.display='none'">x</button><pre id="infotext"></pre></div>
 <script>
 // Invented data only. Behaves like TN's page: rows come 1,000 at a time after a delay, in an order that can change.
-const F = window.F = { total: 25, size: 10, shuffle: false, skip: 0, refreshed: ['17/12/2026 13:16:12'], popup: {}, stale: false, alert: {}, hang: {}, located: [] };
-const imei = i => String(860000000000000 + i), tables = {};
+const F = window.F = { total: 25, size: 10, shuffle: false, skip: 0, hide: 0, gap: 1, searches: [], refreshed: ['17/12/2026 13:16:12'], popup: {}, stale: false, alert: {}, hang: {}, located: [] };
+const imei = i => String(860000000000000 + i * F.gap), tables = {};
 let reads = 0;
 function openTable(kind) {
   const report = kind === 'report', id = report ? 'faultyrpt' : 'datatable';
@@ -17,10 +17,11 @@ function openTable(kind) {
   content.innerHTML = (report ? '<select id="filtercomptype"><option>All</option></select><span>Last Refreshed : ' + F.refreshed[Math.min(reads++, F.refreshed.length - 1)] + '</span>' : '') +
     '<div id="' + id + '_wrapper"><table id="' + id + '"><thead><tr>' + heads.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody></tbody></table></div>' +
     (report ? '' : '<button style="position:fixed;bottom:10px" onclick="locate()">Locate</button>');
-  const body = content.querySelector('tbody'), cbs = []; let len = 5, pg = 0;
+  const body = content.querySelector('tbody'), cbs = []; let len = 5, pg = 0, q = '';
   const draw = () => setTimeout(() => {
     let all = [...Array(F.total).keys()].map(i => i + 1);
     if (F.shuffle) { const k = (F.skip++ * 3) % F.total; all = all.slice(k).concat(all.slice(0, k)); }
+    all = all.filter(i => i !== F.hide && (imei(i) + 'TN00XX' + i).includes(q)); // TN keeps no count of matches: info() below stays the unfiltered one
     body.innerHTML = all.slice(pg * len, pg * len + len).map(i => '<tr>' + (report
       ? [i, 'TN00XX' + i, imei(i), '17/12/2026', '11/12/2026 07:26:00 PM', '138.00 Hrs', 'Goods Carrier', 'VAHAN Uploaded', 'RTO, Test', 'M', 'TEST DEALER']
       : [i, 'TN00XX' + i, 'CH' + i, imei(i), 'SECRET OWNER', 'SECRET ADDRESS', '0000000000', 'RTO, Test', 'Tamil Nadu', 'Goods Carrier', 'M', 'TEST', 'VAHAN Uploaded', 'TEST DEALER'])
@@ -30,8 +31,8 @@ function openTable(kind) {
   body.onclick = e => e.target.closest('tr').classList.toggle('selected'); // keeps older selections, the worst case
   const page = n => n === undefined ? pg : (pg = n, api);
   page.len = n => { len = Math.min(n, F.size); pg = 0; return api; };
-  page.info = () => ({ recordsTotal: F.total, pages: Math.ceil(F.total / len), page: pg, start: pg * len, end: Math.min(F.total, pg * len + len) });
-  const api = { page, draw: () => (draw(), api), one: (_, f) => (cbs.push(f), api) };
+  page.info = () => ({ recordsTotal: F.total, length: len, pages: Math.ceil(F.total / len), page: pg, start: pg * len, end: Math.min(F.total, pg * len + len) });
+  const api = { search: s => s === undefined ? q : (q = s, F.searches.push(s), api), page, draw: () => (draw(), api), one: (_, f) => (cbs.push(f), api) };
   tables['#' + id] = api; draw();
 }
 window.jQuery = sel => ({ DataTable: () => tables[sel] });

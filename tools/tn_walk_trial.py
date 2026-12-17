@@ -6,6 +6,7 @@ Monitoring must be stopped. Prints counts and times only: no IMEI, vehicle or ow
 import asyncio
 import collections
 import datetime as dt
+import re
 import statistics
 import sys
 import time
@@ -17,7 +18,14 @@ import tn_list
 import tn_walk
 from playwright.async_api import async_playwright
 
-tn_check.log = tn_list.log = tn_walk.log = lambda *a: None  # TN's messages can name a device
+NOTES = collections.Counter()
+
+
+def note(*a):  # TN's messages can name a device: keep only their counts, without the digits
+    NOTES[re.sub(r"\d{5,}", "#", " ".join(map(str, a))).split("\n")[0][:90]] += 1
+
+
+tn_check.log = tn_list.log = tn_walk.log = note
 CUTOFF = dt.timedelta(hours=2)
 
 
@@ -90,6 +98,7 @@ async def main(slot, devices):
         c = compare(pairs, dt.datetime.now())
         each = statistics.mean(walked) + 1
         print("\nRESULT", dict(c))
+        print("What the helpers reported, counted:", dict(NOTES.most_common(12)))
         print("Walk errors:", dict(collections.Counter((w["error"] or "")[:60].split("\n")[0] for w, _ in pairs if w["error"])))
         print("Search errors:", dict(collections.Counter((r["error"] or "")[:60].split("\n")[0] for _, r in pairs if r["error"])))
         print(f"Walk: average {each:.1f} s a device with the 1 s pause, median {statistics.median(walked):.1f}, slowest {max(walked):.1f}")
