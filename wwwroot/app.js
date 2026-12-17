@@ -59,7 +59,7 @@ const openEv = new Set();
 // ---------- Shared pieces ----------
 const chip = (label, bad, title) => '<span class="chip' + (bad ? ' bad' : '') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + (bad ? '⚠ ' : '') + esc(label) + '</span>';
 // Health chips from the latest APM packet: power, CSQ, GPS, battery; problems in red.
-// lastData: when the packet ($PVT, the only one with power/CSQ/GPS) is 15+ min older, say how old it is.
+// The values come with every APM check. lastData: when they are 15+ min older than the last data, say how old they are.
 function healthChips(i, withSub = true, lastData) {
   if (!i) return '<span class="sub">No APM packet yet</span>';
   const s = status?.settings || {}, weak = s.gsmWeakBelow ?? 10, low = s.batteryLowVolts ?? 3.6;
@@ -70,7 +70,7 @@ function healthChips(i, withSub = true, lastData) {
     i.batteryVolts == null ? '' : chip(i.batteryVolts < low ? 'Battery low ' + i.batteryVolts + ' V' : 'Battery ' + i.batteryVolts + ' V', i.batteryVolts < low),
   ].join('');
   const old = lastData && new Date(lastData) - new Date(i.at) > 15 * 60000;
-  const asOf = !withSub && old ? '<small class="sub" title="Power, CSQ and GPS come only in $PVT packets; this is the newest one.">as of ' + esc(date(i.at)) + '</small>' : '';
+  const asOf = !withSub && old ? '<small class="sub" title="The newest power, CSQ and GPS values APM has for this device.">as of ' + esc(date(i.at)) + '</small>' : '';
   const sub = [i.sim, i.firmware && 'FW ' + i.firmware, 'packet ' + date(i.at)].filter(Boolean).join(' · ');
   return '<span class="chips">' + chips + '</span>' + asOf + (withSub ? '<small class="sub">' + esc(sub) + '</small>' : '');
 }

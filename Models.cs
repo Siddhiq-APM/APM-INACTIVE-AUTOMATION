@@ -60,6 +60,21 @@ public sealed class AppState
     public Dictionary<string, DeviceState> Status { get; set; } = [];
     public MonitorSettings Settings { get; set; } = new();
     public Dictionary<string, DeviceInfo> Info { get; set; } = [];
+    /// <summary>Power, battery, signal and GPS from the last APM check. Info holds the last $PVT packet, which can be hours older.</summary>
+    public Dictionary<string, DeviceInfo> Live { get; set; } = [];
+    /// <summary>Saves a check's live values, carrying on how long the battery has been low.</summary>
+    public void SetLive(string imei, DeviceInfo l) => Live[imei] = ApmIa.Categories.Track(Latest(imei), l, false, Settings);
+    /// <summary>The newest values for a device: the live ones when newer, else the last packet. Their readings are never
+    /// mixed, or an old power value would get a new time; only what live values lack by nature comes from the packet.</summary>
+    public DeviceInfo? Latest(string imei)
+    {
+        var i = Info.GetValueOrDefault(imei);
+        if (Live.GetValueOrDefault(imei) is not { } l) return i;
+        if (i is null) return l;
+        if (l.At <= i.At || (l.MainVolts is null && l.BatteryVolts is null)) return i;
+        return l with { Sim = i.Sim, Firmware = i.Firmware, Sats = l.At - i.At <= TimeSpan.FromHours(1) ? i.Sats : null,
+            OtaAt = i.OtaAt > l.OtaAt || l.OtaAt is null ? i.OtaAt : l.OtaAt };
+    }
     /// <summary>IMEIs TN's vehicle list does not contain, with when TN last said so. Cleared on any real TN reading.</summary>
     public Dictionary<string, DateTimeOffset> NotOnTn { get; set; } = [];
     /// <summary>Open category periods per IMEI (code -> since, evidence). History is in data/categories.</summary>

@@ -1,0 +1,18 @@
+{
+  "success": true,
+  "user": { "userName": "test", "role": 0 },
+  "count": 1,
+  "devices": [
+    {
+      "imei": "860000000000001",
+      "found": true,
+      "device": { "id": 1, "imei": "860000000000001", "lastData": null, "firmwareVersion": "1.6.4", "mcuVersion": "V0.1.5", "firmwareHistory": [], "mcuHistory": [],
+        "siM1": "1000000000001", "siM1Vendor": "Airtel", "plateNo": "TN00XX0000", "endUserName": "TEST OWNER", "phoneNumber": "0000000000", "certificateEntryDate": "0001-01-01T00:00:00" },
+      "item1": { "imei": "860000000000001", "vehicleStatusString": "Stopped", "speed": 0, "isGPSFixed": true, "noOfSatellites": 0, "ignitionStatus": false,
+        "internalBatteryVoltage": 4.1, "mainPowerStatus": 12.7, "deviceTime": "2026-12-17T11:45:28+05:30", "gsmSignalStrength": 31 },
+      "item2": { "imei": "860000000000001", "runningHours": "00:09:33", "deviceDate": "2026-12-17T00:00:00Z" },
+      "logs": [],
+      "deviceInfo": { "firmwareVersion": "1.6.4", "endUserName": "TEST OWNER", "endUserMobile": "0000000000" }
+    }
+  ]
+}

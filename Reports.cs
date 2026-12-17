@@ -131,7 +131,7 @@ public static class Reports
         {
             var ds = state.Status.GetValueOrDefault(o.Imei);
             var other = ds is null ? "" : o.Server == Server.Tn ? $"APM {ds.Apm.Confirmed}" : $"TN {ds.Tn.Confirmed}";
-            var i = state.Info.GetValueOrDefault(o.Imei);
+            var i = state.Latest(o.Imei);
             return new[] { o.Imei, o.Vehicle, Srv(o.Server), o.Since is { } s ? Time(s) : "", o.Reason, other,
                 i is null ? "" : Time(i.At), i?.Csq is { } c ? N(c) : "", Num(i?.MainVolts), Num(i?.BatteryVolts), i?.Sim ?? "", i?.Firmware ?? "", CatsNow(state, o.Imei) };
         }));
@@ -237,7 +237,7 @@ public static class Reports
 
     /// <summary>The dashboard's cause label for a device now.</summary>
     static string CauseLabel(AppState state, string imei) =>
-        Api.Cause(state.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), state.Info.GetValueOrDefault(imei), state.Settings)?.Key switch
+        Api.Cause(state.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), state.Latest(imei), state.Settings)?.Key switch
         {
             null => "No issue now", "tn-server" => "TN not receiving", "apm-server" => "APM not receiving", "power" => "Power cut",
             "signal" => "Weak signal", "gps" => "No GPS", "battery" => "Battery low", _ => "No data anywhere",
@@ -261,7 +261,7 @@ public static class Reports
         foreach (var d in state.Devices)
         {
             var st = state.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
-            var info = state.Info.GetValueOrDefault(d.Imei);
+            var info = state.Latest(d.Imei);
             var open = state.Categories.GetValueOrDefault(d.Imei) ?? [];
             var perLoop = loops.Select(l => l.Open.GetValueOrDefault(d.Imei) ?? []).ToList();
             // Start: what the first loop saw, else what is open now.

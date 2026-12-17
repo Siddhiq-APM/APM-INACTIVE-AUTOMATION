@@ -23,6 +23,8 @@ HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 IMEIS = ["861329084271502", "861329084271503", "861329084271504"]
 A = IMEIS[0]
 APM_DATA = {}  # imei -> response dict; the fake APM answers from this
+APM_BAD = set()
+APM_BATCHES = []  # how many IMEIs each APM request carried
 TN_TABLE = ROOT / "tests" / ".artifacts" / "fake_tn.json"  # fake_tn.py reads this
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -30,7 +32,14 @@ IST = timezone(timedelta(hours=5, minutes=30))
 class FakeApm(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        data = json.dumps(APM_DATA.get(body.get("imei"), {"device": {}, "logs": []})).encode()
+        # The 17 Dec layout: one entry per asked IMEI.
+        asked = body.get("imeis") or [body.get("imei")]
+        APM_BATCHES.append(len(asked))
+        if APM_BAD & set(asked):  # an IMEI the server chokes on fails its whole request
+            self.send_error(500)
+            return
+        data = json.dumps({"success": True, "count": len(asked), "devices": [
+            {"imei": i, "found": True, **APM_DATA.get(i, {"device": {}, "logs": []})} for i in reversed(asked)]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -83,6 +92,13 @@ def pvt(imei, when, power="1"):
 def apm_fresh(imei):
     t = iso(datetime.now(timezone.utc) - timedelta(minutes=5))
     APM_DATA[imei] = {"device": {"lastData": t}, "logs": [{"logAt": t, "data": "$HBT"}]}
+
+
+def apm_live(imei, volts, minutes_ago):
+    """Only the live values change; the log has no power packet, as on many real devices."""
+    t = iso(datetime.now(timezone.utc) - timedelta(minutes=minutes_ago))
+    APM_DATA[imei]["item1"] = {"deviceTime": t, "mainPowerStatus": volts, "internalBatteryVoltage": 4.1,
+                               "gsmSignalStrength": 20, "isGPSFixed": True, "noOfSatellites": 0}
 
 
 def apm_dead(imei):
@@ -163,6 +179,18 @@ def scenario(data_dir, restart):
     wait_for("3 devices TN Active", lambda: call("/api/status")[1]["counts"]["tnActive"] == 3)
     # Unknown -> first reading is a baseline, not a transition: APM must be baselined Active before it flips.
     wait_for("3 devices APM Active", lambda: call("/api/status")[1]["counts"]["apmActive"] == 3)
+
+    check("several IMEIs in one APM request", max(APM_BATCHES) == 3, APM_BATCHES[:10])
+    b = IMEIS[1]
+    volts = lambda: (call("/api/devices/" + b)[1]["info"] or {}).get("mainVolts")
+    apm_live(b, 12.7, 3)
+    wait_for("live power shown", lambda: volts() == 12.7)
+    apm_live(b, 26.4, 2)  # a minute newer: the old code waited for a log packet 10+ minutes newer
+    wait_for("live power updates on the next check", lambda: volts() == 26.4)
+    APM_BAD.add(IMEIS[2])
+    apm_live(b, 24.1, 1)
+    wait_for("one bad IMEI does not block the others in its request", lambda: volts() == 24.1, 120)
+    APM_BAD.clear()
 
     apm_dead(A)
     tn_set(A, popup="No Data Received")

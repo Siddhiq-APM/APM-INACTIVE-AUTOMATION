@@ -32,7 +32,7 @@ public static class DataReset
             try { if (isDir) Directory.Move(path, target); else File.Move(path, target, true); }
             catch (IOException) { } // a file being written this instant stays; it only holds rows for devices now gone
         }
-        s.Devices.Clear(); s.Status.Clear(); s.Info.Clear(); s.NotOnTn.Clear(); s.Categories.Clear();
+        s.Devices.Clear(); s.Status.Clear(); s.Info.Clear(); s.Live.Clear(); s.NotOnTn.Clear(); s.Categories.Clear();
         s.Running = false; s.RunningSince = null;
         return backup;
     }
@@ -223,7 +223,7 @@ public static partial class Api
         app.MapDelete("/api/devices/{imei}", async (string imei, CancellationToken ct) =>
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
-            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
+            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.Live.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
             return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
         });
 
@@ -252,7 +252,7 @@ public static partial class Api
             {
                 total = rows.Count, page,
                 rows = rows.Skip((page - 1) * PageSize).Take(PageSize).Select(x => new
-                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Info.GetValueOrDefault(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, x.Device.Imei) })
+                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Latest(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, x.Device.Imei) })
             };
         });
 
@@ -262,7 +262,7 @@ public static partial class Api
             return s.Devices.Select(d =>
             {
                 var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
-                var info = s.Info.GetValueOrDefault(d.Imei);
+                var info = s.Latest(d.Imei);
                 if (Cause(st, info, s.Settings) is not { } c) return null;
                 var since = new[] { st.Tn.Confirmed == Status.Inactive ? st.Tn.LastDataAt ?? st.Tn.Since : null,
                     st.Apm.Confirmed == Status.Inactive ? st.Apm.LastDataAt ?? st.Apm.Since : null }.Where(t => t is not null).Min();
@@ -280,7 +280,7 @@ public static partial class Api
             var events = (await journal.ReadEventsAsync(today.AddDays(-90), today, ct)).Where(e => e.Imei == imei).OrderByDescending(e => e.ConfirmedAt).ToList();
             var readings = (await journal.RecentReadingsAsync(imei, 20, ct)).AsEnumerable().Reverse().ToList();
             var catHistory = (await journal.ReadCategoryChangesAsync(today.AddDays(-90), today, ct)).Where(c => c.Imei == imei).OrderByDescending(c => c.At).ToList();
-            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Info.GetValueOrDefault(imei), notOnTn = s.NotOnTn.TryGetValue(imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, imei), catHistory });
+            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Latest(imei), notOnTn = s.NotOnTn.TryGetValue(imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, imei), catHistory });
         });
 
         app.MapGet("/api/events", async (HttpRequest req, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>
@@ -309,7 +309,7 @@ public static partial class Api
                 var full = e with { Findings = await FindingsFor(e, journal, snapshot.Settings, ct) };
                 var node = System.Text.Json.JsonSerializer.SerializeToNode(full, json.Value.SerializerOptions)!.AsObject();
                 node["now"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Status.GetValueOrDefault(e.Imei) ?? DeviceState.New(e.Imei), json.Value.SerializerOptions);
-                node["info"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Info.GetValueOrDefault(e.Imei), json.Value.SerializerOptions);
+                node["info"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Latest(e.Imei), json.Value.SerializerOptions);
                 list.Add(node);
             }
             return Results.Ok(list);

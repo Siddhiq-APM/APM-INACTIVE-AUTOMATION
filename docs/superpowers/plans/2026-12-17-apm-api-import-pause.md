@@ -43,8 +43,8 @@ Test commands:
 
 **Interfaces:** Produces `static IReadOnlyDictionary<string, ApmResult> ApmClient.ParseMany(int httpStatus, string body, IReadOnlyList<string> imeis)` with one entry per asked IMEI. `Parse(status, body)` stays for the old layout.
 
-- [ ] **Step 1:** Make the fixture from the operator's sample: same structure, IMEI `860000000000001`, plate `TN00XX0000`, invented names and SIMs. Keep `lastData: null`, `deviceTime: "2026-12-17T11:45:28+05:30"`, `deviceDate: "2026-12-17T00:00:00Z"`.
-- [ ] **Step 2: Failing tests**
+- [x] **Step 1:** Make the fixture from the operator's sample: same structure, IMEI `860000000000001`, plate `TN00XX0000`, invented names and SIMs. Keep `lastData: null`, `deviceTime: "2026-12-17T11:45:28+05:30"`, `deviceDate: "2026-12-17T00:00:00Z"`.
+- [x] **Step 2: Failing tests**
 
 ```csharp
 var v2 = ApmClient.ParseMany(200, File.ReadAllText(fixture), ["860000000000001"])["860000000000001"];
@@ -52,16 +52,16 @@ T.True(v2.Ok, "v2 ok");
 T.Equal(DateTimeOffset.Parse("2026-12-17T06:15:28Z"), v2.LatestDataAt!.Value, "v2 device time");
 var two = ApmClient.ParseMany(200, """{"success":true,"devices":[{"imei":"b","found":true,"item1":{"deviceTime":"2026-12-17T06:00:00Z"}},{"imei":"a","found":false}]}""", ["a","b","c"]);
 T.True(two["b"].Ok, "matched by imei");
-T.Equal("APM does not have this IMEI.", two["a"].Error, "not found");
+T.True(two["a"].Ok && two["a"].LatestDataAt is null, "not found");
 T.Equal("APM left this IMEI out of its answer.", two["c"].Error, "missing");
 T.False(ApmClient.ParseMany(200, """{"success":false}""", ["a"])["a"].Ok, "failure reaches every imei");
 T.True(ApmClient.ParseMany(200, """{"device":{"lastData":"2026-12-17T06:00:00Z"}}""", ["a"])["a"].Ok, "old layout, one imei");
 ```
 
-- [ ] **Step 3:** Run C#. Expected: build fails, `ParseMany` missing.
-- [ ] **Step 4:** Implement. Per-device parsing is the existing `Parse` body moved to `static ApmResult ParseDevice(JsonElement e, int status)`. An old-layout body answers only when one IMEI was asked.
-- [ ] **Step 5:** `GetAsync` sends `imeis: [imei]` as well as `imei`, plus `isFirmwareNeeded: false`, `isMCUNeeded: false`, and reads with `ParseMany`.
-- [ ] **Step 6:** Change `FakeApm` in `tests/smoke_test.py` to answer in the new layout. Run C# and SMOKE. Commit `fix: read the new APM API answer`.
+- [x] **Step 3:** Run C#. Expected: build fails, `ParseMany` missing.
+- [x] **Step 4:** Implement. Per-device parsing is the existing `Parse` body moved to `static ApmResult ParseDevice(JsonElement e, int status)`. An old-layout body answers only when one IMEI was asked.
+- [x] **Step 5:** `GetAsync` sends `imeis: [imei]` as well as `imei`, plus `isFirmwareNeeded: false`, `isMCUNeeded: false`, and reads with `ParseMany`.
+- [x] **Step 6:** Change `FakeApm` in `tests/smoke_test.py` to answer in the new layout. Run C# and SMOKE. Commit `fix: read the new APM API answer`.
 
 ### Task 2: Four IMEIs per request
 
@@ -69,17 +69,23 @@ T.True(ApmClient.ParseMany(200, """{"device":{"lastData":"2026-12-17T06:00:00Z"}
 
 **Interfaces:** Produces `Task<IReadOnlyDictionary<string, ApmResult>> ApmClient.GetManyAsync(IReadOnlyList<string> imeis, DateTimeOffset from, DateTimeOffset to, bool logs, bool details, CancellationToken ct)`. `GetAsync` calls it with one IMEI.
 
-- [ ] **Step 1: Failing tests** with a fake `HttpMessageHandler`: 4 IMEIs give one request whose `imeis` has 4 items; HTTP 500 gives 4 failed results; with a server that answers only `imei`, the other 3 each get one request of their own and all 4 results are Ok.
-- [ ] **Step 2:** Run C#. Expected: FAIL.
-- [ ] **Step 3:** Implement `GetManyAsync`. The retry of missing IMEIs happens once, inside it. Timeout stays 45 s per request.
-- [ ] **Step 4:** In `ApmPoller`, `due.Chunk(4)` goes through the existing `Parallel.ForEachAsync` with 4 at once. Each IMEI still gets its own reading, so one failure cannot change another. The 429/5xx pause and login-error rules act once per request.
-- [ ] **Step 5:** SMOKE asserts that `FakeApm` received a request with 3 IMEIs. Run C# and SMOKE. Commit `feat: check four IMEIs per APM request`.
+- [x] **Step 1: Failing tests** with a fake `HttpMessageHandler`: 4 IMEIs give one request whose `imeis` has 4 items; HTTP 500 gives 4 failed results; with a server that answers only `imei`, the other 3 each get one request of their own and all 4 results are Ok.
+- [x] **Step 2:** Run C#. Expected: FAIL.
+- [x] **Step 3:** Implement `GetManyAsync`. The retry of missing IMEIs happens once, inside it. Timeout stays 45 s per request.
+- [x] **Step 4:** In `ApmPoller`, `due.Chunk(4)` goes through the existing `Parallel.ForEachAsync` with 4 at once. Each IMEI still gets its own reading, so one failure cannot change another. The 429/5xx pause and login-error rules act once per request.
+- [x] **Step 5:** SMOKE asserts that `FakeApm` received a request with 3 IMEIs. Run C# and SMOKE. Commit `feat: check four IMEIs per APM request`.
+
+### Task 2b: Power, GPS and battery on every check (added 17 Dec)
+
+**Interfaces:** `ApmResult.Live` and `AppState.Live` (`DeviceInfo` from `item1`); `DeviceInfo? AppState.Latest(string imei)`, used by dashboard, reports and categories. Task 7 adds ignition, speed and vehicle status.
+
+- [x] Failing tests, then live values saved with every check. A device's log is read again only when its data is 10+ minutes newer than the last read.
 
 ### Task 3: Release 1.3.3
 
-- [ ] **Step 1:** Set 1.3.3 in `ApmIa.csproj` and `installer/APM-IA.iss`. Run C#, PY, SMOKE, `python tests/test_installer.py`, `python tests/test_report_xlsx.py`.
-- [ ] **Step 2:** Build the installer. Change the version in `docs/acceptance/2026-12-tn.md` to 1.3.3 and add a row: "APM: 20 devices show the same last-data time as APM Connect".
-- [ ] **Step 3:** Commit `chore: release 1.3.3`.
+- [x] **Step 1:** Set 1.3.3 in `ApmIa.csproj` and `installer/APM-IA.iss`. Run C#, PY, SMOKE, `python tests/test_installer.py`, `python tests/test_report_xlsx.py`.
+- [x] **Step 2:** Build the installer. Change the version in `docs/acceptance/2026-12-tn.md` to 1.3.3 and add a row: "APM: 20 devices show the same last-data time as APM Connect".
+- [x] **Step 3:** Commit `chore: release 1.3.3`.
 - [ ] **Step 4 (operator):** Install on the laptop, check that APM login shows ✓ and APM statuses fill in, then run the TN test sheet on it.
 
 **GATE 1.** APM results are right on the live API. Tasks 4-7 may be built while the 24 h test runs, but are not installed before it ends.

@@ -48,7 +48,7 @@ public static class Categories
 
     /// <summary>The categories a device matches right now, each with its evidence.</summary>
     public static Dictionary<string, string> Evaluate(DeviceState st, DeviceInfo? i, bool notOnTn, int offlineEvents24h,
-        MonitorSettings s, DateTimeOffset now)
+        MonitorSettings s, DateTimeOffset now, bool hasPackets = true)
     {
         var c = new Dictionary<string, string>();
         bool tnLive = st.Tn.Confirmed == Status.Active, apmLive = st.Apm.Confirmed == Status.Active;
@@ -75,10 +75,10 @@ public static class Categories
             if (weak.Count > 0) c["B3"] = string.Join(", ", weak) + $" in last packet ({Ist(i.At)})";
         }
         // B4: no packets to read. APM can still show a last-data time (sometimes a bare date) with no packets behind it.
-        if (st.Apm.LastCheckedAt is not null && i is null)
+        if (st.Apm.LastCheckedAt is not null && (i is null || !hasPackets))
             c["B4"] = st.Apm.LastDataAt is { } ld ? $"APM Connect shows last data {Ist(ld)} but has no packets or logs for it"
                 : "APM Connect has no data, packets or logs for this device";
-        if (apmOff && tnOff && i is not null && !c.ContainsKey("B1") && !c.ContainsKey("B2") && !c.ContainsKey("B3")
+        if (apmOff && tnOff && i is not null && hasPackets && !c.ContainsKey("B1") && !c.ContainsKey("B2") && !c.ContainsKey("B3")
             && (i.OtaAt is null || i.OtaAt < i.At.AddHours(-24)))
             c["B5"] = $"Stopped on both servers; last packet ({Ist(i.At)}) showed normal power and signal, no OTA command";
         var newest = new[] { st.Tn.LastDataAt, st.Apm.LastDataAt }.Max();
@@ -160,8 +160,8 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
         foreach (var d in s.Devices)
         {
             var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
-            var info = s.Info.GetValueOrDefault(d.Imei);
-            var cur = Categories.Evaluate(st, info, s.NotOnTn.ContainsKey(d.Imei), offline.GetValueOrDefault(d.Imei), s.Settings, now);
+            var info = s.Latest(d.Imei);
+            var cur = Categories.Evaluate(st, info, s.NotOnTn.ContainsKey(d.Imei), offline.GetValueOrDefault(d.Imei), s.Settings, now, s.Info.ContainsKey(d.Imei));
             current[d.Imei] = cur;
             var open = s.Categories.GetValueOrDefault(d.Imei) ?? [];
             var (next, ch) = Categories.Step(d.Imei, open, cur, previous.GetValueOrDefault(d.Imei),

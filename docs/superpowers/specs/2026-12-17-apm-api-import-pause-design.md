@@ -1,6 +1,6 @@
 # New APM API, IMEI sheet cross-check, pause and resume
 
-Date: 17 Dec 2026. Status: waiting for the operator's approval.
+Date: 17 Dec 2026. Status: Stage 1 approved by the operator and built as 1.3.3, 17 Dec 2026; Stage 2 waits for Gate 1.
 
 ## Why
 
@@ -13,7 +13,8 @@ details it now carries, and take new IMEIs or a pause without losing Chrome logi
   at the top level only, so versions up to 1.3.2 reject it as "unrecognised response" and every APM status becomes Unknown.
   Diagnostics to 16 Dec do not show this error yet.
 - The app asks for one IMEI per request, 4 requests at once.
-- `item1` carries live power, battery, signal and GPS. Today these come only from log packets.
+- `item1` carries live power, battery, signal and GPS. Up to 1.3.2 these came only from log packets, fetched when 10+ min
+  behind. On 15 Dec 146 of 917 APM-active devices showed values 10+ min old, 25 of them 3+ h old: many rarely log a power packet.
 - `item1.noOfSatellites` is 0 in the sample while GPS is fixed, so it must not drive the weak-GPS category (B3).
 - Upload already skips known IMEIs and works while running, but shows only a count, and one bad line rejects the sheet.
 - Stop closes every Chrome, so Start costs a CAPTCHA per Chrome. There is no pause.
@@ -41,13 +42,18 @@ Not included: a second APM provider at the same time; deleting IMEIs missing fro
 
 ## Behaviour
 
-**APM checks.** Devices are matched by IMEI, never by position. `found: false` gives Unknown with "APM does not have this
-IMEI", never Inactive. An IMEI missing from the answer is asked for once on its own. A failed request makes its own IMEIs
+**APM checks.** Devices are matched by IMEI, never by position. `found: false` gives Unknown, as an IMEI APM does not
+know does today: never Inactive, and not counted as a failed check. An IMEI missing from the answer is asked for once on its own. A failed request makes its own IMEIs
 Unknown and no others. Log packets and event evidence are still fetched for one device at a time.
+
+IMEIs whose shared request failed are asked alone until they succeed, so one bad IMEI cannot hold up its neighbours. A
+last-data day without a time counts only once that day is more than 24 hours over; before that the status is Unknown.
 
 **Details.** Firmware and MCU history are requested on a device's first check, then once every 24 hours, or when the
 operator presses "Refresh from APM". The full answer is kept in `data/apm-details/<imei>.json`. Live power, battery,
-signal, GPS, ignition, speed and vehicle status update on every check. Categories keep using log packets.
+signal and GPS update on every check (1.3.3, 17 Dec request); ignition, speed and vehicle status follow in 1.4.0.
+Dashboard, reports and categories use the newest of live values and log packet. Satellites, how long the battery has been
+low and OTA commands still come from packets, and B4 still means "no packets in the log".
 
 **Device window.** Groups: Live now, Vehicle, SIMs, Firmware and MCU (with history), Dealer and owner, Today, All fields.
 
