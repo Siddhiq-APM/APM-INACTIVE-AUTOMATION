@@ -1,0 +1,46 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fake TN</title></head><body>
+<div>Session out in 44:59</div>
+<a href="#">VTU Tagging</a> <a href="#" onclick="openTable('vehicles')">Vehicle List</a>
+<a href="#">Reports</a> <a href="#" onclick="openTable('report')">Faulty VLT Report - Manufacturer</a>
+<div id="content"></div>
+<div id="info1" style="display:none"><button class="close" onclick="info1.style.display='none'">x</button><pre id="infotext"></pre></div>
+<script>
+// Invented data only. Behaves like TN's page: rows come 1,000 at a time after a delay, in an order that can change.
+const F = window.F = { total: 25, size: 10, shuffle: false, skip: 0, refreshed: ['17/12/2026 13:16:12'], popup: {}, stale: false, alert: {}, hang: {}, located: [] };
+const imei = i => String(860000000000000 + i), tables = {};
+let reads = 0;
+function openTable(kind) {
+  const report = kind === 'report', id = report ? 'faultyrpt' : 'datatable';
+  const heads = report ? ['Sl no','Vehicle Number','IMEI','Complaint Date','Last Data received on','Data not received for past','Vehicle Class','Status','RTO','Model','Franchisee Name']
+    : ['#','Vehicle','Chaissis No','IMEI','Owner','Owner Address','Owner Mobile','RTO','State','Vehicle Class','VLT Model','Manufacturer','Status','Franchisee'];
+  content.innerHTML = (report ? '<select id="filtercomptype"><option>All</option></select><span>Last Refreshed : ' + F.refreshed[Math.min(reads++, F.refreshed.length - 1)] + '</span>' : '') +
+    '<div id="' + id + '_wrapper"><table id="' + id + '"><thead><tr>' + heads.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody></tbody></table></div>' +
+    (report ? '' : '<button onclick="locate()">Locate</button>');
+  const body = content.querySelector('tbody'), cbs = []; let len = 5, pg = 0;
+  const draw = () => setTimeout(() => {
+    let all = [...Array(F.total).keys()].map(i => i + 1);
+    if (F.shuffle) { const k = (F.skip++ * 3) % F.total; all = all.slice(k).concat(all.slice(0, k)); }
+    body.innerHTML = all.slice(pg * len, pg * len + len).map(i => '<tr>' + (report
+      ? [i, 'TN00XX' + i, imei(i), '17/12/2026', '11/12/2026 07:26:00 PM', '138.00 Hrs', 'Goods Carrier', 'VAHAN Uploaded', 'RTO, Test', 'M', 'TEST DEALER']
+      : [i, 'TN00XX' + i, 'CH' + i, imei(i), 'SECRET OWNER', 'SECRET ADDRESS', '0000000000', 'RTO, Test', 'Tamil Nadu', 'Goods Carrier', 'M', 'TEST', 'VAHAN Uploaded', 'TEST DEALER'])
+      .map(c => '<td>' + c + '</td>').join('') + '</tr>').join('');
+    cbs.splice(0).forEach(f => f());
+  }, 50);
+  body.onclick = e => e.target.closest('tr').classList.toggle('selected'); // keeps older selections, the worst case
+  const page = n => n === undefined ? pg : (pg = n, api);
+  page.len = n => { len = Math.min(n, F.size); pg = 0; return api; };
+  page.info = () => ({ recordsTotal: F.total, pages: Math.ceil(F.total / len), page: pg, start: pg * len, end: Math.min(F.total, pg * len + len) });
+  const api = { page, draw: () => (draw(), api), one: (_, f) => (cbs.push(f), api) };
+  tables['#' + id] = api; draw();
+}
+window.jQuery = sel => ({ DataTable: () => tables[sel] });
+function locate() {
+  const rows = [...document.querySelectorAll('tr.selected')]; const i = rows.map(r => r.cells[3].textContent);
+  F.located.push(i.length === 1 ? i[0] : 'several'); const n = i[0];
+  if (F.hang[n]) return;
+  if (F.popup[n]) { alert(F.popup[n]); return; }
+  if (F.alert[n]) alert(F.alert[n]);
+  info1.style.display = 'block'; // opens with the previous device's text, then fills in
+  setTimeout(() => { if (!F.stale) infotext.textContent = 'Date & Time : 17-12-26 12:00:00\nVLT IMEI No: ' + n + '\nSpeed: 0'; }, 300);
+}
+</script></body></html>

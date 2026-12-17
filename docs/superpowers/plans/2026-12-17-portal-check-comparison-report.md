@@ -25,7 +25,7 @@
 
 Test commands:
 - **C#:** `dotnet run --project tests/Contracts -c Release` → `ALL PASSED`
-- **PY:** `python tests/test_workers.py` → `PY OK`
+- **PY:** `python tests/test_workers.py` → `PY OK`, and `python tests/test_tn_pages.py` → `TN PAGES OK` (headless Chrome, fake portal)
 - **XLSX:** `python tests/test_report_xlsx.py` → `REPORT XLSX OK`
 - **SMOKE:** `python tests/smoke_test.py` → `SMOKE PASSED`
 
@@ -54,7 +54,7 @@ Test commands:
 - `tn_list.merge(rounds: list[list[dict]], total: int) -> tuple[list[dict], bool]`: different IMEIs, and whether their number equals `total`.
 - `tn_walk.py <slot>` speaks JSON lines. In: `{"open":page}`, `{"check":imei}`, end of input = exit. Out: `{"page":n,"pages":n,"imeis":[...]}`, or one `TnRaw` line.
 
-- [ ] **Step 1: Failing tests** (fake page objects, as the file does today)
+- [x] **Step 1: Failing tests** (fake page objects, as the file does today)
 
 ```python
 rows, done = merge([[{"imei": A}, {"imei": B}], [{"imei": B}, {"imei": C}]], 3)
@@ -67,12 +67,12 @@ assert walk_result(stale_popup_of=A, checking=B)["ok"] is False    # the last po
 assert walk_result(alert="Improper Device Fitment! Critical Alerts received from device.")["lastSeenText"] == SEEN
 ```
 
-- [ ] **Step 2:** PY. Expected: FAIL, `No module named 'tn_list'`.
-- [ ] **Step 3:** Extract `locate_row`; `run` calls it. PY for the old tests must still pass before going on.
-- [ ] **Step 4:** `tn_list.py`: open the page by its menu link, set 1,000 rows through the page's own DataTable, read each page's rows, up to 3 rounds. `report` sets Complaint Type All and returns `error: "refreshed while reading"` when "Last Refreshed" differs before and after. Page code returns only the fields above, so owner data never leaves the browser.
-- [ ] **Step 5:** `tn_walk.py`: keep the page open between commands. Before Locate, require `#info1` closed; after selecting, require the selected row to hold exactly the asked IMEI. Session states come from `tn_state.page_state`.
-- [ ] **Step 6:** `tools/tn_walk_trial.py <slot>`: 20 batches of 10. Walk a batch, then check it with `tn_check`. Print only: agreed, differed with moved data time, differed otherwise, failures, average and slowest walk seconds, estimated round for 10 Chromes. Then both tables twice: total, different IMEIs, rounds used; largest gap between TN's hours and `refreshed - last data`; smallest hours; counts by status and class in list and report.
-- [ ] **Step 7:** PY, SMOKE. Commit `feat: read TN's tables and walk its list pages`.
+- [x] **Step 2:** PY. Expected: FAIL, `No module named 'tn_list'`.
+- [x] **Step 3:** Extract `locate_row`; `run` calls it. PY for the old tests must still pass before going on.
+- [x] **Step 4:** `tn_list.py`: open the page by its menu link, set 1,000 rows through the page's own DataTable, read each page's rows, up to 3 rounds. `report` sets Complaint Type All and returns `error: "refreshed while reading"` when "Last Refreshed" differs before and after. Page code returns only the fields above, so owner data never leaves the browser.
+- [x] **Step 5:** `tn_walk.py`: keep the page open between commands. Before Locate, require `#info1` closed; after selecting, require the selected row to hold exactly the asked IMEI. Session states come from `tn_state.page_state`.
+- [x] **Step 6:** `tools/tn_walk_trial.py <slot>`: 20 batches of 10. Walk a batch, then check it with `tn_check`. Print only: agreed, differed with moved data time, differed otherwise, failures, average and slowest walk seconds, estimated round for 10 Chromes. Then both tables twice: total, different IMEIs, rounds used; largest gap between TN's hours and `refreshed - last data`; smallest hours; counts by status and class in list and report.
+- [x] **Step 7:** PY, SMOKE. Commit `feat: read TN's tables and walk its list pages`.
 
 **GATE 1.** The operator logs in one worker Chrome; run the trial. Pass: 0 "differed otherwise", both totals match. 6 s or less a device: go on. Slower: the operator decides. Write the numbers, the confirmed 8 h / 9 h values and any status TN never reports into the spec.
 
