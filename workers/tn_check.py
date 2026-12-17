@@ -136,10 +136,11 @@ async def dismiss_locate_modal(page) -> None:
         ".modal:visible button:has-text('Close')").first
     try:
         if await close.count():
-            await close.click(force=True, timeout=5000)
+            await close.dispatch_event("click", timeout=5000)  # it can still be sliding in: a mouse click misses
         else:
             await page.keyboard.press("Escape")
         await page.locator("#info1:visible").first.wait_for(state="hidden", timeout=5000)
+        await page.locator(".modal-backdrop").first.wait_for(state="hidden", timeout=3000)  # it would take the next click
     except Exception as e:
         log(f"[TN] modal dismissal not confirmed: {e}")
 
@@ -219,12 +220,12 @@ async def locate_row(page, imei, dialogs, out, timeout=25) -> None:
             f"#datatable_wrapper #datatable tbody tr:visible td:nth-child({col})"
         ).filter(has_text=pattern).first
         try:
-            await cell.click(force=True, timeout=10000)
+            await cell.dispatch_event("click", timeout=10000)
             await page.locator(f"#datatable tbody tr.selected:has-text('{imei}')").wait_for(
                 state="visible", timeout=5000)
             others = page.locator("#datatable tbody tr.selected").filter(has_not_text=imei)
             while await others.count():  # on a 1,000-row page the last device can still be selected
-                await others.first.locator("td").first.click(force=True, timeout=5000)
+                await others.first.locator("td").first.dispatch_event("click", timeout=5000)
                 if await page.locator(f"#datatable tbody tr.selected:has-text('{imei}')").count() != 1:
                     raise RuntimeError("row selection did not stick")
             err = None
@@ -236,7 +237,8 @@ async def locate_row(page, imei, dialogs, out, timeout=25) -> None:
     if err is not None:
         raise err
 
-    await page.locator("button:has-text('Locate'), a:has-text('Locate'), #locate").first.click()
+    # Pressed by script: on a 1,000-row page TN's fixed footer covers the button and takes the mouse click.
+    await page.locator("button:has-text('Locate'), a:has-text('Locate'), #locate").first.dispatch_event("click")
     ok_btns = page.locator("button:has-text('OK'), button:has-text('Ok'), "
                            ".swal-button--confirm, .modal-footer button:has-text('OK')")
     for _ in range(12):  # up to 3 s for the details pop-up or TN's OK prompt

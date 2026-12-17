@@ -96,6 +96,7 @@ async def main(slot, devices):
         print(f"Search: average {statistics.mean(searched):.1f} s (attached once here; the app starts a helper each time)")
         print(f"Pass mark 6 s: {'PASS' if each <= 6 else 'SLOWER'}")
 
+        await tn_check.close_stale_modal(page)
         tables = {}
         for what in ("vehicles", "report"):
             for n in (1, 2):

@@ -3,6 +3,7 @@
 <a href="#">VTU Tagging</a> <a href="#" onclick="openTable('vehicles')">Vehicle List</a>
 <a href="#">Reports</a> <a href="#" onclick="openTable('report')">Faulty VLT Report - Manufacturer</a>
 <div id="content"></div>
+<footer style="position:fixed;inset:auto 0 0 0;height:60px;z-index:9"></footer><!-- TN's footer covers Locate on a tall page -->
 <div id="info1" style="display:none"><button class="close" onclick="info1.style.display='none'">x</button><pre id="infotext"></pre></div>
 <script>
 // Invented data only. Behaves like TN's page: rows come 1,000 at a time after a delay, in an order that can change.
@@ -15,7 +16,7 @@ function openTable(kind) {
     : ['#','Vehicle','Chaissis No','IMEI','Owner','Owner Address','Owner Mobile','RTO','State','Vehicle Class','VLT Model','Manufacturer','Status','Franchisee'];
   content.innerHTML = (report ? '<select id="filtercomptype"><option>All</option></select><span>Last Refreshed : ' + F.refreshed[Math.min(reads++, F.refreshed.length - 1)] + '</span>' : '') +
     '<div id="' + id + '_wrapper"><table id="' + id + '"><thead><tr>' + heads.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody></tbody></table></div>' +
-    (report ? '' : '<button onclick="locate()">Locate</button>');
+    (report ? '' : '<button style="position:fixed;bottom:10px" onclick="locate()">Locate</button>');
   const body = content.querySelector('tbody'), cbs = []; let len = 5, pg = 0;
   const draw = () => setTimeout(() => {
     let all = [...Array(F.total).keys()].map(i => i + 1);
