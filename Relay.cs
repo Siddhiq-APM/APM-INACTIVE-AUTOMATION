@@ -256,7 +256,7 @@ public static class RelayAgent
                 using var doc = JsonDocument.Parse(m.Value.Data);
                 if (first && doc.RootElement.TryGetProperty("ok", out _)) { first = false; connected?.Invoke(); continue; }
                 var id = doc.RootElement.GetProperty("id").GetInt32();
-                if (doc.RootElement.TryGetProperty("cancel", out _)) { if (running.TryRemove(id, out var c)) c.Cancel(); continue; }
+                if (doc.RootElement.TryGetProperty("cancel", out _)) { if (running.TryRemove(id, out var c)) Stop(c); continue; }
                 var method = doc.RootElement.GetProperty("method").GetString() ?? "";
                 var path = doc.RootElement.GetProperty("path").GetString() ?? "";
                 var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -269,7 +269,10 @@ public static class RelayAgent
                 }, CancellationToken.None);
             }
         }
-        finally { foreach (var c in running.Values) c.Cancel(); }
+        finally { foreach (var c in running.Values) Stop(c); }
+
+        // A request that finishes at this very moment has already disposed its source.
+        static void Stop(CancellationTokenSource c) { try { c.Cancel(); } catch (ObjectDisposedException) { } }
     }
 
     static async Task AnswerAsync(WebSocket ws, SemaphoreSlim send, int id, string method, string path, Uri local, HttpClient http, CancellationToken ct)
