@@ -140,16 +140,18 @@ Default request, where a string that is exactly a placeholder becomes the typed 
 
 ### Task 7: Show the new details
 
+*Built 17 Dec, before Tasks 4-6, at the operator's request. As built: live values are extra fields on `DeviceInfo`, not a new record; "All fields" lists every field, including those shown above.*
+
 **Files:** Create `ApmDetails.cs`. Modify `Models.cs`, `StateStore.cs`, `ApmClient.cs`, `ApmPoller.cs`, `Api.cs`, `Reports.cs`, `wwwroot/app.js`, `wwwroot/styles.css`. Test `ApmTests.cs`, `ApiTests.cs`, `ReportTests.cs`, `RelayTests.cs`.
 
 **Interfaces:** `record ApmLive(DateTimeOffset At, double? MainVolts, double? BatteryVolts, int? Csq, bool? GpsFix, bool? Ignition, double? Speed, string? VehicleStatus)` in `AppState.Live`; `ApmResult` gains `ApmLive? Live` and `string? Json` (this device's part); `ApmDetails.SaveAsync/ReadAsync/Delete(imei)` on `data/apm-details/<imei>.json`; `GET /api/devices/{imei}/apm`, `POST /api/devices/{imei}/apm/refresh`.
 
-- [ ] **Step 1: Failing tests:** the fixture gives Live 12.7 V, 4.1 V, CSQ 31, GPS fixed, ignition off, "Stopped"; `noOfSatellites: 0` leaves B3 unchanged; details older than 24 h are due, newer are not; a path with anything but 15 digits is refused; the relay refuses `/api/devices/860000000000001/apm`; the Excel report and diagnostics ZIP contain neither the fixture's owner name nor mobile; removing a device and "Clear data" delete its file.
-- [ ] **Step 2:** Run C#. Expected: FAIL.
-- [ ] **Step 3:** Implement. Batches ask for details only when one of their devices is due. Files are written to a temp name and moved.
-- [ ] **Step 4:** Device window groups as in the spec. All fields: every value not shown above, flattened as `item2.runningHours`, empty ones hidden behind "Show empty". Text goes through `esc`. Times without an offset are UTC and shown in IST; `0001-01-01` shows as empty.
-- [ ] **Step 5:** Health chips use Live when it is newer than the last packet. New downloaded sheet "Device details": IMEI, Plate, Chassis, Serial, Firmware, Firmware last seen, MCU, SIM 1-3 number, ICCID and operator, Distributor, Sub-distributor, Dealer, RTO, Purchase date, Added on, Details read at.
-- [ ] **Step 6:** Open the device window in a browser at desktop and 375 px width with the fixture. Run C#, SMOKE and `python tests/test_report_xlsx.py`. Commit `feat: show the full APM details of a device`.
+- [x] **Step 1: Failing tests:** the fixture gives Live 12.7 V, 4.1 V, CSQ 31, GPS fixed, ignition off, "Stopped"; `noOfSatellites: 0` leaves B3 unchanged; details older than 24 h are due, newer are not; a path with anything but 15 digits is refused; the relay refuses `/api/devices/860000000000001/apm`; the Excel report and diagnostics ZIP contain neither the fixture's owner name nor mobile; removing a device and "Clear data" delete its file.
+- [x] **Step 2:** Run C#. Expected: FAIL.
+- [x] **Step 3:** Implement. Batches ask for details only when one of their devices is due. Files are written to a temp name and moved.
+- [x] **Step 4:** Device window groups as in the spec. All fields: every value not shown above, flattened as `item2.runningHours`, empty ones hidden behind "Show empty". Text goes through `esc`. Times without an offset are UTC and shown in IST; `0001-01-01` shows as empty.
+- [x] **Step 5:** Health chips use Live when it is newer than the last packet. New downloaded sheet "Device details": IMEI, Plate, Chassis, Serial, Firmware, Firmware last seen, MCU, SIM 1-3 number, ICCID and operator, Distributor, Sub-distributor, Dealer, RTO, Purchase date, Added on, Details read at.
+- [x] **Step 6:** Open the device window in a browser at desktop and 375 px width with the fixture. Run C#, SMOKE and `python tests/test_report_xlsx.py`. Commit `feat: show the full APM details of a device`.
 
 ### Task 8: Review and release 1.4.0
 

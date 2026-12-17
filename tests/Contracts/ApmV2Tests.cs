@@ -108,7 +108,7 @@ static class ApmV2Tests
             {
                 var f = new Fake(answer);
                 using var http = new HttpClient(f);
-                return (await new ApmClient(http, vault, options).GetManyAsync(four, now.AddMinutes(-30), now, false, default), f);
+                return (await new ApmClient(http, vault, options).GetManyAsync(four, now.AddMinutes(-30), now, false, true, default), f);
             }
             var (r, f) = await Ask((i, _) => (HttpStatusCode.OK, "{\"success\":true,\"devices\":[" + string.Join(",", i.Reverse().Select(Device)) + "]}"));
             T.Equal(1, f.Asked.Count, "one request"); T.Equal(4, f.Asked[0].Length, "four imeis in it");

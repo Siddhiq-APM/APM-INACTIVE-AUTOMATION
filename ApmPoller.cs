@@ -8,7 +8,7 @@ public interface IReadingSink
     string? ApmSessionError { get; set; }
 }
 
-public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient client, ILogger<ApmPoller> log) : BackgroundService
+public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient client, ApmDetails details, ILogger<ApmPoller> log) : BackgroundService
 {
     DateTimeOffset? startedAt;
     long pausedUntilTicks;
@@ -55,7 +55,12 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
     async Task PollCore(string[] imeis, MonitorSettings settings, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        var results = await client.GetManyAsync(imeis, now.AddMinutes(-30), now, false, ct);
+        var full = imeis.Any(i => details.Due(i, now)); // first check, then once a day
+        var results = await client.GetManyAsync(imeis, now.AddMinutes(-30), now, false, full, ct);
+        if (full)
+            foreach (var (imei, r) in results)
+                try { if (r.Ok) details.Save(imei, r.Json, now); else details.Postpone(imei, now); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { details.Postpone(imei, now); log.LogWarning("APM details could not be saved: {Type}", e.GetType().Name); }
         if (results.Values.Any(r => r.HttpStatus is 429 or >= 500))
             Interlocked.Exchange(ref pausedUntilTicks, DateTimeOffset.UtcNow.AddSeconds(30).UtcTicks);
         if (results.Values.Any(r => r.Live is not null))

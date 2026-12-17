@@ -28,6 +28,7 @@ builder.WebHost.ConfigureKestrel(server =>
 builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
+builder.Services.AddSingleton(new ApmDetails(dataDir));
 builder.Services.AddSingleton(new RelayConfig(dataDir))
     .AddSingleton(sp => new RelayAgentService(sp.GetRequiredService<RelayConfig>(), issues, new Uri($"http://127.0.0.1:{listenPort}/")))
     .AddHostedService(sp => sp.GetRequiredService<RelayAgentService>());

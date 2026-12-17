@@ -10,7 +10,8 @@ public sealed record DeviceState(string Imei, ServerState Tn, ServerState Apm)
 { public static DeviceState New(string imei) => new(imei, ServerState.New(), ServerState.New()); }
 /// <summary>Latest device details from an APM packet: CSQ, main/internal battery volts, SIM operator, firmware.</summary>
 public sealed record DeviceInfo(DateTimeOffset At, int? Csq, double? MainVolts, double? BatteryVolts, string? Sim, string? Firmware, bool? GpsFix = null,
-    int? Sats = null, DateTimeOffset? BatteryLowSince = null, DateTimeOffset? OtaAt = null);
+    int? Sats = null, DateTimeOffset? BatteryLowSince = null, DateTimeOffset? OtaAt = null,
+    bool? Ignition = null, double? Speed = null, string? VehicleStatus = null);
 public sealed record Reading(string Imei, Server Server, Status Status, DateTimeOffset? LastDataAt,
     DateTimeOffset CheckedAt, int? WorkerSlot, bool Popup, string? Error, string? Raw);
 public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffHours = 2,

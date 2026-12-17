@@ -379,6 +379,7 @@ async function openDetail(imei, focusId) {
       (d.notOnTn ? '<p class="notice-amber">⚠ <b>Not on TN:</b> TN\'s vehicle list has no such IMEI (checked ' + esc(date(d.notOnTn)) + '). Check the IMEI or get it registered on TN.</p>' : '') +
       '<div class="sblocks">' + srvBlock('TN', d.state.tn) + srvBlock('APM', d.state.apm) + '</div>' +
       '<h3 class="details-title">Latest APM packet</h3><div class="dlg-health">' + healthChips(d.info) + '</div>' +
+      (status?.remote ? '' : '<h3 class="details-title">Full details from APM</h3><div id="apm-full" data-imei="' + esc(d.device.imei) + '"><p class="sub">Loading…</p></div>') +
       '<h3 class="details-title">Categories</h3>' + ((d.cats || []).length ? '<div class="catnow">' + d.cats.map(p => '<p>' + catChips([p]) + ' <b>' + esc(catTitle(p.code)) + '</b> ' + (p.pending ? 'confirming, within a minute' : 'since ' + esc(fullDate(p.since))) + '<br><span class="sub il">' + esc(p.evidence) + '</span></p>').join('') + '</div>' : '<p class="sub">No category matches right now.</p>') +
       ((d.catHistory || []).length ? '<div class="table-wrap"><table class="compact"><thead><tr><th>Time</th><th>Category</th><th>Change</th><th>Evidence</th></tr></thead><tbody>' +
         d.catHistory.map(c => '<tr><td class="nowrap">' + esc(fullDate(c.at)) + '</td><td>' + catChips([c]) + ' ' + esc(catTitle(c.code)) + '</td><td>' + (c.change === 'Started' ? 'Started' : 'Cleared (lasted ' + esc(dur(durBetween(c.since, c.at))) + ')') + '</td><td>' + esc(c.evidence) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
@@ -387,8 +388,56 @@ async function openDetail(imei, focusId) {
       '<div class="dlg-danger"><span class="sub">Stop watching this device. Its saved events stay in reports.</span><button class="button danger" data-action="remove" data-imei="' + esc(d.device.imei) + '">Remove device</button></div>';
     $('dialog-toast').hidden = true; if (!$('detail').open) $('detail').showModal();
     $('detail').scrollTop = 0;
+    loadApmFull(d.device.imei).catch(x => { if ($('apm-full')) $('apm-full').innerHTML = '<p class="sub">' + esc(x.message) + '</p>'; });
     const open = $('detail-content').querySelector('details[open]'); if (open) { loadEvidence(open); open.scrollIntoView({ block: 'start' }); }
   } catch (x) { toast(x.message, true); }
+}
+// ---------- Full APM details (this PC only: the remote view has no such route) ----------
+const apmTime = x => typeof x === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+$/.test(x) ? x + 'Z' : x; // APM's times without an offset are UTC
+const isApmTime = x => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(x);
+const isEmpty = v => v == null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'string' && v.startsWith('0001-01-01'));
+function apmValue(v) {
+  if (isEmpty(v)) return '—';
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  return isApmTime(v) ? fullDate(apmTime(v)) : String(v);
+}
+// Every value of the answer as ["item2.runningHours", value], so a field APM adds later shows up by itself.
+function flatten(o, path = '', out = []) {
+  if (o !== null && typeof o === 'object' && Object.keys(o).length) for (const [k, v] of Object.entries(o)) flatten(v, path ? path + '.' + k : k, out);
+  else out.push([path, o]);
+  return out;
+}
+const facts = (title, rows, sub) => '<div class="sblock"><div class="sblock-head"><b>' + esc(title) + '</b>' + (sub ? '<span class="sub">' + esc(sub) + '</span>' : '') + '</div><dl>' +
+  rows.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(apmValue(v)) + '</dd>').join('') + '</dl></div>';
+const smallTable = (head, rows) => '<div class="table-wrap"><table class="compact"><thead><tr>' + head.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+  rows.map(r => '<tr>' + r.map(v => '<td>' + esc(apmValue(v)) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+function apmFullHtml(f, imei) {
+  const button = '<button class="button secondary" data-action="apm-refresh" data-imei="' + esc(imei) + '">Refresh from APM</button>';
+  if (!f.device) return '<div class="apm-bar"><span class="sub">Not read yet. They are read on the first APM check after monitoring starts.</span>' + button + '</div>';
+  const a = f.device, d = a.device || {}, i1 = a.item1 || {}, i2 = a.item2 || {}, info = a.deviceInfo || {}, l = f.live || {};
+  const volts = v => v == null ? null : v + ' V';
+  const history = [...(d.firmwareHistory || []).map(h => ['Firmware', h.firmwareVersion, h.previousVersion, h.firstSeenAt, h.lastSeenAt, h.source]),
+    ...(d.mcuHistory || []).map(h => ['MCU', h.mcuVersion, h.previousVersion, h.firstSeenAt, h.lastSeenAt, h.source])];
+  const all = flatten(a), blank = all.filter(x => isEmpty(x[1])).length;
+  return '<div class="apm-bar"><span class="sub">Read ' + esc(fullDate(f.at)) + '. Live values update on every check; the rest once a day.</span>' + button + '</div>' +
+    '<div class="sblocks">' +
+    facts('Live now', [['Vehicle status', l.vehicleStatus], ['Speed', l.speed == null ? null : l.speed + ' km/h'], ['Ignition', l.ignition == null ? null : l.ignition ? 'On' : 'Off'], ['Main power', volts(l.mainVolts)],
+      ['Internal battery', volts(l.batteryVolts)], ['Signal (CSQ)', l.csq], ['GPS fixed', l.gpsFix]], l.at ? date(l.at) : '') +
+    facts('Vehicle', [['Plate', d.plateNo], ['Chassis', d.chassis], ['Device serial', d.serial], ['Make and model', [i2.deviceMake, i2.deviceModel].filter(Boolean).join(' ')], ['RTO', d.rtoName], ['Purchased', d.dateofUserPurchase], ['Added to APM', d.entryDate]]) +
+    facts('Dealer and owner', [['Distributor', d.distributorName], ['Sub-distributor', d.subDistributorName], ['Dealer', d.dealerName], ['Owner', d.endUserName], ['Owner mobile', info.endUserMobile || d.phoneNumber]], 'This PC only') +
+    facts('Day totals', [['Running', i2.runningHours], ['Idle', i2.idleHours], ['Stopped', i2.stopHours], ['No data', i2.noDataHours], ['Started', i2.workStartAt], ['Last stop', i2.lastStopAt], ['Last stop at', i2.lastStopLocation],
+      ['Position', i1.latitude == null ? null : i1.latitude + ', ' + i1.longitude], ['Odometer', i1.odometer], ['Overspeed', i2.overSpeedCount]], 'when read') +
+    '</div>' +
+    ((info.sims || []).length ? '<h4 class="apm-h">SIMs</h4>' + smallTable(['Slot', 'Operator', 'Number', 'ICCID'], info.sims.map(s => [s.slot, s.vendor, s.number, s.iccid])) : '') +
+    '<h4 class="apm-h">Firmware ' + esc(apmValue(d.firmwareVersion)) + ' · MCU ' + esc(apmValue(d.mcuVersion)) + '</h4>' +
+    (history.length ? smallTable(['Part', 'Version', 'Before', 'First seen', 'Last seen', 'Source'], history) : '<p class="sub">No version history.</p>') +
+    '<details class="apm-all"><summary>All fields (' + all.length + ')</summary><label class="check"><input type="checkbox" id="apm-empty"> Show ' + blank + ' empty fields</label>' +
+    '<div class="table-wrap"><table class="compact"><tbody>' + all.map(([k, v]) => '<tr' + (isEmpty(v) ? ' class="apm-blank"' : '') + '><td class="mono">' + esc(k) + '</td><td>' + esc(apmValue(v)) + '</td></tr>').join('') + '</tbody></table></div></details>';
+}
+async function loadApmFull(imei, refresh) {
+  const box = $('apm-full'); if (!box) return;
+  const f = await api('/api/devices/' + encodeURIComponent(imei) + '/apm' + (refresh ? '/refresh' : ''), refresh ? {} : undefined);
+  if (box.isConnected && box.dataset.imei === imei) box.innerHTML = apmFullHtml(f, imei); // another device may have been opened meanwhile
 }
 const yn = v => v == null ? '—' : v ? 'Yes' : 'No';
 async function loadEvidence(el) {
@@ -526,6 +575,7 @@ document.addEventListener('click', async e => {
     else if (a === 'sound') { const s = await api('/api/settings'); await api('/api/settings', { ...s, sound: !s.sound }); toast(s.sound ? 'Alert sound off.' : 'Alert sound on.'); await poll(); }
     else if (a === 'login') { const r = await api('/api/portals/login', {}); toast(r.message || 'Chrome login opened. Sign in to both tabs and leave Chrome open.'); }
     else if (a === 'logs' || a === 'details') openDetail(p.imei, p.id);
+    else if (a === 'apm-refresh') { t.disabled = true; try { await loadApmFull(p.imei, true); toast('Details read from APM.'); } finally { t.disabled = false; } }
     else if (a === 'import') importDialog();
     else if (a === 'submit-import') await submitImport();
     else if (a === 'prev') { if (devPage > 1) { devPage--; loadDevices(); } }
@@ -571,6 +621,7 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'ev-filter') { evFilter = e.target.value; evPage = 1; e.target.blur(); renderMonitor(); }
+  else if (e.target.id === 'apm-empty') e.target.closest('.apm-all').classList.toggle('show-empty', e.target.checked);
   else if (e.target.id === 'dev-filter') { devFilter = e.target.value; devPage = 1; loadDevices(); }
   else if (e.target.id === 'r-from' || e.target.id === 'r-to') setRange($('r-from').value, $('r-to').value);
 });

@@ -8,7 +8,7 @@ namespace ApmIa;
 
 public sealed record ApmLogRow(DateTimeOffset LogAt, string Data);
 public sealed record ApmResult(bool Ok, int? HttpStatus, string? Error, DateTimeOffset? LatestDataAt, IReadOnlyList<ApmLogRow> Logs,
-    DeviceInfo? Live = null);
+    DeviceInfo? Live = null, string? Json = null);
 
 public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<MonitorOptions> options) : IApmEvidenceSource
 {
@@ -19,21 +19,21 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
     public const string LeftOut = "APM left this IMEI out of its answer.";
 
     public async Task<ApmResult> GetAsync(string imei, DateTimeOffset from, DateTimeOffset to, bool includeLogs, CancellationToken ct) =>
-        (await SendAsync([imei], from, to, includeLogs, ct))[imei];
+        (await SendAsync([imei], from, to, includeLogs, false, ct))[imei];
 
     /// <summary>One request for several IMEIs, one result each. An IMEI the answer leaves out, and every IMEI of a
     /// refused request (one bad IMEI may have caused it), is asked for once on its own.</summary>
-    public async Task<IReadOnlyDictionary<string, ApmResult>> GetManyAsync(IReadOnlyList<string> imeis, DateTimeOffset from, DateTimeOffset to, bool includeLogs, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<string, ApmResult>> GetManyAsync(IReadOnlyList<string> imeis, DateTimeOffset from, DateTimeOffset to, bool includeLogs, bool details, CancellationToken ct)
     {
-        var all = new Dictionary<string, ApmResult>(await SendAsync(imeis, from, to, includeLogs, ct));
+        var all = new Dictionary<string, ApmResult>(await SendAsync(imeis, from, to, includeLogs, details, ct));
         if (imeis.Count > 1)
             foreach (var imei in imeis)
                 if (all[imei] is { Ok: false } r && (r.Error == LeftOut || r.HttpStatus is 400 or 404 or 413 or 422))
-                    all[imei] = await GetAsync(imei, from, to, includeLogs, ct);
+                    all[imei] = (await SendAsync([imei], from, to, includeLogs, details, ct))[imei];
         return all;
     }
 
-    async Task<IReadOnlyDictionary<string, ApmResult>> SendAsync(IReadOnlyList<string> imeis, DateTimeOffset from, DateTimeOffset to, bool includeLogs, CancellationToken ct)
+    async Task<IReadOnlyDictionary<string, ApmResult>> SendAsync(IReadOnlyList<string> imeis, DateTimeOffset from, DateTimeOffset to, bool includeLogs, bool details, CancellationToken ct)
     {
         try
         {
@@ -43,7 +43,7 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
             if (from > to) from = to.AddHours(-1);
             static string Z(DateTimeOffset t) => t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
             var body = JsonSerializer.Serialize(new { username = c.Username, password = c.Password, imeis, imei = imeis[0], isLogNeeded = includeLogs,
-                isFirmwareNeeded = false, isMCUNeeded = false, fromDate = Z(from), toDate = Z(to) });
+                isFirmwareNeeded = details, isMCUNeeded = details, fromDate = Z(from), toDate = Z(to) });
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(45));
             using var req = new HttpRequestMessage(HttpMethod.Post, options.Value.ApmApiUrl) { Content = new StringContent(body, Encoding.UTF8, new MediaTypeHeaderValue("application/json")) };
@@ -54,7 +54,7 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
             int n;
             while (ms.Length < MaxBytes && (n = await stream.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, MaxBytes - ms.Length)), timeout.Token)) > 0)
                 ms.Write(buf, 0, n);
-            return ParseMany((int)resp.StatusCode, Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length), imeis);
+            return ParseMany((int)resp.StatusCode, Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length), imeis, details);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         // Only the exception type is reported: messages could echo request details.
@@ -67,7 +67,7 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
 
     /// <summary>One result per asked IMEI, matched by IMEI and never by position. Reads the devices[] answer (17 Dec)
     /// and the older one that is a single device.</summary>
-    public static IReadOnlyDictionary<string, ApmResult> ParseMany(int httpStatus, string body, IReadOnlyList<string> imeis)
+    public static IReadOnlyDictionary<string, ApmResult> ParseMany(int httpStatus, string body, IReadOnlyList<string> imeis, bool keepJson = false)
     {
         if (httpStatus is < 200 or > 299) return All(imeis, Fail($"APM details API returned HTTP {httpStatus}.", httpStatus));
         try
@@ -87,12 +87,12 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
                 foreach (var d in list.EnumerateArray())
                     if (Text(d, "imei") is { } imei)
                         found[imei] = d.TryGetProperty("found", out var f) && f.ValueKind == JsonValueKind.False
-                            ? new(true, httpStatus, null, null, []) : ParseDevice(d, httpStatus); // unknown IMEI: no data, not a failed check
+                            ? new(true, httpStatus, null, null, []) : ParseDevice(d, httpStatus, keepJson); // unknown IMEI: no data, not a failed check
             }
             else if (!Shape.Any(k => root.TryGetProperty(k, out _)))
                 return All(imeis, Fail("APM details API returned an unrecognised response.", httpStatus));
             else if ((imeis.Count == 1 ? imeis[0] : Text(root, "device", "imei") ?? Text(root, "item1", "imei")) is { } only)
-                found[only] = ParseDevice(root, httpStatus);
+                found[only] = ParseDevice(root, httpStatus, keepJson);
             return imeis.ToDictionary(i => i, i => found.GetValueOrDefault(i) ?? Fail(LeftOut, httpStatus));
         }
         catch (JsonException) { return All(imeis, Fail("APM details API returned invalid JSON.", httpStatus)); }
@@ -100,7 +100,8 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
 
     static readonly string[] Shape = ["device", "item1", "item2", "logs"];
 
-    static ApmResult ParseDevice(JsonElement e, int httpStatus)
+    /// <summary>keepJson only for a details read: the text holds the owner's data and, with logs, can be many MB.</summary>
+    static ApmResult ParseDevice(JsonElement e, int httpStatus, bool keepJson)
     {
         var logs = new List<ApmLogRow>();
         if (e.TryGetProperty("logs", out var arr) && arr.ValueKind == JsonValueKind.Array)
@@ -111,7 +112,7 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
         times.Add(Time(e, "device", "lastData"));
         times.Add(Time(e, "item1", "deviceTime"));
         // deviceDate is only a day (midnight): it must never beat a real time, or an old device looks live after midnight.
-        return new(true, httpStatus, null, times.Max() ?? Day(e), logs, LiveOf(e));
+        return new(true, httpStatus, null, times.Max() ?? Day(e), logs, LiveOf(e), keepJson ? e.GetRawText() : null);
     }
 
     /// <summary>deviceDate names only the day of the last data. Used once that day is over by more than the longest cut-off
@@ -125,8 +126,10 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
         double? Num(string name) => At(e, "item1", name) is { ValueKind: JsonValueKind.Number } v && double.IsFinite(v.GetDouble()) ? v.GetDouble() : null;
         double? main = Num("mainPowerStatus"), battery = Num("internalBatteryVoltage");
         if (main == 0 && battery == 0) main = battery = null; // a device with neither could not report: not filled in
-        bool? fix = At(e, "item1", "isGPSFixed")?.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null };
-        return new(at, (int?)Num("gsmSignalStrength"), main, battery, null, null, fix);
+        bool? Flag(string name) => At(e, "item1", name)?.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null };
+        var fix = Flag("isGPSFixed");
+        return new(at, (int?)Num("gsmSignalStrength"), main, battery, null, null, fix,
+            Ignition: Flag("ignitionStatus"), Speed: Num("speed"), VehicleStatus: Text(e, "item1", "vehicleStatusString"));
     }
 
     static JsonElement? At(JsonElement e, params string[] path)

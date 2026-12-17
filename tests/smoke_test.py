@@ -23,6 +23,7 @@ HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 IMEIS = ["861329084271502", "861329084271503", "861329084271504"]
 A = IMEIS[0]
 APM_DATA = {}  # imei -> response dict; the fake APM answers from this
+APM_DETAILS = []  # IMEIs asked for with their full details
 APM_BAD = set()
 APM_BATCHES = []  # how many IMEIs each APM request carried
 TN_TABLE = ROOT / "tests" / ".artifacts" / "fake_tn.json"  # fake_tn.py reads this
@@ -35,6 +36,8 @@ class FakeApm(BaseHTTPRequestHandler):
         # The 17 Dec layout: one entry per asked IMEI.
         asked = body.get("imeis") or [body.get("imei")]
         APM_BATCHES.append(len(asked))
+        if body.get("isFirmwareNeeded"):
+            APM_DETAILS.extend(asked)
         if APM_BAD & set(asked):  # an IMEI the server chokes on fails its whole request
             self.send_error(500)
             return
@@ -187,6 +190,13 @@ def scenario(data_dir, restart):
     wait_for("live power shown", lambda: volts() == 12.7)
     apm_live(b, 26.4, 2)  # a minute newer: the old code waited for a log packet 10+ minutes newer
     wait_for("live power updates on the next check", lambda: volts() == 26.4)
+    full = call(f"/api/devices/{b}/apm")[1]
+    check("full APM details saved on the first check", full["device"]["imei"] == b and full["at"], full)
+    check("details asked for once, not on every check", APM_DETAILS.count(b) == 1, APM_DETAILS)
+    APM_DATA[b]["device"]["plateNo"] = "TN00XX0000"
+    full = call(f"/api/devices/{b}/apm/refresh", {}, "POST")[1]
+    check("Refresh from APM reads them again", full["device"]["device"]["plateNo"] == "TN00XX0000", full)
+    check("details of an unknown device -> 404", call("/api/devices/861329084279999/apm")[0] == 404)
     APM_BAD.add(IMEIS[2])
     apm_live(b, 24.1, 1)
     wait_for("one bad IMEI does not block the others in its request", lambda: volts() == 24.1, 120)
@@ -214,6 +224,7 @@ def scenario(data_dir, restart):
 
     with zipfile.ZipFile(io.BytesIO(fetch_bytes(f"/api/reports/summary.xlsx?from={day}&to={day}"))) as z:
         book, sheet = z.read("xl/workbook.xml").decode(), z.read("xl/worksheets/sheet1.xml").decode()
+    check("report has the device details", 'name="Device details"' in book)
     check("summary sheet name", 'name="Summary"' in book)
     # One row, separate TN and APM columns: one device (A) went offline on each server.
     row = next((r for r in re.findall(r"<row .*?</row>", sheet, re.S) if "Went offline in period" in r), "")

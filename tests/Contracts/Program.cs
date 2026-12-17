@@ -6,6 +6,7 @@ TransitionTests.Run();
 ReasonTests.Run();
 ApmTests.Run();
 ApmV2Tests.Run();
+ApmDetailsTests.Run();
 TnQueueTests.Run();
 MonitorTests.Run();
 WatchdogTests.Run();

@@ -32,6 +32,9 @@ public static class DataReset
             try { if (isDir) Directory.Move(path, target); else File.Move(path, target, true); }
             catch (IOException) { } // a file being written this instant stays; it only holds rows for devices now gone
         }
+        var details = Path.Combine(dataDir, ApmDetails.Folder);
+        try { if (Directory.Exists(details)) Directory.Move(details, Path.Combine(backup, ApmDetails.Folder)); }
+        catch (IOException) { } // as above
         s.Devices.Clear(); s.Status.Clear(); s.Info.Clear(); s.Live.Clear(); s.NotOnTn.Clear(); s.Categories.Clear();
         s.Running = false; s.RunningSince = null;
         return backup;
@@ -130,6 +133,7 @@ public static partial class Api
         var env = app.Environment;
         var testing = env.IsEnvironment("Testing");
         var store = app.Services.GetRequiredService<StateStore>();
+        var details = app.Services.GetRequiredService<ApmDetails>();
         var journal = app.Services.GetRequiredService<JournalStore>();
         var monitor = app.Services.GetRequiredService<MonitorService>();
         var options = app.Services.GetRequiredService<IOptions<MonitorOptions>>().Value;
@@ -224,7 +228,24 @@ public static partial class Api
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
             var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.Live.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
+            if (removed) details.Delete(imei);
             return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
+        });
+
+        // Everything APM sends about a device, owner included: this PC only (not on the relay's allow list).
+        object Full(string imei) => details.Read(imei) is var d ? new { at = d?.At, device = d?.Device, live = store.Read().Live.GetValueOrDefault(imei) } : null!;
+        bool Known(string imei) => Imports.IsImei(imei) && store.Read().Devices.Any(d => d.Imei == imei);
+        app.MapGet("/api/devices/{imei}/apm", (string imei) => Known(imei) ? Results.Ok(Full(imei)) : Results.NotFound(new { error = "Device not found." }));
+        app.MapPost("/api/devices/{imei}/apm/refresh", async (string imei, ApmClient apm, CancellationToken ct) =>
+        {
+            if (!Known(imei)) return Results.NotFound(new { error = "Device not found." });
+            var now = DateTimeOffset.UtcNow;
+            var r = (await apm.GetManyAsync([imei], now.AddMinutes(-30), now, false, true, ct))[imei];
+            if (!r.Ok) return Bad(r.Error ?? "APM did not answer.");
+            if (r.Json is null) return Bad("APM does not have this IMEI.");
+            details.Save(imei, r.Json, now);
+            if (r.Live is not null) await store.UpdateAsync(s => { if (s.Devices.Any(d => d.Imei == imei)) s.SetLive(imei, r.Live); return 0; }, false, ct);
+            return Results.Ok(Full(imei));
         });
 
         app.MapGet("/api/devices", async (HttpRequest req, CancellationToken ct) =>
@@ -349,6 +370,7 @@ public static partial class Api
             var data = Reports.SummaryData(range, history, snapshot, from, to, today, catChanges, null, loops);
             if (categoriesOnly) data = Reports.CategoryData(data);
             data = Reports.ForDownload(data);
+            if (!categoriesOnly) data = data with { Sheets = [.. data.Sheets, ("Device details", Reports.DetailRows(snapshot, details.Read))] };
             return Results.File(await Reports.RenderAsync(data, options.PythonExecutable, env.ContentRootPath, ct),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-{(categoriesOnly ? "categories" : "summary")}_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
         }
@@ -520,6 +542,7 @@ public static partial class Api
             await monitor.StopAsync(ct);
             await app.Services.GetRequiredService<WatchdogService>().CloseWorkersAsync(ct);
             var backup = await store.UpdateAsync(s => DataReset.Clear(store.DirectoryPath, s, DateTimeOffset.UtcNow), true, ct);
+            details.Forget();
             IssueLog.Current?.Write("server", "info", "All device data cleared by the operator", "Backup: " + backup);
             return Results.Ok(new { backup });
         });
