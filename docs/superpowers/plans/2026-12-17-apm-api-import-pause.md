@@ -102,7 +102,7 @@ Default request, where a string that is exactly a placeholder becomes the typed 
 
 - [ ] **Step 1: Failing tests:** the default builds `imeis` as an array and `isLogNeeded` as a boolean; a password containing `"` and `\` still gives valid JSON; refused: `http://` (except 127.0.0.1 in Testing), an address containing a username or query, invalid JSON, no `{{imeis}}` or `{{imei}}`, the saved password typed into the request, IMEIs per request outside 1-20; default time fields are `device.lastData`, `item1.deviceTime`, `item2.deviceDate`; a renamed list and time field are read when set.
 - [ ] **Step 2:** Run C#. Expected: FAIL.
-- [ ] **Step 3:** Implement by parsing the template to `JsonNode` and replacing values, never by joining text. Turn automatic redirects off on the APM `HttpClient`. The endpoints are not added to the `Relay.cs` allow list.
+- [ ] **Step 3:** Implement by parsing the template to `JsonNode` and replacing values, never by joining text. Keep redirects off on the APM `HttpClient` (`Program.cs:35` already does this). The endpoints are not added to the `Relay.cs` allow list.
 - [ ] **Step 4:** Test sends one request for an IMEI the operator types, with the unsaved settings, and returns: HTTP status, found or not, last-data time, and the field names received. It never returns the request. It changes no device.
 - [ ] **Step 5:** Settings card as in the spec. When the host differs from the saved one, confirm: "Your APM username and password will be sent to HOST. Continue?"
 - [ ] **Step 6:** Run C# and SMOKE. Commit `feat: APM API can be changed and tested in Settings`.
