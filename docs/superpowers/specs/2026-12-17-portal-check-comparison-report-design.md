@@ -1,6 +1,6 @@
 # Check every TN device and compare with TN's offline report
 
-Date: 17 Dec 2026. Status: reviewed, waiting for the operator's approval. The operator chose "walk the list pages".
+Date: 17 Dec 2026. Status: approved by the operator, 17 Dec 2026. The operator chose "walk the list pages".
 
 ## Why
 
