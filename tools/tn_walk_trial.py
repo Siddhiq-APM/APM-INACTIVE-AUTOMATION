@@ -63,6 +63,8 @@ def compare(pairs, now):
 
 
 async def main(slot, devices):
+    import ctypes  # a sleeping PC closes the worker Chrome: stay awake for as long as this runs
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
     async with async_playwright() as pw:
         page = await tn_check.attach(pw, slot)
         walk = tn_walk.Walk(page)
