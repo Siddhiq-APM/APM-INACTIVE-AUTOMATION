@@ -185,6 +185,24 @@ with today's search straight after, so each device is checked twice within a few
 - Check which Vehicle List statuses and classes appear on the report. A kind TN never reports must not appear as "Missed by TN".
 - If it fails, stop and bring the numbers back; the rest of the design does not depend on how a device is checked.
 
+## Trial results (18 Dec, one Chrome, real TN)
+
+- **Walking vs today's search:** over 3 runs (200, 100 and 40 devices) no device differed. About a fifth to a sixth had newer
+  data by the second check. Walking is 2.2 to 3.1 s a device with the 1 s pause (search 10.5 to 12.2 s): a round of 12,289 on
+  10 Chromes is about 1 hour. Passes the 6 s mark.
+- **Failed walks** ("not on this page") come in runs: TN's pop-up would not close, the helper reloaded TN, and the page's rows
+  were gone. The server must reopen the page and requeue those devices. They stay Unknown, never Inactive.
+- **Paging the Vehicle List does not work:** TN orders ties differently on every page load (11,579 and 12,230 of 12,289 devices).
+  Sorting by any column does not fix it. **Searching by IMEI prefix does**: 12,289 of 12,289 on both reads, 1 round each. TN
+  matches digits anywhere in the IMEI and keeps no count of matches, so a prefix is searched deeper only when a full page holds
+  devices that start with it. It took about 45 minutes on one Chrome (a search takes 10 to 20 s): split the prefixes over the
+  Chromes, and read the list a few times a day, not every round.
+- **TN's report is not a snapshot at "Last Refreshed".** Its total rose while "Last Refreshed" stayed 13:16:12 (3,989, 4,004,
+  4,006, 4,010, 4,029 over 17 Dec 13:00 to 18 Dec 14:30), and some rows have last data after that time (up to 3.9 h). Its printed
+  hours disagree with its own times by up to 696 h (2,070 of 4,006 within 1 hour). It lists devices of every class and status
+  that the Vehicle List has except Franchisee Untagged, Installed and Rejected. 0 report devices are missing from the list.
+  The comparison rules in section 4 must not call a device "TN report wrong" from `R` alone: **to be reworked before Stage C.**
+
 ## Order and gates
 
 1. The 1.3.3 laptop test proves the new APM API live. The comparison needs it.
