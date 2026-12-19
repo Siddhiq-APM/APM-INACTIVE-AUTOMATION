@@ -25,6 +25,10 @@ public static class Categories
         ("B2", "Internal battery not charging"), ("B3", "Weak signal / low GPS"), ("B4", "No data / logs on APM"),
         ("B5", "Sudden unexplained stoppage"), ("B6", "Long-term offline"),
     ];
+    /// <summary>The one category a device is followed up under, by the handover order.</summary>
+    static readonly string[] MainOrder = ["A1", "A2", "B4", "B1", "B2", "B3", "B6", "B5"];
+    public static string? MainCategory(IEnumerable<string> codes) { var set = codes.ToHashSet(); return MainOrder.FirstOrDefault(set.Contains); }
+
     public static string Title(string code) => All.FirstOrDefault(c => c.Code == code).Title ?? code;
     /// <summary>B2: an internal battery at or below this while main power is on is "not charging".</summary>
     public const double BatteryNotChargingVolts = 3.5;

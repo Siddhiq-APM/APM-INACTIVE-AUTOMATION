@@ -24,6 +24,18 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
         CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """,
+        """
+        CREATE TABLE batches(id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, assignee_id INTEGER NOT NULL REFERENCES users(id),
+            by_id INTEGER NOT NULL REFERENCES users(id), mode TEXT NOT NULL, day TEXT NOT NULL, size INTEGER NOT NULL);
+        CREATE TABLE assignments(id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL, category TEXT NOT NULL, assignee_id INTEGER NOT NULL REFERENCES users(id),
+            batch_id INTEGER REFERENCES batches(id), mode TEXT NOT NULL, assigned_by INTEGER NOT NULL REFERENCES users(id), assigned_at TEXT NOT NULL,
+            released_at TEXT, release_reason TEXT, hold_until TEXT);
+        CREATE UNIQUE INDEX one_open_per_imei ON assignments(imei) WHERE released_at IS NULL;
+        CREATE INDEX assignments_assignee ON assignments(assignee_id) WHERE released_at IS NULL;
+        CREATE TABLE alerts(id INTEGER PRIMARY KEY AUTOINCREMENT, to_user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, subject TEXT NOT NULL,
+            imei TEXT, created_at TEXT NOT NULL, due_at TEXT, read_at TEXT);
+        CREATE INDEX alerts_user ON alerts(to_user_id, read_at);
+        """,
     ];
 
     public SqliteConnection Open()

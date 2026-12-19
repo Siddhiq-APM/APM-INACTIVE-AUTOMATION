@@ -232,11 +232,11 @@ public static partial class Api
             finally { try { File.Delete(input); File.Delete(output); } catch (IOException) { } }
         });
 
-        app.MapDelete("/api/devices/{imei}", async (string imei, CancellationToken ct) =>
+        app.MapDelete("/api/devices/{imei}", async (string imei, AssignmentService assignments, CancellationToken ct) =>
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
             var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.Live.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
-            if (removed) details.Delete(imei);
+            if (removed) { details.Delete(imei); try { assignments.ReleaseMissing(DateTimeOffset.UtcNow); } catch (Microsoft.Data.Sqlite.SqliteException) { } } // a removed device cannot stay assigned
             return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
         });
 
