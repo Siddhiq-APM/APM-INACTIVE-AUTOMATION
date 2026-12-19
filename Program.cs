@@ -107,5 +107,6 @@ app.UseStaticFiles(new StaticFileOptions
 });
 app.MapGet("/api/health", () => new { status = "ok", application = "APM-INACTIVE-AUTOMATION" });
 AuthApi.Map(app);
+FollowupApi.Map(app);
 Api.Map(app);
 app.Run();

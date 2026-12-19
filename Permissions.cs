@@ -19,6 +19,11 @@ public static class Permissions
         ("GET", "/api/status", Access.Support), ("GET", "/api/attention", Access.Support), ("GET", "/api/categories", Access.Support),
         ("GET", "/api/devices", Access.Support), ("GET", "/api/devices/{imei}", Access.Support),
         ("GET", "/api/events", Access.Support), ("GET", "/api/events/{id}", Access.Support), ("GET", "/api/issues", Access.Support),
+        // follow-up work: everyone claims for themselves and hands over their own; assigning is for leads
+        ("POST", "/api/followup/claim", Access.Support), ("POST", "/api/followup/handover", Access.Support), ("GET", "/api/followup/mine", Access.Support),
+        ("GET", "/api/followup/pool", Access.Support), ("GET", "/api/followup/people", Access.Support), ("GET", "/api/followup/alerts", Access.Support),
+        ("POST", "/api/followup/alerts/{id}/read", Access.Support),
+        ("POST", "/api/followup/assign", Access.Lead), ("POST", "/api/followup/assign-device", Access.Lead),
         // team lead and admin: report downloads
         ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
         // admin only

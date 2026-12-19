@@ -38,6 +38,14 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
             .OrderBy(x => x.Since).ThenBy(x => x.Imei, StringComparer.Ordinal).Take(take).Select(x => x.Imei).ToList();
     }
 
+    public IReadOnlyList<Assignment> OpenOf(long userId)
+    {
+        using var c = db.Open();
+        using var q = c.CreateCommand(); q.CommandText = "SELECT imei FROM assignments WHERE assignee_id = $u AND released_at IS NULL ORDER BY assigned_at, imei"; q.Parameters.AddWithValue("$u", userId);
+        using var r = q.ExecuteReader(); var imeis = new List<string>(); while (r.Read()) imeis.Add(r.GetString(0));
+        return imeis.Select(OpenFor).OfType<Assignment>().ToList();
+    }
+
     public Assignment? OpenFor(string imei)
     {
         using var c = db.Open();
@@ -159,6 +167,66 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         q.CommandText = "UPDATE assignments SET released_at = $t, release_reason = $r WHERE imei = $i AND released_at IS NULL";
         q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$r", reason); q.Parameters.AddWithValue("$i", imei);
         q.ExecuteNonQuery();
+    }
+
+    /// <summary>The owner, a team lead or an admin hands a device to another active person. A reason is required; the receiver, leads and admins are told.</summary>
+    public void HandOver(Session by, string imei, long toUserId, string reason, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(reason)) throw new ClaimRefused("Say why you are handing this over.");
+        var open = OpenFor(imei) ?? throw new ClaimRefused("Nobody holds that device.");
+        if (open.AssigneeId != by.UserId && !CanAssign(by)) throw new ForbiddenException("You can only hand over your own devices.");
+        if (toUserId == open.AssigneeId) throw new ClaimRefused("The device is already with that person.");
+        if (new UserService(db).Get(toUserId) is not { Active: true } to) throw new ClaimRefused("That person cannot be given work.");
+        Move(open, toUserId, "handover", by.UserId, "handed over", now);
+        reason = reason.Trim();
+        audit.Write(by.UserId, "assignment.handover", imei, $"to user {toUserId}: {reason}", now);
+        alerts.Raise(toUserId, AlertKind.HandOver, $"{by.DisplayName} handed you device {imei[^6..]} ({open.Category}): {reason}", imei);
+        foreach (var u in LeadsAndAdmins().Where(u => u.Id != by.UserId && u.Id != toUserId))
+            alerts.Raise(u.Id, AlertKind.HandOver, $"{by.DisplayName} handed device {imei[^6..]} to {to.DisplayName}: {reason}", imei);
+    }
+
+    void Move(Assignment open, long toUserId, string mode, long byId, string releaseReason, DateTimeOffset now)
+    {
+        using var c = db.Open();
+        Exec(c, "BEGIN IMMEDIATE");
+        try
+        {
+            using (var rel = c.CreateCommand())
+            {
+                rel.CommandText = "UPDATE assignments SET released_at = $t, release_reason = $r WHERE id = $id AND released_at IS NULL";
+                rel.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); rel.Parameters.AddWithValue("$r", releaseReason); rel.Parameters.AddWithValue("$id", open.Id);
+                if (rel.ExecuteNonQuery() == 0) throw new ClaimRefused("That device changed hands a moment ago. Look again.");
+            }
+            Insert(c, open.Imei, open.Category, toUserId, null, mode, byId, now);
+            Exec(c, "COMMIT");
+        }
+        catch { try { Exec(c, "ROLLBACK"); } catch (SqliteException) { } throw; }
+    }
+
+    /// <summary>Before an admin deactivates someone: all their open devices go to <paramref name="moveTo"/>, or back to the pool when it is null.</summary>
+    public int MoveOpenWork(Session by, long userId, long? moveTo, DateTimeOffset now)
+    {
+        if (by.Role != Role.Admin) throw new ForbiddenException("Only an admin can do this.");
+        var users = new UserService(db);
+        if (moveTo is { } to && (to == userId || users.Get(to) is not { Active: true })) throw new ClaimRefused("That person cannot be given work.");
+        List<Assignment> open;
+        using (var c = db.Open())
+        {
+            using var q = c.CreateCommand(); q.CommandText = "SELECT imei FROM assignments WHERE assignee_id = $u AND released_at IS NULL"; q.Parameters.AddWithValue("$u", userId);
+            using var r = q.ExecuteReader(); var imeis = new List<string>(); while (r.Read()) imeis.Add(r.GetString(0));
+            open = imeis.Select(OpenFor).OfType<Assignment>().ToList();
+        }
+        foreach (var a in open)
+        {
+            if (moveTo is { } t) Move(a, t, "handover", by.UserId, "owner deactivated", now);
+            else Release(a.Imei, "returned", now);
+        }
+        var name = users.Get(userId)?.DisplayName ?? "A user";
+        var where = moveTo is { } m ? $"moved to {users.Get(m)!.DisplayName}" : "returned to the pool";
+        audit.Write(by.UserId, "assignment.deactivation", null, $"user {userId}: {open.Count} devices {where}", now);
+        if (moveTo is { } dest && open.Count > 0) alerts.Raise(dest, AlertKind.HandOver, $"{open.Count} devices moved to you because {name} was deactivated", null);
+        if (open.Count > 0) foreach (var u in LeadsAndAdmins().Where(u => u.Id != by.UserId && u.Id != moveTo)) alerts.Raise(u.Id, AlertKind.HandOver, $"{name} was deactivated: {open.Count} devices {where}", null);
+        return open.Count;
     }
 
     /// <summary>A device taken out of the app cannot stay assigned to anyone.</summary>

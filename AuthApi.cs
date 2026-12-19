@@ -6,6 +6,7 @@ public static class AuthApi
     public sealed record SetupBody(string? Username, string? DisplayName, string? Password);
     public sealed record LoginBody(string? Username, string? Password);
     public sealed record PasswordBody(string? Current, string? Next);
+    public sealed record DeactivateBody(long? MoveTo);
     public sealed record NewUserBody(string? Username, string? DisplayName, string? Role);
 
     // The relay adds this header to every request it forwards, so the PC can tell a remote caller from one on the PC itself.
@@ -24,9 +25,11 @@ public static class AuthApi
     }
 
     // A locked or damaged follow-up database answers 503 with a message; it never reaches the page as a crash.
-    static IResult Run(HttpContext c, Func<Outcome> f)
+    internal static IResult Run(HttpContext c, Func<Outcome> f)
     {
         try { return Send(c, f()); }
+        catch (ForbiddenException e) { return Send(c, new Outcome(403, new { error = e.Message })); }
+        catch (ClaimRefused e) { return Send(c, new Outcome(400, new { error = e.Message })); }
         catch (Microsoft.Data.Sqlite.SqliteException) { return Send(c, new Outcome(503, new { error = AuthGuard.DatabaseDown })); }
     }
 
@@ -54,6 +57,6 @@ public static class AuthApi
         app.MapGet("/api/users", (HttpContext c) => NotRemote(c) ?? Run(c, flow.List));
         app.MapPost("/api/users", (HttpContext c, NewUserBody b) => NotRemote(c) ?? Run(c, () => flow.CreateUser(Who(c)!, b.Username ?? "", b.DisplayName ?? "", b.Role ?? "")));
         app.MapPost("/api/users/{id:long}/reset", (HttpContext c, long id) => NotRemote(c) ?? Run(c, () => flow.ResetUser(Who(c)!, id)));
-        app.MapPost("/api/users/{id:long}/deactivate", (HttpContext c, long id) => NotRemote(c) ?? Run(c, () => flow.DeactivateUser(Who(c)!, id)));
+        app.MapPost("/api/users/{id:long}/deactivate", (HttpContext c, long id, DeactivateBody? b) => NotRemote(c) ?? Run(c, () => flow.DeactivateUser(Who(c)!, id, uid => c.RequestServices.GetRequiredService<AssignmentService>().MoveOpenWork(Who(c)!, uid, b?.MoveTo, now()))));
     }
 }

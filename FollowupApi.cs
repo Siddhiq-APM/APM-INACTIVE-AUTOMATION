@@ -1,0 +1,35 @@
+namespace ApmIa;
+
+/// <summary>Routes for claiming, assigning, handing over and alerts. The permission table decides who may call each one; the services check ownership.</summary>
+public static class FollowupApi
+{
+    public sealed record ClaimBody(string? Category, int Count);
+    public sealed record AssignBody(long AssigneeId, string? Category, int Count);
+    public sealed record AssignDeviceBody(string? Imei, long AssigneeId);
+    public sealed record HandOverBody(string? Imei, long ToUserId, string? Reason);
+
+    static Session Me(HttpContext c) => (Session)c.Items["session"]!;
+
+    public static void Map(WebApplication app)
+    {
+        var svc = app.Services.GetRequiredService<AssignmentService>();
+        var alerts = app.Services.GetRequiredService<AlertService>();
+        var users = app.Services.GetRequiredService<UserService>();
+        var store = app.Services.GetRequiredService<StateStore>();
+        var now = () => DateTimeOffset.UtcNow;
+        static Outcome Ok(object o) => new(200, o);
+        static object Show(Batch b) => new { id = b.Id, category = b.Category, mode = b.Mode, count = b.Imeis.Count, imeis = b.Imeis };
+
+        app.MapPost("/api/followup/claim", (HttpContext c, ClaimBody b) => AuthApi.Run(c, () => Ok(Show(svc.Claim(Me(c), b.Category ?? "", b.Count, now())))));
+        app.MapPost("/api/followup/assign", (HttpContext c, AssignBody b) => AuthApi.Run(c, () => Ok(Show(svc.Assign(Me(c), b.AssigneeId, b.Category ?? "", b.Count, now())))));
+        app.MapPost("/api/followup/assign-device", (HttpContext c, AssignDeviceBody b) => AuthApi.Run(c, () => { svc.AssignDevice(Me(c), b.Imei ?? "", b.AssigneeId, now()); return Ok(new { assigned = true }); }));
+        app.MapPost("/api/followup/handover", (HttpContext c, HandOverBody b) => AuthApi.Run(c, () => { svc.HandOver(Me(c), b.Imei ?? "", b.ToUserId, b.Reason ?? "", now()); return Ok(new { handedOver = true }); }));
+        app.MapGet("/api/followup/mine", (HttpContext c) => AuthApi.Run(c, () => Ok(svc.OpenOf(Me(c).UserId).Select(a => new { imei = a.Imei, category = a.Category, since = a.AssignedAt, mode = a.Mode, holdUntil = a.HoldUntil }))));
+        // How many devices wait in each category's pile, so a person can choose where to start.
+        app.MapGet("/api/followup/pool", (HttpContext c) => AuthApi.Run(c, () => Ok(Categories.All.Select(k => new { code = k.Code, title = k.Title, free = svc.Unassigned(k.Code, int.MaxValue).Count }))));
+        // Names to pick from when handing over or assigning. No hashes, no more than the page needs.
+        app.MapGet("/api/followup/people", (HttpContext c) => AuthApi.Run(c, () => Ok(users.List().Where(u => u.Active).Select(u => new { id = u.Id, name = u.DisplayName, role = u.Role.ToString() }))));
+        app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
+        app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));
+    }
+}

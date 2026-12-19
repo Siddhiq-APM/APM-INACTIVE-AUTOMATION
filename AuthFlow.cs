@@ -90,12 +90,14 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
         return new(200, new { id, oneTimePassword = once });
     }
 
-    public Outcome DeactivateUser(Session admin, long id)
+    /// <param name="beforeDeactivate">Runs after the checks and before the account is switched off (open work is moved here).</param>
+    public Outcome DeactivateUser(Session admin, long id, Action<long>? beforeDeactivate = null)
     {
         if (id == admin.UserId) return Bad("You cannot deactivate yourself.");
         var target = users.Get(id);
         if (target is null) return Bad("No such user.", 404);
         if (target.Active && target.Role == Role.Admin && users.List().Count(u => u.Role == Role.Admin && u.Active) <= 1) return Bad("That is the last active admin.");
+        beforeDeactivate?.Invoke(id);
         users.Deactivate(id);
         audit.Write(admin.UserId, "user.deactivated_by", null, $"user {id}");
         return new(200, new { id, active = false });

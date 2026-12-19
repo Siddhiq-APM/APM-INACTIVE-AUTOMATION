@@ -20,6 +20,7 @@ PermissionTests.Run();
 AuthFlowTests.Run();
 BackupTests.Run();
 AssignmentTests.Run();
+HandoverTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

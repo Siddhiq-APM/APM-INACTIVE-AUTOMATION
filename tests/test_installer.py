@@ -26,7 +26,7 @@ assert "msiexec.exe" in iss and "/qn /norestart" in iss, "silent Chrome MSI"
 assert "/silent /install" in iss, "silent WebView2"
 assert re.search(r"ResultCode\s*<>\s*0", iss) and "3010" in iss, "exit codes checked (3010 = success, reboot needed)"
 assert "ssInstall" in iss and "InstallPrereqs" in iss, "prerequisites run during install"
-assert re.search(r"^AppVersion=2\.0\.0\s*$", iss, re.M), "version 2.0.0"
+assert re.search(r"^AppVersion=2\.1\.0\s*$", iss, re.M), "version 2.1.0"
 # 24/7 running: the laptop slept on 16 Dec. Setup turns sleep off; lid close on battery is left alone (heat in a bag).
 assert re.search(r'^Name: "keepawake";(?!.*unchecked)', section("Tasks"), re.M), "keep-awake task, ticked by default"
 awake = [l for l in section("Run").splitlines() if "Tasks: keepawake" in l]
