@@ -31,6 +31,23 @@ static class MonitorTests
         public Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct) { lock (KeepAlives) KeepAlives.Add(slot); return Task.FromResult(Page); }
     }
 
+    sealed class WalkRunner(Func<string, int, TnRaw> search, Func<string, TnRaw> walk, params string[] page) : ITnRunner
+    {
+        readonly Func<string, TnRaw> walkOf = walk;
+        readonly string[] pageOf = page;
+        public readonly List<string> Searched = [], Walked = [];
+        public int Opened, Disposed;
+        public Task<TnRaw> CheckAsync(string imei, int slot, CancellationToken ct) { Searched.Add(imei); return Task.FromResult(search(imei, slot)); }
+        public Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct) => Task.FromResult(TnPage.In);
+        public Task<ITnWalk> OpenWalkAsync(int slot, CancellationToken ct) => Task.FromResult<ITnWalk>(new Walk(this));
+        sealed class Walk(WalkRunner r) : ITnWalk
+        {
+            public Task<TnPageRows?> OpenAsync(int p, CancellationToken ct) { r.Opened++; return Task.FromResult<TnPageRows?>(new(p, 1, r.pageOf)); }
+            public Task<TnRaw> CheckAsync(string imei, CancellationToken ct) { r.Walked.Add(imei); return Task.FromResult(r.walkOf(imei)); }
+            public ValueTask DisposeAsync() { r.Disposed++; return ValueTask.CompletedTask; }
+        }
+    }
+
     static TnRaw Seen(string imei, DateTimeOffset at) =>
         new(imei, true, false, false, null, at.ToOffset(TimeSpan.FromHours(5.5)).ToString("dd-MM-yy HH:mm:ss"), "Date & Time", null, null, 1);
 
@@ -116,6 +133,43 @@ static class MonitorTests
                 T.False(trust.Trusted(2, DateTimeOffset.UtcNow), "trust revoked");
                 T.True(q.Pending().Contains((Imei, TnPriority.Confirm)), "confirm re-requested");
             }
+        }
+
+        // walking: a slot checks the devices on its TN page through the walk, and three failures in a row go back to searching
+        {
+            T.Equal(2, TnScheduler.SearchSlots(10), "two of ten take urgent searches first");
+            T.Equal(1, TnScheduler.SearchSlots(3), "at least one");
+            T.Equal("walk", TnScheduler.ModeAfter(2), "two failures: still walking");
+            T.Equal("search", TnScheduler.ModeAfter(3), "three failures in a row: search for an hour");
+            T.Equal(1, TnScheduler.GapSeconds(100, 20), "20% failed: 1 s");
+            T.Equal(5, TnScheduler.GapSeconds(100, 21), "over 20% failed: 5 s");
+            T.Equal(1, TnScheduler.GapSeconds(3, 3), "too few checks to judge");
+
+            await using var store = await Store(Temp(), true);
+            await store.UpdateAsync(s => { s.Devices.Add(new Device(Other, "TN02", now)); s.Settings = s.Settings with { UseTnList = true }; return 0; }, true, default);
+            var q = new TnQueue();
+            var trust = new WorkerTrust();
+            var m = Make(store, q, new FakeApm(() => new(true, 200, null, null, [])));
+            var ok = true;
+            var runner = new WalkRunner((i, _) => Seen(i, DateTimeOffset.UtcNow.AddMinutes(-1)), i => ok ? Seen(i, DateTimeOffset.UtcNow.AddMinutes(-1)) : new(i, false, false, false, null, null, null, null, "not on this page", 0), Imei, Other);
+            var sched = new TnScheduler(m, store, new JournalStore(store), q, trust, runner, Options.Create(new MonitorOptions()), NullLogger<TnScheduler>.Instance);
+            T.True(await sched.RunOneAsync(5, default), "walked a device");
+            T.True(await sched.RunOneAsync(5, default), "and the next");
+            T.False(await sched.RunOneAsync(5, default), "nothing due on the page: idle, not a page re-read every 2 seconds");
+            T.Equal(2, runner.Walked.Count, "both devices checked by walking");
+            T.Equal(0, runner.Searched.Count, "no search was needed");
+            T.Equal(Status.Active, store.Read().Status[Imei].Tn.Confirmed, "results go through the usual reading path");
+            T.Equal(Status.Active, store.Read().Status[Other].Tn.Confirmed, "for both");
+            ok = false;
+            await store.UpdateAsync(s => { s.Settings = s.Settings with { TnMinRecheckSeconds = 0 }; s.Status[Imei] = DeviceState.New(Imei); s.Status[Other] = DeviceState.New(Other); return 0; }, true, default);
+            for (var n = 0; n < 3; n++) T.True(await sched.RunOneAsync(5, default), "a failing walk still reports");
+            T.Equal(Status.Unknown, store.Read().Status[Imei].Tn.Confirmed, "a failed walk is Unknown, never Inactive");
+            T.True(runner.Disposed >= 1, "the helper is closed after a failure");
+            var walked = runner.Walked.Count;
+            await store.UpdateAsync(s => { s.Status[Imei] = DeviceState.New(Imei); s.Status[Other] = DeviceState.New(Other); return 0; }, true, default);
+            T.True(await sched.RunOneAsync(5, default), "after three failures the slot searches");
+            T.Equal(walked, runner.Walked.Count, "and no longer walks");
+            T.Equal(1, runner.Searched.Count, "one search");
         }
 
         // a non-confirm popup on a trusted worker is reported without a canary

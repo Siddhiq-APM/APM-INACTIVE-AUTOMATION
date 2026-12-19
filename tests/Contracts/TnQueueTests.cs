@@ -87,5 +87,33 @@ static class TnQueueTests
         T.False(t.Trusted(0, now.AddMinutes(11)), "untrusted +11");
         t.MarkBroken(0); T.True(t.Broken(0), "broken");
         t.ClearBroken(0); T.False(t.Broken(0), "cleared");
-    }
+            // TakeFrom: the same order and avoid rules, only for the devices on one TN page
+        {
+            var qa = new TnQueue();
+            Func<string, DateTimeOffset?> last = i => i == "A" ? now : null;
+            T.Equal("B", qa.TakeFrom(0, 2, now, ["A", "B"], last, five)?.Imei, "only due devices on the page");
+            qa.Done("B");
+            qa = new TnQueue();
+            qa.Request("B", TnPriority.Rotation, now);
+            T.Equal("B", qa.TakeFrom(0, 2, now, ["B"], none, five)?.Imei, "a device on the page is taken");
+            T.Null(qa.TakeFrom(1, 2, now, ["B"], none, five), "a device in another Chrome's hands is skipped");
+            qa = new TnQueue();
+            qa.Request("C", TnPriority.Confirm, now, avoidSlot: 0);
+            T.Null(qa.TakeFrom(0, 2, now, ["C"], none, five), "a confirmation avoids the Chrome that suspected it");
+            T.Equal("C", qa.TakeFrom(1, 2, now, ["C"], none, five)?.Imei, "and goes to another");
+            qa = new TnQueue();
+            qa.Request("D", TnPriority.OnReport, now);
+            T.Equal("D", qa.TakeFrom(0, 2, now, ["A", "D"], none, five)?.Imei, "devices on TN's report come first");
+            qa = new TnQueue();
+            qa.Request("D", TnPriority.Confirm, now);
+            T.Null(qa.TakeFrom(0, 2, now, ["A"], i => now, five), "a request for a device on another page waits for that page");
+            T.Equal("D", qa.Take(0, 2, now, ["D"], none, five)?.Imei, "and is still there for a search");
+            qa = new TnQueue();
+            qa.Request("E", TnPriority.WasInactive, now);
+            T.Null(qa.Take(0, 2, now, ["A", "E"], i => now, five, TnPriority.ApmChanged), "an urgent-only take leaves slower work alone");
+            qa.Request("F", TnPriority.ApmChanged, now);
+            T.Equal("F", qa.Take(0, 2, now, ["A", "E"], none, five, TnPriority.ApmChanged)?.Imei, "and takes urgent work");
+            T.True(TnPriority.OnReport > TnPriority.ApmChanged && TnPriority.OnReport < TnPriority.WasInactive, "priority order");
+        }
+}
 }

@@ -1,6 +1,6 @@
 namespace ApmIa;
 
-public enum TnPriority { Canary = -1, Confirm = 0, ApmChanged = 1, WasInactive = 2, Rotation = 3 }
+public enum TnPriority { Canary = -1, Confirm = 0, ApmChanged = 1, OnReport = 2, WasInactive = 3, Rotation = 4 }
 
 public sealed record TnWork(string Imei, TnPriority Priority, bool IsCanary);
 
@@ -21,14 +21,25 @@ public sealed class TnQueue
         }
     }
 
+    /// <summary>Work for a search. With <paramref name="most"/> only the urgent kinds (up to that priority) are taken.</summary>
     public TnWork? Take(int slot, int aliveSlots, DateTimeOffset now, IReadOnlyList<string> imeis,
-        Func<string, DateTimeOffset?> lastTnCheck, TimeSpan minRecheck)
+        Func<string, DateTimeOffset?> lastTnCheck, TimeSpan minRecheck, TnPriority? most = null) =>
+        TakeCore(slot, aliveSlots, now, imeis, null, lastTnCheck, minRecheck, most);
+
+    /// <summary>Work for a Chrome walking a TN page: the same order and rules as <see cref="Take"/>, but only for the
+    /// devices on that page. Urgent requests for devices on other pages wait for a search or for their page.</summary>
+    public TnWork? TakeFrom(int slot, int aliveSlots, DateTimeOffset now, IReadOnlyCollection<string> onPage,
+        Func<string, DateTimeOffset?> lastTnCheck, TimeSpan minRecheck) =>
+        TakeCore(slot, aliveSlots, now, [.. onPage], onPage as ISet<string> ?? onPage.ToHashSet(), lastTnCheck, minRecheck, null);
+
+    TnWork? TakeCore(int slot, int aliveSlots, DateTimeOffset now, IReadOnlyList<string> imeis, ISet<string>? only,
+        Func<string, DateTimeOffset?> lastTnCheck, TimeSpan minRecheck, TnPriority? most)
     {
         lock (_gate)
         {
             bool Old(string i) => lastTnCheck(i) is not { } t || now - t >= minRecheck;
             var best = _pending.Values
-                .Where(r => r.NotBefore <= now && !_inFlight.Contains(r.Imei)
+                .Where(r => r.NotBefore <= now && !_inFlight.Contains(r.Imei) && (only is null || only.Contains(r.Imei)) && (most is null || r.Priority <= most)
                     && (aliveSlots == 1 || r.AvoidSlot != slot)
                     && (r.Priority <= TnPriority.Confirm || Old(r.Imei)))
                 .OrderBy(r => r.Priority).ThenBy(r => r.NotBefore).FirstOrDefault();
@@ -46,7 +57,7 @@ public sealed class TnQueue
                 _inFlight.Add(best.Imei);
                 return new TnWork(best.Imei, best.Priority, best.IsCanary);
             }
-            if (rot is null) return null;
+            if (rot is null || most is not null) return null;
             _pending.Remove(rot);
             _inFlight.Add(rot);
             return new TnWork(rot, TnPriority.Rotation, false);

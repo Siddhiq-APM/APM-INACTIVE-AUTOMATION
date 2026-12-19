@@ -17,6 +17,29 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
     readonly int[] attachFails = new int[Slots];
     readonly bool[] busy = new bool[Slots];
     // One TN page per slot: a check, a keep-alive and a "Test login" reload must never overlap on it.
+    // Walking (with "Use TN's device list"): one helper per Chrome keeps the Vehicle List open and checks the devices on it.
+    readonly ITnWalk?[] walks = new ITnWalk?[Slots];
+    readonly IReadOnlyList<string>[] pageImeis = Enumerable.Repeat<IReadOnlyList<string>>([], Slots).ToArray();
+    readonly int[] walkPage = Enumerable.Range(0, Slots).ToArray(); // each Chrome starts on a different page
+    readonly bool[] needOpen = Enumerable.Repeat(true, Slots).ToArray();
+    readonly int[] walkFails = new int[Slots];
+    readonly DateTimeOffset[] searchUntil = new DateTimeOffset[Slots];
+    readonly bool[] lastWasWalk = new bool[Slots];
+    /// <summary>Of ten Chromes two take the urgent work (confirmations, canaries, changed devices) by search first.</summary>
+    public static int SearchSlots(int workers) => Math.Max(1, workers / 5);
+    /// <summary>Three failures in a row and a Chrome goes back to searching for an hour.</summary>
+    public static string ModeAfter(int walkFailures) => walkFailures >= 3 ? "search" : "walk";
+    /// <summary>At least 1 s between devices; 5 s while over 20% of the TN checks of the last 5 minutes failed.</summary>
+    public static int GapSeconds(int checks, int failed) => checks >= 10 && failed * 5 > checks ? 5 : 1;
+
+    async Task ReleaseWalkAsync(int slot)
+    {
+        if (walks[slot] is not { } w) return;
+        walks[slot] = null;
+        needOpen[slot] = true;
+        try { await w.DisposeAsync(); } catch (Exception e) { log.LogWarning(e, "TN worker {Slot}: closing the walk failed.", slot + 1); }
+    }
+
     readonly SemaphoreSlim[] slotGate = [.. Enumerable.Range(0, Slots).Select(_ => new SemaphoreSlim(1, 1))];
 
     protected override Task ExecuteAsync(CancellationToken ct) =>
@@ -53,7 +76,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         foreach (var slot in Enumerable.Range(0, Workers.Count(store.Read().Settings)).OrderByDescending(i => now - Interlocked.Read(ref lastAlive[i]) <= TimeSpan.FromSeconds(30).Ticks))
         {
             if (!slotGate[slot].Wait(0)) continue;
-            try { return await runner.KeepAliveAsync(slot, ct) == TnPage.In; }
+            try { await ReleaseWalkAsync(slot); return await runner.KeepAliveAsync(slot, ct) == TnPage.In; }
             finally { slotGate[slot].Release(); }
         }
         return null;
@@ -67,7 +90,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         {
             if (trust.Broken(slot) || !await CdpUp(slot, ct) || !slotGate[slot].Wait(0)) continue;
             Volatile.Write(ref busy[slot], true);
-            try { return await work(slot); }
+            try { await ReleaseWalkAsync(slot); return await work(slot); }
             finally { StampAlive(slot); Volatile.Write(ref busy[slot], false); slotGate[slot].Release(); }
         }
         return null;
@@ -108,7 +131,8 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
                 if (monitor.Running && await RunOneAsync(slot, ct))
                 {
                     lastWork = DateTimeOffset.UtcNow;
-                    await Task.Delay(TimeSpan.FromSeconds(5), ct); // gap after each TN search
+                    var (checks, failed) = ReadingStats.Shared.Counts(Server.Tn, DateTimeOffset.UtcNow.AddMinutes(-5));
+                    await Task.Delay(TimeSpan.FromSeconds(lastWasWalk[slot] ? GapSeconds(checks, failed) : 5), ct); // gap after each TN check
                     continue;
                 }
                 if (DateTimeOffset.UtcNow - lastWork >= TimeSpan.FromMinutes(4))
@@ -137,16 +161,32 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             var state = store.Read(); // snapshot: the Take callback runs under TnQueue's lock
             var now = DateTimeOffset.UtcNow;
             var alive = AliveSlots(lastAlive, busy, trust.Broken, now);
-            var work = queue.Take(slot, alive, now, [.. state.Devices.Where(d => !d.OffTn).Select(d => d.Imei)],
-                i => state.Status.TryGetValue(i, out var d) ? d.Tn.LastCheckedAt : null,
-                TimeSpan.FromSeconds(state.Settings.TnMinRecheckSeconds));
+            var imeis = (IReadOnlyList<string>)[.. state.Devices.Where(d => !d.OffTn).Select(d => d.Imei)];
+            Func<string, DateTimeOffset?> last = i => state.Status.TryGetValue(i, out var d) ? d.Tn.LastCheckedAt : null;
+            var recheck = TimeSpan.FromSeconds(state.Settings.TnMinRecheckSeconds);
+            var walking = state.Settings.UseTnList && now >= searchUntil[slot];
+            // Walking: the urgent kinds go by search on the search slots; everything else is walked; the devices no walked page
+            // held are finished by search, so a round always ends.
+            var work = !walking ? queue.Take(slot, alive, now, imeis, last, recheck)
+                : slot < SearchSlots(Workers.Count(state.Settings)) ? queue.Take(slot, alive, now, imeis, last, recheck, TnPriority.ApmChanged) : null;
+            ITnWalk? walk = null;
+            if (work is null && walking && SomethingDue(imeis, last, now, recheck)) (work, walk) = await NextOnPageAsync(slot, alive, now, last, recheck, ct);
+            if (work is null && walking && SomethingDue(imeis, last, now, recheck)) work = queue.Take(slot, alive, now, imeis, last, recheck);
             if (work is null) return false;
+            lastWasWalk[slot] = walk is not null;
             try
             {
-                var raw = await runner.CheckAsync(work.Imei, slot, ct);
+                TnRaw raw;
+                if (walk is not null) raw = await WalkCheckAsync(slot, walk, work.Imei, ct);
+                else
+                {
+                    await ReleaseWalkAsync(slot);
+                    raw = await runner.CheckAsync(work.Imei, slot, ct);
+                }
                 // A frozen TN tab: the port answers but Playwright can never attach. Two in a row -> replace the tab.
                 // "frozen tab": Chrome lists TN tabs Playwright cannot attach (tn_check no longer stacks new tabs on them).
-                if (raw.Error?.Contains("frozen tab", StringComparison.Ordinal) == true) { attachFails[slot] = 0; trust.RepairFailed(slot); await ResetTabAsync(slot, ct); }
+                if (walk is not null) { }
+                else if (raw.Error?.Contains("frozen tab", StringComparison.Ordinal) == true) { attachFails[slot] = 0; trust.RepairFailed(slot); await ResetTabAsync(slot, ct); }
                 else if (raw.Error?.Contains("connect_over_cdp", StringComparison.Ordinal) == true)
                 {
                     if (++attachFails[slot] >= 2) { attachFails[slot] = 0; trust.RepairFailed(slot); await ResetTabAsync(slot, ct); }
@@ -169,6 +209,48 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             Volatile.Write(ref busy[slot], false);
             slotGate[slot].Release();
         }
+    }
+
+    static bool SomethingDue(IReadOnlyList<string> imeis, Func<string, DateTimeOffset?> last, DateTimeOffset now, TimeSpan recheck) =>
+        imeis.Any(i => last(i) is not { } t || now - t >= recheck);
+
+    /// <summary>The next due device on this Chrome's page, opening the next page when none is due (three pages at most).</summary>
+    async Task<(TnWork?, ITnWalk?)> NextOnPageAsync(int slot, int alive, DateTimeOffset now, Func<string, DateTimeOffset?> last, TimeSpan recheck, CancellationToken ct)
+    {
+        for (var opened = 0; opened < 3; opened++)
+        {
+            var w = walks[slot] ??= await runner.OpenWalkAsync(slot, ct);
+            if (needOpen[slot])
+            {
+                var page = await w.OpenAsync(walkPage[slot], ct);
+                if (page is null) { await WalkFailedAsync(slot, "could not list the TN page"); return (null, null); }
+                pageImeis[slot] = page.Imeis;
+                walkPage[slot] = page.Page;
+                needOpen[slot] = false;
+            }
+            if (queue.TakeFrom(slot, alive, now, pageImeis[slot], last, recheck) is { } work) return (work, w);
+            walkPage[slot]++; // nothing due on this page: another, which TN lists in another order
+            needOpen[slot] = true;
+        }
+        return (null, null);
+    }
+
+    async Task<TnRaw> WalkCheckAsync(int slot, ITnWalk walk, string imei, CancellationToken ct)
+    {
+        var raw = await walk.CheckAsync(imei, ct);
+        if (raw.Ok) { walkFails[slot] = 0; return raw; }
+        await WalkFailedAsync(slot, raw.Error ?? "failed"); // the reading is still recorded: Unknown, never Inactive
+        return raw;
+    }
+
+    async Task WalkFailedAsync(int slot, string why)
+    {
+        walkFails[slot]++;
+        await ReleaseWalkAsync(slot); // a new helper and a fresh page next time
+        if (ModeAfter(walkFails[slot]) != "search") return;
+        walkFails[slot] = 0;
+        searchUntil[slot] = DateTimeOffset.UtcNow.AddHours(1);
+        log.LogWarning("TN worker {Slot}: walking failed 3 times in a row ({Why}); searching for an hour.", slot + 1, why);
     }
 
     sealed record CdpTarget(string Id, string Type, string Url);
@@ -227,6 +309,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         Volatile.Write(ref busy[slot], true); // stays in the alive count: see AliveSlots
         try
         {
+            await ReleaseWalkAsync(slot);
             await ResetTabAsync(slot, ct);
             page = await runner.KeepAliveAsync(slot, ct);
         }
@@ -297,6 +380,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             {
                 var accept = false;
                 // ponytail: canary runs inline so it is pinned to this slot; TnQueue has no per-slot pinning.
+                await ReleaseWalkAsync(slot); // the canary is a search on this Chrome
                 try { accept = await CanaryAsync(slot, await runner.CheckAsync(canary, slot, ct), alive, ct) && confirm; }
                 finally { if (!accept) queue.Request(imei, TnPriority.Confirm, DateTimeOffset.UtcNow, avoidSlot: slot); }
                 if (!accept) return;

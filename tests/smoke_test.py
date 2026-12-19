@@ -342,6 +342,28 @@ def main():
         call("/api/settings", cfg, "POST")
         check("import still works with the switch off", call("/api/devices/import", {"text": "860000000000103"})[1]["imported"] == 1)
 
+        # Walking: with the switch on the Chromes check devices from TN's page, and a helper that dies costs one device only.
+        walk_log = ROOT / "tests" / ".artifacts" / "walk_log.txt"
+        walk_log.unlink(missing_ok=True)
+        walkers = ["860000000000101", "860000000000102", "860000000000103"]
+        for w in walkers:
+            tn_set(w)
+        cfg = call("/api/settings")[1]
+        cfg.update(useTnList=True, tnMinRecheckSeconds=2)
+        check("switch on for walking", call("/api/settings", cfg, "POST")[1]["useTnList"] is True)
+        call("/api/monitor/start", {}, "POST")
+        def walked():
+            return walk_log.read_text().split("\n") if walk_log.exists() else []
+        wait_for("all three devices checked by walking", lambda: all("check " + w in walked() for w in walkers), 60)
+        (ROOT / "tests" / ".artifacts" / "fake_walk_die").write_text(walkers[1], encoding="utf-8")
+        wait_for("a walker died on one device", lambda: "died " + walkers[1] in walked(), 60)
+        wait_for("the walk starts again and the rest are still checked", lambda: sum(1 for l in walked() if l.startswith("start ")) >= 2
+                 and walked().count("check " + walkers[0]) >= 2 and walked().count("check " + walkers[2]) >= 2, 90)
+        check("the dead device stays Unknown or Active, never Inactive",
+              call("/api/devices?q=" + walkers[1])[1]["rows"][0]["tn"]["confirmed"] != "Inactive")
+        cfg.update(useTnList=False)
+        call("/api/settings", cfg, "POST")
+
         if hold:
             print("SMOKE PASSED")
             print(f"HOLD: server up at {BASE} (fakes running). Ctrl+C to stop.", flush=True)
