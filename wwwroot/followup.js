@@ -9,37 +9,55 @@
   const opts = (items, value, blank) => (blank ? '<option value="">' + esc(blank) + '</option>' : '') +
     items.map(i => { const v = typeof i === 'string' ? i : i.code, t = typeof i === 'string' ? i : i.code + ' · ' + i.title; return '<option value="' + esc(v) + '"' + (v === value ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('');
   const load = async () => { codes = codes || await api('/api/followup/codes'); return codes; };
-  const chip = c => '<span class="hpill idle">' + esc(c) + '</span>';
+  const chip = c => '<span class="cat cat-' + esc(String(c)[0]) + '">' + esc(c) + '</span>';
+  const imeiCell = i => '<span class="imei">' + esc(i) + '</span>';
+  function startBox() { const b = $('content'); b.classList.add('fu-page'); b.innerHTML = '<p class="sub">Loading…</p>'; return b; }
+  // Puts the follow-up cards in two columns: the work on the left, the checking and the rarer actions (folded away) on the right.
+  function layoutFollowup(box) {
+    const cards = [...box.querySelectorAll(':scope > .card')], head = t => c => (c.querySelector('h2') || {}).textContent?.trim().startsWith(t);
+    const take = t => cards.find(head(t));
+    const main = document.createElement('div'), side = document.createElement('div'); main.className = 'fu-main'; side.className = 'fu-side';
+    ['Checklist', 'Add a note', 'Notes so far', 'Everything done', 'Earlier follow-ups'].forEach(t => { const c = take(t); if (c) main.append(c); });
+    const check = take('Check now'); if (check) side.append(check);
+    [['Close this', true], ['Ask someone', false], ['Hand over', false], ['Leave for now', false]].forEach(([t, open]) => {
+      const c = take(t); if (!c) return;
+      const d = document.createElement('details'); d.className = 'card fold'; d.open = open;
+      const sum = document.createElement('summary'); sum.textContent = c.querySelector('h2').textContent; d.append(sum, c.querySelector('.card-body')); side.append(d); c.remove();
+    });
+    const grid = document.createElement('div'); grid.className = 'fu-grid'; grid.append(main, side);
+    box.append(grid);
+  }
   const mark = s => s === 'Active' ? '<span class="hpill ok">Live</span>' : s === 'Inactive' ? '<span class="hpill bad">Not live</span>' : '<span class="hpill warn">Unknown</span>';
 
   // ---------- My work ----------
   async function renderMyWork() {
-    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const box = startBox();
     const c = await load();
     const stoppedView = await api('/api/followup/stopped'); // first: it raises today's "you left work" alert
     const [mine, pool, alerts, people, esc2] = await Promise.all([api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : [], api('/api/followup/escalations')]);
     const freeOf = k => (pool.find(p => p.code === k) || {}).free || 0;
+    const best = c.categories.map(k => k.code).sort((x, y) => freeOf(y) - freeOf(x))[0];
     const now = Date.now();
     const rows = mine.map(m => {
       const held = m.holdUntil && new Date(m.holdUntil).getTime() > now;
-      return '<tr><td>' + esc(m.imei) + '</td><td>' + chip(m.category) + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
+      return '<tr><td>' + imeiCell(m.imei) + '</td><td>' + chip(m.category) + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
         '<td><button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
     }).join('');
     const al = alerts.map(a => '<li><b>' + esc(a.subject) + '</b> <span class="sub">' + esc(when(a.at)) + '</span> ' +
       (a.imei ? '<button class="button secondary" data-fu="show" data-imei="' + esc(a.imei) + '">View</button> ' : '') + '<button class="button secondary" data-fu="read" data-id="' + a.id + '">Dismiss</button></li>').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>My work</h1><p class="sub">' + mine.length + ' device' + (mine.length === 1 ? '' : 's') + ' with you.</p></div></div>' +
-      (stoppedView.items.length ? '<div class="card"><div class="card-head"><h2>Where you stopped</h2></div><div class="table-wrap"><table><thead><tr><th>IMEI</th><th>Category</th><th>Done</th><th>Step reached</th><th>Why you left</th><th></th></tr></thead><tbody>' + stoppedView.items.map(i => '<tr><td>' + esc(i.imei) + '</td><td>' + chip(i.category) + '</td><td>' + (i.started ? i.percent + '%' : 'not started') + '</td><td>' + esc(i.stepReached || '') + '</td><td>' + esc(i.lastReason || '') + '</td><td><button class="button" data-fu="open" data-imei="' + esc(i.imei) + '">Go back</button></td></tr>').join('') + '</tbody></table></div></div>' : '') +
+      (stoppedView.items.length ? '<div class="card"><div class="card-head"><h2>Where you stopped</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Done</th><th>Step reached</th><th>Why you left</th><th></th></tr></thead><tbody>' + stoppedView.items.map(i => '<tr><td>' + esc(i.imei) + '</td><td>' + chip(i.category) + '</td><td>' + (i.started ? i.percent + '%' : 'not started') + '</td><td>' + esc(i.stepReached || '') + '</td><td>' + esc(i.lastReason || '') + '</td><td><button class="button" data-fu="open" data-imei="' + esc(i.imei) + '">Go back</button></td></tr>').join('') + '</tbody></table></div></div>' : '') +
       (esc2.open.length ? '<div class="card"><div class="card-head"><h2>Open requests for help</h2></div><div class="card-body"><ul class="plain">' + esc2.open.map(e => '<li><b>' + esc(e.imei) + '</b> · ' + esc(e.cause) + ' · ' + esc(e.raisedBy) + ' → ' + esc(e.to) + '<br>' + esc(e.message) +
         '<form class="inline-form" data-answer="' + e.id + '"><label class="wide">Your answer <input name="result" maxlength="1000" required></label> <button class="button secondary" type="submit">Answer</button></form></li>').join('') + '</ul></div></div>' : '') +
       (alerts.length ? '<div class="card alert-card"><div class="card-head"><h2>Alerts</h2></div><div class="card-body"><ul class="plain">' + al + '</ul></div></div>' : '') +
       '<div class="card"><div class="card-head"><h2>Take devices</h2></div><div class="card-body"><form id="claim-form" class="inline-form">' +
-      '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '">' + esc(k.code + ' · ' + k.title + ' (' + freeOf(k.code) + ' free)') + '</option>').join('') + '</select></label> ' +
+      '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (k.code === best ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title + ' (' + freeOf(k.code) + ' free)') + '</option>').join('') + '</select></label> ' +
       '<label>How many <input name="count" type="number" min="1" max="500" value="50" required></label> ' +
       '<button class="button" type="submit">Take</button> <span class="sub">Only devices nobody holds can be taken.</span></form>' +
       (privileged() ? '<form id="assign-form" class="inline-form"><label>Give to <select name="assignee">' + people.map(p => '<option value="' + p.id + '">' + esc(p.name + ' (' + p.role + ')') + '</option>').join('') + '</select></label> ' +
         '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '">' + esc(k.code) + '</option>').join('') + '</select></label> ' +
         '<label>How many <input name="count" type="number" min="1" max="500" value="50" required></label> <button class="button secondary" type="submit">Assign</button></form>' : '') + '</div></div>' +
-      '<div class="card"><div class="card-head"><h2>My devices</h2></div><div class="table-wrap"><table><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th></th><th></th></tr></thead><tbody>' +
+      '<div class="card"><div class="card-head"><h2>My devices</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th></th><th></th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="5" class="sub">Nothing yet. Take devices above.</td></tr>') + '</tbody></table></div></div>';
   }
 
@@ -47,7 +65,7 @@
   async function renderFollowup(imei) {
     imei = imei || (current && current.imei); if (!imei) return setView('mywork');
     checkRun++;
-    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const box = startBox();
     const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
     const people = await api('/api/followup/people'), causes = (await api('/api/followup/escalations')).causes;
     const act = activityCard(await api('/api/followup/history/' + encodeURIComponent(imei)));
@@ -93,13 +111,14 @@
       '<label>Final status <select name="finalStatus" required>' + opts(c.finalStatus, '', 'Choose…') + '</select></label> ' +
       '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label> ' +
       '<button class="button" type="submit">Close</button></form><p class="sub">With a next date the device stays with you until that day. “Solved – Device Live” needs a check from the last 10 minutes showing TN and APM both live.</p></div></div>' +
-      '<div class="card"><div class="card-head"><h2>Notes so far</h2></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Call</th><th>Status</th><th>Remarks</th><th>Next</th></tr></thead><tbody>' +
+      '<div class="card"><div class="card-head"><h2>Notes so far</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>Who</th><th>Call</th><th>Status</th><th>Remarks</th><th>Next</th></tr></thead><tbody>' +
       (entries || '<tr><td colspan="6" class="sub">No notes yet.</td></tr>') + '</tbody></table></div></div>' + historyCard(v.history) + act;
+    layoutFollowup(box);
     const fill = $('fu-meter'); if (fill) fill.style.width = fill.dataset.w + '%';
     if (autoChecked !== imei) { autoChecked = imei; runCheck(imei).catch(() => {}); } // opening a device starts its fresh APM + TN check (rule 6)
   }
   let autoChecked = null;
-  const activityCard = rows => '<div class="card"><div class="card-head"><h2>Everything done on this device</h2></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>' +
+  const activityCard = rows => '<div class="card"><div class="card-head"><h2>Everything done on this device</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>' +
     (rows.map(r => '<tr><td>' + esc(when(r.at)) + '</td><td>' + esc(r.by || 'system') + '</td><td>' + esc(r.action.replace(/^[a-z]+\./, '')) + '</td><td>' + esc(r.detail || '') + '</td></tr>').join('') || '<tr><td colspan="4" class="sub">Nothing yet.</td></tr>') + '</tbody></table></div></div>';
   const historyCard = h => '<div class="card"><div class="card-head"><h2>Earlier follow-ups</h2></div><div class="card-body">' + (h.length ?
     '<ul class="plain">' + h.map(x => '<li>' + esc(when(x.openedAt)) + ' → ' + esc(when(x.closedAt)) + ' · ' + chip(x.category) + ' · ' + esc(x.finalStatus || '') + '</li>').join('') + '</ul>' : '<p class="sub">None.</p>') + '</div></div>';
@@ -189,20 +208,20 @@
 
   // ---------- Team ----------
   async function renderTeam() {
-    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const box = startBox();
     const t = await api('/api/followup/team');
     const rows = t.rows.map(r => '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.role) + '</td><td>' + r.open + '</td><td>' + r.inProgress + '</td><td>' + r.done + '</td><td>' + r.percent + '%</td><td>' + (r.overdue ? '<span class="hpill bad">' + r.overdue + '</span>' : '0') + '</td><td>' + esc(when(r.lastActivity)) + '</td></tr>').join('');
     const pool = Object.entries(t.unassigned).map(([k, n]) => '<span class="hpill idle">' + esc(k) + ': ' + n + '</span> ').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Team</h1><p class="sub">' + (privileged() ? 'Everyone, and what nobody holds yet.' : 'Your own numbers.') + '</p></div>' +
       (privileged() ? '<div><a class="button secondary" href="/api/followup/report.xlsx">Download report</a></div>' : '') + '</div>' +
-      '<div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Role</th><th>Devices held</th><th>In progress</th><th>Closed today</th><th>Average done</th><th>Overdue</th><th>Last activity</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      '<div class="card"><div class="table-wrap"><table class="compact"><thead><tr><th>Name</th><th>Role</th><th>Held</th><th>In progress</th><th>Closed today</th><th>Avg done</th><th>Overdue</th><th>Last activity</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
       (privileged() ? '<div class="card"><div class="card-head"><h2>Nobody holds yet</h2></div><div class="card-body">' + pool + '<p class="sub">' + t.openEscalations + ' open request' + (t.openEscalations === 1 ? '' : 's') + ' for help.</p></div></div>' : '');
   }
 
   // ---------- Users (admin, on the monitoring PC only) ----------
   let shown = null; // a one-time password is shown once, then gone
   async function renderUsers() {
-    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const box = startBox();
     const list = await api('/api/users');
     const rows = list.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td><td>' + esc(u.role) + '</td><td>' + (u.active ? 'active' : 'deactivated') + (u.mustChange ? ' · must choose a password' : '') + '</td><td>' +
       (u.active ? '<button class="button secondary" data-fu="reset" data-id="' + u.id + '">New one-time password</button> <button class="button danger" data-fu="deactivate" data-id="' + u.id + '">Deactivate…</button>' : '') + '</td></tr>').join('');
@@ -211,7 +230,7 @@
       (shown ? '<div class="card alert-card"><div class="card-head"><h2>One-time password for ' + esc(shown.name) + '</h2></div><div class="card-body"><p><code>' + esc(shown.pw) + '</code></p><p class="sub">Shown once. Give it to them privately; they choose their own at first sign-in.</p></div></div>' : '') +
       '<div class="card"><div class="card-head"><h2>Add a person</h2></div><div class="card-body"><form id="user-form" class="inline-form"><label>User name <input name="username" required></label> <label>Name shown <input name="displayName" required></label> ' +
       '<label>Role <select name="role"><option>Support</option><option>Lead</option><option>Admin</option></select></label> <button class="button" type="submit">Create</button></form></div></div>' +
-      '<div class="card"><div class="card-head"><h2>People</h2></div><div class="table-wrap"><table><thead><tr><th>User name</th><th>Name</th><th>Role</th><th>State</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      '<div class="card"><div class="card-head"><h2>People</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>User name</th><th>Name</th><th>Role</th><th>State</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
       '<div class="card" id="deact-card" hidden><div class="card-head"><h2>Deactivate</h2></div><div class="card-body"><form id="deact-form" class="inline-form"><input type="hidden" name="id"><label>Move their open devices to <select name="moveTo"><option value="">Back to the pool</option>' +
       people.map(p => '<option value="' + p.id + '">' + esc(p.displayName) + '</option>').join('') + '</select></label> <button class="button danger" type="submit">Deactivate</button></form></div></div>';
     shown = null;
@@ -219,7 +238,7 @@
 
   // ---------- Checklist editor and settings (admin) ----------
   async function renderSop() {
-    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const box = startBox();
     const d = await api('/api/followup/sop'), s = await api('/api/followup/settings');
     const cats = {}; d.steps.forEach(x => (cats[x.category] = cats[x.category] || []).push(x));
     const rows = Object.entries(cats).map(([cat, list]) => '<h3>' + esc(cat) + '</h3><div data-cat="' + esc(cat) + '">' + list.map(x =>
