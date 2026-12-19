@@ -43,6 +43,20 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         CREATE TRIGGER sop_steps_no_update BEFORE UPDATE ON sop_steps BEGIN SELECT RAISE(ABORT, 'checklist versions are never edited'); END;
         CREATE TRIGGER sop_steps_no_delete BEFORE DELETE ON sop_steps BEGIN SELECT RAISE(ABORT, 'checklist versions are never edited'); END;
         """,
+        """
+        CREATE TABLE followups(id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL, assignee_id INTEGER NOT NULL REFERENCES users(id), category TEXT NOT NULL,
+            categories TEXT NOT NULL, sop_version INTEGER NOT NULL, opened_by INTEGER NOT NULL REFERENCES users(id), opened_at TEXT NOT NULL,
+            closed_at TEXT, final_status TEXT, next_followup TEXT);
+        CREATE UNIQUE INDEX one_open_followup ON followups(imei) WHERE closed_at IS NULL;
+        CREATE INDEX followups_imei ON followups(imei);
+        CREATE TABLE followup_steps(followup_id INTEGER NOT NULL REFERENCES followups(id), step_code TEXT NOT NULL, done INTEGER NOT NULL, note TEXT, choice TEXT,
+            by_id INTEGER NOT NULL REFERENCES users(id), at TEXT NOT NULL, PRIMARY KEY(followup_id, step_code));
+        CREATE TABLE followup_entries(id INTEGER PRIMARY KEY AUTOINCREMENT, followup_id INTEGER NOT NULL REFERENCES followups(id), at TEXT NOT NULL,
+            by_id INTEGER NOT NULL REFERENCES users(id), call_outcome TEXT, customer_said TEXT, device_status TEXT, pending_status TEXT, final_status TEXT,
+            remarks TEXT, next_followup TEXT);
+        CREATE TRIGGER entries_no_update BEFORE UPDATE ON followup_entries BEGIN SELECT RAISE(ABORT, 'entries are append-only'); END;
+        CREATE TRIGGER entries_no_delete BEFORE DELETE ON followup_entries BEGIN SELECT RAISE(ABORT, 'entries are append-only'); END;
+        """,
     ];
 
     public SqliteConnection Open()

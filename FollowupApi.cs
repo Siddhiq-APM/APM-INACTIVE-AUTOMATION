@@ -8,6 +8,9 @@ public static class FollowupApi
     public sealed record AssignDeviceBody(string? Imei, long AssigneeId);
     public sealed record SopStepBody(string Category, string Code, string Text, int Sort, string? Kind, bool Optional, string? Choices);
     public sealed record SopBody(List<SopStepBody>? Steps, string? Note);
+    public sealed record TickBody(string? Step, bool Done, string? Note, string? Choice);
+    public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup);
+    public sealed record CloseBody(string? FinalStatus, string? NextFollowup);
     public sealed record HandOverBody(string? Imei, long ToUserId, string? Reason);
 
     static Session Me(HttpContext c) => (Session)c.Items["session"]!;
@@ -19,6 +22,7 @@ public static class FollowupApi
         var users = app.Services.GetRequiredService<UserService>();
         var store = app.Services.GetRequiredService<StateStore>();
         var sop = app.Services.GetRequiredService<SopService>();
+        var followups = app.Services.GetRequiredService<FollowupService>();
         var now = () => DateTimeOffset.UtcNow;
         static Outcome Ok(object o) => new(200, o);
         static object Show(Batch b) => new { id = b.Id, category = b.Category, mode = b.Mode, count = b.Imeis.Count, imeis = b.Imeis };
@@ -35,6 +39,38 @@ public static class FollowupApi
         // The checklist: everyone reads the current version; an admin publishes a new one (old versions are kept for follow-ups already started).
         app.MapGet("/api/followup/sop", (HttpContext c) => AuthApi.Run(c, () => { var v = sop.Current(); return Ok(new { version = v, steps = Categories.All.SelectMany(k => sop.Steps(k.Code, v)) }); }));
         app.MapPost("/api/followup/sop", (HttpContext c, SopBody b) => AuthApi.Run(c, () => Ok(new { version = sop.Publish(Me(c), (b.Steps ?? []).Select(s => new SopStep(s.Category, s.Code, s.Text, s.Sort, s.Kind ?? "tick", s.Optional, s.Choices)).ToList(), b.Note ?? "") })));
+        app.MapGet("/api/followup/codes", (HttpContext c) => AuthApi.Run(c, () => Ok(new
+        {
+            callOutcomes = FollowupCodes.CallOutcomes.Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Select(x => new { code = x.Code, title = x.Title }),
+            deviceStatus = FollowupCodes.DeviceStatus, pendingStatus = FollowupCodes.PendingStatus, finalStatus = FollowupCodes.FinalStatus,
+            categories = Categories.All.Select(x => new { code = x.Code, title = x.Title }),
+        })));
+        static DateOnly? Day(string? s) => string.IsNullOrWhiteSpace(s) ? null : DateOnly.TryParseExact(s, "yyyy-MM-dd", out var d) ? d : throw new ClaimRefused("Dates look like 2026-12-31.");
+        static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, nextFollowup = e.Entry.NextFollowup };
+        // Everyone may read a device's follow-up and its history; only the owner (or a lead or admin) changes it.
+        app.MapGet("/api/followup/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
+        {
+            if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");
+            var v = followups.Get(imei);
+            return Ok(new
+            {
+                open = v.Open is null ? null : new { id = v.Open.Id, category = v.Open.Category, categories = v.Open.Categories, sopVersion = v.Open.SopVersion, openedAt = v.Open.OpenedAt, assigneeId = v.Open.AssigneeId },
+                percent = v.Percent, steps = v.Steps,
+                entries = v.Open is null ? [] : followups.Entries(v.Open.Id).Select(Entry),
+                history = v.History.Select(h => new { id = h.Id, openedAt = h.OpenedAt, closedAt = h.ClosedAt, finalStatus = h.FinalStatus, category = h.Category, nextFollowup = h.NextFollowup }),
+            });
+        }));
+        app.MapGet("/api/followup/{id:long}/entries", (HttpContext c, long id) => AuthApi.Run(c, () => Ok(followups.Entries(id).Select(Entry))));
+        app.MapPost("/api/followup/{imei}/open", (HttpContext c, string imei) => AuthApi.Run(c, () =>
+        {
+            if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");
+            var f = followups.Open(Me(c), imei, now()); return Ok(new { id = f.Id, category = f.Category });
+        }));
+        app.MapPost("/api/followup/{id:long}/tick", (HttpContext c, long id, TickBody b) => AuthApi.Run(c, () => { followups.Tick(Me(c), id, b.Step ?? "", b.Done, b.Note, b.Choice, now()); return Ok(new { ticked = true }); }));
+        app.MapPost("/api/followup/{id:long}/entry", (HttpContext c, long id, EntryBody b) => AuthApi.Run(c, () =>
+            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup)), now()) })));
+        // The fresh check is looked up on the server (never trusted from the page); until it exists a live close is refused.
+        app.MapPost("/api/followup/{id:long}/close", (HttpContext c, long id, CloseBody b) => AuthApi.Run(c, () => { followups.Close(Me(c), id, b.FinalStatus ?? "", Day(b.NextFollowup), null, now()); return Ok(new { closed = true }); }));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));
     }

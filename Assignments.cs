@@ -147,7 +147,7 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         }
         catch { try { Exec(c, "ROLLBACK"); } catch (SqliteException) { } throw; }
         audit.Write(by.UserId, "assignment.device", imei, $"to user {assigneeId}", now);
-        alerts.Raise(assigneeId, AlertKind.Assigned, $"{by.DisplayName} assigned you device {imei[^6..]}", imei);
+        if (assigneeId != by.UserId) alerts.Raise(assigneeId, AlertKind.Assigned, $"{by.DisplayName} assigned you device {imei[^6..]}", imei);
     }
 
     /// <summary>Keeps a finished-for-now device with its owner but out of the pile until <paramref name="until"/>.</summary>
