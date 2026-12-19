@@ -108,21 +108,12 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     public Followup Open(Session by, string imei, DateTimeOffset now)
     {
         var held = assignments.OpenFor(imei);
-        if (held is null)
-        {
-            if (!Privileged(by)) throw new ClaimRefused("Claim or be given this device before you open it.");
-            assignments.AssignDevice(by, imei, by.UserId, now);
-        }
-        else if (held.AssigneeId != by.UserId)
-        {
-            if (!Privileged(by)) throw new ForbiddenException("This device is with someone else.");
-            var was = new UserService(db).Get(held.AssigneeId);
-            assignments.AssignDevice(by, imei, by.UserId, now);
-            alerts.Raise(held.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} took over device {imei[^6..]} ({held.Category})", imei);
-            audit.Write(by.UserId, "followup.takeover", imei, $"from {was?.Username}", now);
-        }
+        if (held is null && !Privileged(by)) throw new ClaimRefused("Claim or be given this device before you open it.");
+        if (held is not null && held.AssigneeId != by.UserId && !Privileged(by)) throw new ForbiddenException("This device is with someone else.");
+        if (held is null || held.AssigneeId != by.UserId || Get(imei).Open is null) RequireLeft(by, imei); // starting or taking another device: refuse before anything moves
+        if (held is null) assignments.AssignDevice(by, imei, by.UserId, now);
+        else if (held.AssigneeId != by.UserId) TakeOver(by, imei, held, now);
         assignments.SetHold(imei, null); // opening early ends any wait for the next follow-up date
-        if (Get(imei).Open is null) RequireLeft(by, imei);
         var existing = Get(imei).Open;
         if (existing is not null)
         {
@@ -160,7 +151,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
 
     public Pause Leave(Session by, long followupId, string reason, DateTimeOffset remindAt, DateTimeOffset now)
     {
-        var f = Mine(by, followupId);
+        var f = Mine(by, followupId, now);
         if (string.IsNullOrWhiteSpace(reason)) throw new ClaimRefused("Say why you are leaving it.");
         if (reason.Length > 500) throw new ClaimRefused("The reason is too long.");
         if (remindAt <= now) throw new ClaimRefused("The reminder time must be in the future.");
@@ -198,19 +189,35 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         q.CommandText = "UPDATE followups SET assignee_id = $a WHERE id = $id"; q.Parameters.AddWithValue("$a", userId); q.Parameters.AddWithValue("$id", id); q.ExecuteNonQuery();
     }
 
-    Followup Mine(Session by, long id)
+    /// <summary>A lead or admin who works someone else's device takes it over: the device and follow-up move to them, the owner is told, and it is on the record (call 3).</summary>
+    void TakeOver(Session by, string imei, Assignment held, DateTimeOffset now)
+    {
+        var was = new UserService(db).Get(held.AssigneeId);
+        assignments.AssignDevice(by, imei, by.UserId, now);
+        alerts.Raise(held.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} took over device {imei[^6..]} ({held.Category})", imei);
+        audit.Write(by.UserId, "followup.takeover", imei, $"from {was?.Username}", now);
+    }
+
+    /// <summary>Who holds the device now (the assignment), falling back to the follow-up's recorded owner.</summary>
+    public long? Holder(string imei) => assignments.OpenFor(imei)?.AssigneeId ?? Get(imei).Open?.AssigneeId;
+
+    Followup Mine(Session by, long id, DateTimeOffset now)
     {
         var f = ById(id) ?? throw new ClaimRefused("No such follow-up.");
         if (f.ClosedAt is not null) throw new ClaimRefused("That follow-up is closed.");
         var owner = assignments.OpenFor(f.Imei)?.AssigneeId ?? f.AssigneeId;
-        if (owner != by.UserId && !Privileged(by)) throw new ForbiddenException("This follow-up belongs to someone else.");
+        if (owner != by.UserId)
+        {
+            if (!Privileged(by)) throw new ForbiddenException("This follow-up belongs to someone else.");
+            if (assignments.OpenFor(f.Imei) is { } held) { TakeOver(by, f.Imei, held, now); SetAssignee(f.Id, by.UserId); }
+        }
         return f;
     }
 
     // ---- working ----------------------------------------------------------------------------------------------------------
     public void Tick(Session by, long followupId, string stepCode, bool done, string? note, string? choice, DateTimeOffset now)
     {
-        var f = Mine(by, followupId);
+        var f = Mine(by, followupId, now);
         var step = Get(f.Imei).Steps.FirstOrDefault(s => s.Code == stepCode) ?? throw new ClaimRefused("That step is not on this checklist.");
         if (note is { Length: > MaxRemarks }) throw new ClaimRefused("The note is too long.");
         if (step.Kind == "choice" && done && (choice is null || !step.Choices!.Split('|').Contains(choice))) throw new ClaimRefused("Pick one of the options.");
@@ -239,7 +246,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
 
     public long AddEntry(Session by, long followupId, FollowupEntry entry, DateTimeOffset now)
     {
-        var f = Mine(by, followupId);
+        var f = Mine(by, followupId, now);
         Validate(entry, now);
         var id = Insert(f, by.UserId, entry, now);
         var said = string.Join(' ', new[] { entry.CallOutcome, entry.CustomerSaid, entry.DeviceStatus, entry.PendingStatus, entry.FinalStatus }.Where(x => !string.IsNullOrEmpty(x)));
@@ -263,7 +270,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     /// owner on hold until that day; otherwise it is released.</summary>
     public void Close(Session by, long followupId, string finalStatus, DateOnly? nextFollowup, FreshCheckResult? check, DateTimeOffset now)
     {
-        var f = Mine(by, followupId);
+        var f = Mine(by, followupId, now);
         Validate(new(null, null, null, null, finalStatus, null, nextFollowup), now);
         if (finalStatus == FollowupCodes.SolvedLive)
         {

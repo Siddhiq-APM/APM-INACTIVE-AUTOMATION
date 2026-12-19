@@ -37,7 +37,7 @@ static class RelayTests
         T.True(RelayRules.Allowed("POST", "/api/auth/login") && RelayRules.Allowed("POST", "/api/auth/logout") && RelayRules.Allowed("POST", "/api/auth/password"), "login_route_allowed_for_post");
         T.False(RelayRules.Allowed("GET", "/api/auth/login"), "login_route_allowed_for_post_only: GET");
         T.False(RelayRules.Allowed("PUT", "/api/auth/login"), "login_route_allowed_for_post_only: PUT");
-        T.True(RelayRules.Allowed("GET", "/api/me") && RelayRules.Allowed("GET", "/api/auth/state") && RelayRules.Allowed("GET", "/login.js"), "the page can ask who is signed in and load its login script");
+        T.True(RelayRules.Allowed("GET", "/api/me") && RelayRules.Allowed("GET", "/api/auth/state") && RelayRules.Allowed("GET", "/login.js") && RelayRules.Allowed("GET", "/followup.js"), "the page can ask who is signed in and load its login script");
         foreach (var m in new[] { "GET", "POST", "PUT", "PATCH", "DELETE" }) T.True(RelayRules.Allowed(m, "/api/followup/queue/today"), "followup_routes_allowed " + m);
         foreach (var p in new[] { "/api/followup", "/api/followup/", "/api/followup/../settings", "/api/followupx/a", "/api/followup/a%2f..%2fsettings" }) T.False(RelayRules.Allowed("POST", p), "followup path refused " + p);
         foreach (var (m, p) in new[] { ("POST", "/api/auth/setup"), ("POST", "/api/users"), ("GET", "/api/users"), ("POST", "/api/users/5/reset"), ("POST", "/api/users/5/deactivate"),

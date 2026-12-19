@@ -84,6 +84,7 @@
       '<label>About <select name="cause">' + causes.map(x => '<option>' + esc(x) + '</option>').join('') + '</select></label> ' +
       '<label class="wide">What you need <input name="message" maxlength="1000" required></label> <button class="button secondary" type="submit">Send</button></form>' +
       '<form id="outside-form" class="inline-form"><label>Someone outside the app <input name="who" maxlength="100" placeholder="e.g. SIM vendor" required></label> <label class="wide">What they said <input name="answer" maxlength="800" required></label> <button class="button secondary" type="submit">Record</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Hand over to someone</h2></div><div class="card-body"><form id="handover-form" class="inline-form"><label>To <select name="to">' + people.map(p => '<option value="' + p.id + '">' + esc(p.name + ' (' + p.role + ')') + '</option>').join('') + '</select></label> <label class="wide">Why <input name="reason" maxlength="500" required></label> <button class="button secondary" type="submit">Hand over</button></form></div></div>' +
       '<div class="card"><div class="card-head"><h2>Leave for now</h2></div><div class="card-body"><form id="leave-form" class="inline-form">' +
       '<label class="wide">Why are you leaving it? <input name="reason" maxlength="500" required></label> ' +
       '<label>Remind me <select name="mins"><option value="15">in 15 minutes</option><option value="30">in 30 minutes</option><option value="60">in 1 hour</option><option value="custom">at a time I choose</option></select></label> ' +
@@ -129,6 +130,8 @@
       else if (a === 'back') setView('mywork');
       else if (a === 'start') { await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); renderFollowup(imei); }
       else if (a === 'check') { t.disabled = true; try { await runCheck(imei); } finally { t.disabled = false; } }
+      else if (a === 'reset') { const r = await api('/api/users/' + t.dataset.id + '/reset', {}); shown = { name: t.closest('tr').children[1].textContent, pw: r.oneTimePassword }; renderUsers(); }
+      else if (a === 'deactivate') { const card = $('deact-card'); card.hidden = false; card.querySelector('[name=id]').value = t.dataset.id; card.scrollIntoView(); }
       else if (a === 'read') { await api('/api/followup/alerts/' + t.dataset.id + '/read', {}); renderMyWork(); }
     } catch (x) { toast(x.message, true); }
   });
@@ -138,7 +141,7 @@
     try { await api('/api/followup/' + current.v.open.id + '/tick', body); renderFollowup(current.imei); } catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; }
   });
   document.addEventListener('submit', async e => {
-    const f = e.target; if (!['claim-form', 'assign-form', 'entry-form', 'close-form', 'leave-form', 'escalate-form', 'outside-form'].includes(f.id) && !f.dataset.answer) return;
+    const f = e.target; if (!['claim-form', 'assign-form', 'entry-form', 'close-form', 'leave-form', 'escalate-form', 'outside-form', 'user-form', 'deact-form', 'handover-form'].includes(f.id) && !f.dataset.answer) return;
     e.preventDefault(); const d = Object.fromEntries(new FormData(f).entries());
     const blank = v => (v === '' || v === undefined) ? null : v;
     try {
@@ -148,6 +151,9 @@
       else if (f.dataset.answer) { await api('/api/followup/escalations/' + f.dataset.answer + '/answer', { result: d.result }); toast('Answer sent.'); renderMyWork(); }
       else if (f.id === 'escalate-form') { await api('/api/followup/escalate', { imei: current.imei, toUserId: +d.to, cause: d.cause, message: d.message }); toast('Sent.'); f.reset(); }
       else if (f.id === 'outside-form') { await api('/api/followup/' + current.v.open.id + '/outside', { who: d.who, answer: d.answer }); toast('Recorded.'); renderFollowup(current.imei); }
+      else if (f.id === 'user-form') { const r = await api('/api/users', { username: d.username, displayName: d.displayName, role: d.role }); shown = { name: d.displayName, pw: r.oneTimePassword }; renderUsers(); }
+      else if (f.id === 'deact-form') { if (!confirm('Deactivate this person now? They are signed out at once.')) return; await api('/api/users/' + d.id + '/deactivate', { moveTo: d.moveTo ? +d.moveTo : null }); toast('Deactivated.'); renderUsers(); }
+      else if (f.id === 'handover-form') { await api('/api/followup/handover', { imei: current.imei, toUserId: +d.to, reason: d.reason }); toast('Handed over.'); setView('mywork'); }
       else if (f.id === 'leave-form') {
         const at = d.mins === 'custom' ? new Date(d.at) : new Date(Date.now() + (+d.mins) * 60000);
         if (isNaN(at)) throw Error('Choose the time to be reminded.');
@@ -181,6 +187,25 @@
       (privileged() ? '<div class="card"><div class="card-head"><h2>Nobody holds yet</h2></div><div class="card-body">' + pool + '<p class="sub">' + t.openEscalations + ' open request' + (t.openEscalations === 1 ? '' : 's') + ' for help.</p></div></div>' : '');
   }
 
+  // ---------- Users (admin, on the monitoring PC only) ----------
+  let shown = null; // a one-time password is shown once, then gone
+  async function renderUsers() {
+    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const list = await api('/api/users');
+    const rows = list.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td><td>' + esc(u.role) + '</td><td>' + (u.active ? 'active' : 'deactivated') + (u.mustChange ? ' · must choose a password' : '') + '</td><td>' +
+      (u.active ? '<button class="button secondary" data-fu="reset" data-id="' + u.id + '">New one-time password</button> <button class="button danger" data-fu="deactivate" data-id="' + u.id + '">Deactivate…</button>' : '') + '</td></tr>').join('');
+    const people = list.filter(u => u.active);
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Users</h1><p class="sub">Each person signs in with their own account.</p></div></div>' +
+      (shown ? '<div class="card alert-card"><div class="card-head"><h2>One-time password for ' + esc(shown.name) + '</h2></div><div class="card-body"><p><code>' + esc(shown.pw) + '</code></p><p class="sub">Shown once. Give it to them privately; they choose their own at first sign-in.</p></div></div>' : '') +
+      '<div class="card"><div class="card-head"><h2>Add a person</h2></div><div class="card-body"><form id="user-form" class="inline-form"><label>User name <input name="username" required></label> <label>Name shown <input name="displayName" required></label> ' +
+      '<label>Role <select name="role"><option>Support</option><option>Lead</option><option>Admin</option></select></label> <button class="button" type="submit">Create</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>People</h2></div><div class="table-wrap"><table><thead><tr><th>User name</th><th>Name</th><th>Role</th><th>State</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      '<div class="card" id="deact-card" hidden><div class="card-head"><h2>Deactivate</h2></div><div class="card-body"><form id="deact-form" class="inline-form"><input type="hidden" name="id"><label>Move their open devices to <select name="moveTo"><option value="">Back to the pool</option>' +
+      people.map(p => '<option value="' + p.id + '">' + esc(p.displayName) + '</option>').join('') + '</select></label> <button class="button danger" type="submit">Deactivate</button></form></div></div>';
+    shown = null;
+  }
+
+  window.renderUsers = renderUsers;
   window.renderTeam = renderTeam;
   window.renderMyWork = renderMyWork;
   window.renderFollowup = () => renderFollowup();

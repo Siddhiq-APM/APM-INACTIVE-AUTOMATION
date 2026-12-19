@@ -69,6 +69,12 @@ static class EscalationTests
         T.True(svc.Entries(f.Id).Any(e => e.Entry.Remarks!.Contains("SIM vendor") && e.Entry.Remarks.Contains("renewed")), "outside_answer_recorded");
         var notOwner = false; try { esc.RecordOutside(other, f.Id, "x", "y", T0); } catch (ForbiddenException) { notOwner = true; }
         T.True(notOwner, "only the owner (or a lead or admin) records it");
+        // after a hand-over the new holder can ask for help, the old one no longer can
+        assign.HandOver(a, D, other.UserId, "end of shift", T0.AddMinutes(15));
+        T.True(esc.Raise(other, D, tech.UserId, "other", "taking over", T0.AddMinutes(16)) > 0, "the new holder can escalate");
+        var oldOwner = false; try { esc.Raise(a, D, tech.UserId, "other", "no longer mine", T0.AddMinutes(17)); } catch (ForbiddenException) { oldOwner = true; }
+        T.True(oldOwner, "the previous holder cannot");
+
         SqliteConnection.ClearAllPools();
     }
 }

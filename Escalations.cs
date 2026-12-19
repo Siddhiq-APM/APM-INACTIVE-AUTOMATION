@@ -18,7 +18,7 @@ public sealed class EscalationService(FollowupDb db, AlertService alerts, Follow
         if (string.IsNullOrWhiteSpace(message) || message.Length > 1000) throw new ClaimRefused("Write what you need (up to 1000 characters).");
         if (users.Get(toUserId) is not { Active: true } to) throw new ClaimRefused("That person cannot be given work.");
         if (followups.Get(imei).Open is not { } f) throw new ClaimRefused("Open this device's follow-up first.");
-        if (f.AssigneeId != by.UserId && by.Role is not (Role.Lead or Role.Admin)) throw new ForbiddenException("This device is with someone else.");
+        if (followups.Holder(imei) != by.UserId && by.Role is not (Role.Lead or Role.Admin)) throw new ForbiddenException("This device is with someone else.");
         using var c = db.Open(); using var q = c.CreateCommand();
         q.CommandText = "INSERT INTO escalations(imei, followup_id, raised_by, to_user_id, cause, message, created_at) VALUES($i, $f, $by, $to, $c, $m, $t) RETURNING id";
         q.Parameters.AddWithValue("$i", imei); q.Parameters.AddWithValue("$f", f.Id); q.Parameters.AddWithValue("$by", by.UserId); q.Parameters.AddWithValue("$to", toUserId);

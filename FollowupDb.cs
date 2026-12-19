@@ -75,10 +75,12 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         """,
     ];
 
+    bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database
+
     public SqliteConnection Open()
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-        var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path }.ToString());
+        var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path, Mode = ready ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadWriteCreate }.ToString());
         try
         {
             c.Open();
@@ -108,6 +110,9 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
 
     public void Migrate()
     {
+        var backups = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "backups");
+        if (!File.Exists(Path) && Directory.Exists(backups) && Directory.GetFiles(backups, "followup-*.db").Length > 0)
+            throw new SqliteException("followup.db is missing but backup copies exist in data\\backups: nothing was created, restore the newest copy (stop the app first)", 14);
         using var c = Open();
         using var v = c.CreateCommand(); v.CommandText = "PRAGMA user_version";
         var have = Convert.ToInt32(v.ExecuteScalar(), CultureInfo.InvariantCulture);
@@ -118,6 +123,7 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
             using var u = c.CreateCommand(); u.Transaction = tx; u.CommandText = $"PRAGMA user_version = {i + 1}"; u.ExecuteNonQuery();
             tx.Commit();
         }
+        ready = true;
     }
 
     public string Setting(string key, string fallback)

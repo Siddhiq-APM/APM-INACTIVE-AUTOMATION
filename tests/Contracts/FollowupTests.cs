@@ -141,6 +141,31 @@ static class FollowupTests
         svc.OnCategoryChange(Imei(2), T0.AddDays(5));
         T.Equal(count, alerts.For(a.UserId, false).Count(x => x.Subject.Contains("now A1")), "no second alert for the same change");
 
+        // review fixes: a lead who works someone else's device takes it over; a failed open changes nothing; a missing database is not recreated
+        var sidU = U("sue", Role.Support);
+        var theirs = assign.Claim(sidU, "B4", 1, T0.AddDays(6)).Imeis[0];
+        var theirF = svc.Open(sidU, theirs, T0.AddDays(6));
+        var refusedOpen = false; try { svc.Open(lead, theirs, T0.AddDays(6)); } catch (ClaimRefused) { refusedOpen = true; }
+        T.True(refusedOpen, "the lead still has an unfinished device, so opening another is refused");
+        T.Equal(sidU.UserId, assign.OpenFor(theirs)!.AssigneeId, "and the refused open did not move the device");
+        // free the lead's own unfinished work first
+        svc.Leave(lead, svc.Get(Imei(0)).Open!.Id, "other work", T0.AddDays(6).AddMinutes(30), T0.AddDays(6));
+        svc.Tick(lead, theirF.Id, "B4.1", true, null, null, T0.AddDays(6).AddMinutes(1));
+        T.Equal(lead.UserId, assign.OpenFor(theirs)!.AssigneeId, "lead_ticks_take_over: working a device takes it over");
+        T.True(alerts.For(sidU.UserId, true).Any(x => x.Subject.Contains("took over") && x.Imei == theirs), "and the owner is told");
+        var gone = Path.Combine(dir + "-gone"); Directory.CreateDirectory(Path.Combine(gone, "backups")); File.WriteAllText(Path.Combine(gone, "backups", "followup-2026-12-20.db"), "x");
+        var db2 = new FollowupDb(Options.Create(new MonitorOptions { DataDirectory = gone }), new TestEnv(gone));
+        T.False(db2.TryMigrate(), "missing_db_with_backups_is_a_problem");
+        T.False(File.Exists(Path.Combine(gone, "followup.db")), "and no empty database is created");
+        T.True(db2.Problem!.Contains("backup"), "the message mentions the backups");
+        var fresh = Path.Combine(dir + "-fresh"); var db3 = new FollowupDb(Options.Create(new MonitorOptions { DataDirectory = fresh }), new TestEnv(fresh));
+        T.True(db3.TryMigrate(), "a first start with no backups creates the database");
+        SqliteConnection.ClearAllPools();
+        File.Delete(Path.Combine(fresh, "followup.db")); foreach (var x in Directory.GetFiles(fresh, "followup.db*")) File.Delete(x);
+        SqliteConnection.ClearAllPools();
+        var recreated = false; try { db3.Open().Dispose(); recreated = File.Exists(Path.Combine(fresh, "followup.db")); } catch (SqliteException) { }
+        T.False(recreated, "a database deleted while running is not silently recreated");
+
         // reading is for everyone
         T.NotNull(svc.Get(Imei(2)).Open, "get needs no ownership");
         SqliteConnection.ClearAllPools();
