@@ -172,6 +172,22 @@ static class MonitorTests
             T.Equal(1, runner.Searched.Count, "one search");
         }
 
+        // size: a first suspicion is not saved at once, a transition is (12,289 devices cannot be rewritten for every check)
+        {
+            await using var store = await Store(Temp(), true);
+            var q = new TnQueue();
+            var m = Make(store, q, new FakeApm(() => new(true, 200, null, null, [])));
+            await m.OnReadingAsync(Tn(Status.Active, now.AddMinutes(-1), 0), default);
+            var saves = store.Saves;
+            await m.OnReadingAsync(Tn(Status.Inactive, now.AddHours(-3), 0), default); // suspected, confirm requested
+            T.True(store.Read().Status[Imei].Tn.Suspected, "suspected");
+            T.True(q.Pending().Contains((Imei, TnPriority.Confirm)), "the confirmation is requested");
+            T.Equal(saves, store.Saves, "a first suspicion does not save at once");
+            await m.OnReadingAsync(Tn(Status.Inactive, now.AddHours(-3), 1), default); // confirmed by another worker
+            T.Equal(Status.Inactive, store.Read().Status[Imei].Tn.Confirmed, "transition");
+            T.True(store.Saves > saves, "a transition saves at once");
+        }
+
         // a non-confirm popup on a trusted worker is reported without a canary
         await using (var store = await Store(Temp(), true))
         {
@@ -335,6 +351,8 @@ static class MonitorTests
             T.Equal(0, (await new JournalStore(store).ReadEventsAsync(today, today, default)).Count, "no event before confirm");
 
             // a restart while suspected requeues the confirm and writes no event (Review Focus 3)
+            // (a clean shutdown saves the state; a crash inside the 15 s save window loses the suspicion, which a later check makes again)
+            await store.FlushAsync(default);
             await using (var again = await Store(dir, false))
             {
                 var q2 = new TnQueue();

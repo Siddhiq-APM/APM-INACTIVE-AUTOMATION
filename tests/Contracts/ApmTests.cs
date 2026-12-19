@@ -38,5 +38,14 @@ static class ApmTests
         T.Equal("a,b,c", string.Join(",", ApmSchedule.Due(imeis, none2, now.AddSeconds(151), now, iv)), "due at 151s");
         var lc = new Dictionary<string, DateTimeOffset?> { ["a"] = now.AddSeconds(151 - 299) };
         T.False(ApmSchedule.Due(imeis, lc, now.AddSeconds(151), now, iv).Contains("a"), "not due");
+        // new devices first, and never more than a bound a tick
+        var many = Enumerable.Range(0, 1000).Select(i => "d" + i).ToArray();
+        var later = now.AddSeconds(400);
+        T.Equal(400, ApmSchedule.Due(many, none2, later, now, iv).Count, "at most 400 a tick");
+        var due = ApmSchedule.Due(many, none2, later, now, iv, new HashSet<string> { "d900", "d950" });
+        T.Equal("d900,d950", string.Join(",", due.Take(2)), "the first set goes to the front");
+        T.Equal(400, due.Count, "and the bound still holds");
+        T.Equal(3, ApmSchedule.Due(imeis, none2, now.AddSeconds(151), now, iv, null, 3).Count, "a smaller bound");
+        T.Equal("d950", ApmSchedule.Due(many, new Dictionary<string, DateTimeOffset?>(), later, now, iv, new HashSet<string> { "d950", "x-not-a-device" })[0], "a first IMEI that is not due is not invented");
     }
 }

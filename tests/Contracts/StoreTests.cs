@@ -8,7 +8,7 @@ static class StoreTests
         var dir = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".artifacts", "store-" + Guid.NewGuid().ToString("N"));
         return Path.GetFullPath(dir);
     }
-    static StateStore Make(string dir) => new(Options.Create(new MonitorOptions { DataDirectory = dir }), new TestEnv(dir));
+    static StateStore Make(string dir) => new(Options.Create(new MonitorOptions { DataDirectory = dir }), new TestEnv(dir)) { SaveDelayMs = 2000 };
     static MonitorEvent Ev(string id, DateTimeOffset confirmed) => new(id, "861329084271502", "V", Server.Tn, Status.Inactive,
         confirmed.AddHours(-3), "tn", confirmed.AddMinutes(-2), confirmed, null, null, "No data", [], "");
 
@@ -68,6 +68,31 @@ static class StoreTests
             }
             var onDisk = System.Text.Json.JsonSerializer.Deserialize<AppState>(File.ReadAllText(Path.Combine(dir2, "state.json")), StateStore.Json)!;
             T.True(onDisk.Settings.GsmWeakBelow > 1, "debounce fires during continuous updates");
+        }
+
+        // 12,289 devices: a routine update must not rewrite the state file every few seconds; a flush still saves at once
+        {
+            T.Equal(15000, new StateStore(Options.Create(new MonitorOptions { DataDirectory = dir2 }), new TestEnv(dir2)).SaveDelayMs, "routine saves wait 15 s");
+            var dirBig = Temp();
+            await using var big = Make(dirBig);
+            big.SaveDelayMs = 1000;
+            await big.InitializeAsync(default);
+            await big.UpdateAsync(s =>
+            {
+                for (var i = 0; i < 12289; i++) { var imei = (860000000000000 + i).ToString(); s.Devices.Add(new Device(imei, "V" + i, default)); s.Status[imei] = DeviceState.New(imei); }
+                return 0;
+            }, true, default);
+            var saved = big.Saves;
+            var until = DateTime.UtcNow.AddSeconds(3.5);
+            var k = 0;
+            while (DateTime.UtcNow < until) { var n = ++k; await big.UpdateAsync(s => { s.Settings = s.Settings with { GsmWeakBelow = n % 30 + 1 }; return 0; }, false, default); await Task.Delay(20); }
+            await Task.Delay(1200);
+            T.True(big.Saves - saved is >= 1 and <= 4, "3.5 s of routine updates saved " + (big.Saves - saved) + " times with a 1 s delay");
+            await big.UpdateAsync(s => { s.Running = true; return 0; }, true, default);
+            T.Equal(saved + (big.Saves - saved), big.Saves, "counted");
+            var after = big.Saves;
+            await big.UpdateAsync(s => { s.Running = false; return 0; }, true, default);
+            T.Equal(after + 1, big.Saves, "a flush saves at once");
         }
 
         // a failed save must stay dirty and be retried

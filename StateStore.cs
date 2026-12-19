@@ -15,6 +15,10 @@ public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnviron
     private AppState state = new();
     private volatile bool dirty, disposed;
     private bool armed;
+    /// <summary>Routine updates are saved at most this often: 12,289 devices make a large file (events are saved at once).</summary>
+    public int SaveDelayMs { get; set; } = 15000;
+    /// <summary>How many times the state file was written.</summary>
+    public int Saves { get; private set; }
     private Timer? timer;
     public string DirectoryPath { get; } = Path.GetFullPath(options.Value.DataDirectory, environment.ContentRootPath);
     private string FilePath => Path.Combine(DirectoryPath, "state.json");
@@ -60,7 +64,7 @@ public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnviron
         if (armed || disposed) return;
         armed = true;
         timer ??= new Timer(_ => _ = TimerFlushAsync(), null, Timeout.Infinite, Timeout.Infinite);
-        timer.Change(2000, Timeout.Infinite);
+        timer.Change(SaveDelayMs, Timeout.Infinite);
     }
 
     public async Task FlushAsync(CancellationToken ct)
@@ -100,6 +104,7 @@ public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnviron
             await file.FlushAsync(ct);
         }
         File.Move(temporary, FilePath, true);
+        Saves++;
         dirty = false; // only after a successful save, so failures are retried
     }
 

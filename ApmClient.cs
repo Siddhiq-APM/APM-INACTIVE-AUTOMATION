@@ -152,17 +152,18 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
 
 public static class ApmSchedule
 {
+    /// <summary>The devices due now: those in <paramref name="first"/> (new ones) in front, then the longest unchecked, at most
+    /// <paramref name="max"/>, so a round of 12,289 devices is a steady stream and not one enormous tick.</summary>
     public static IReadOnlyList<string> Due(IReadOnlyList<string> imeis, IReadOnlyDictionary<string, DateTimeOffset?> lastChecked,
-        DateTimeOffset now, DateTimeOffset startedAt, TimeSpan interval)
+        DateTimeOffset now, DateTimeOffset startedAt, TimeSpan interval, IReadOnlySet<string>? first = null, int max = 400)
     {
-        var due = new List<string>();
+        var due = new List<(string Imei, DateTimeOffset Since, int Index)>();
         for (var i = 0; i < imeis.Count; i++)
         {
-            var at = lastChecked.TryGetValue(imeis[i], out var last) && last is not null
-                ? last.Value + interval
-                : startedAt + interval * i / imeis.Count;
-            if (at <= now) due.Add(imeis[i]);
+            var seen = lastChecked.TryGetValue(imeis[i], out var last) && last is not null;
+            var at = seen ? last!.Value + interval : startedAt + interval * i / imeis.Count;
+            if (at <= now) due.Add((imeis[i], seen ? last!.Value : DateTimeOffset.MinValue, i));
         }
-        return due;
+        return [.. due.OrderBy(d => first?.Contains(d.Imei) == true ? 0 : 1).ThenBy(d => d.Since).ThenBy(d => d.Index).Take(max).Select(d => d.Imei)];
     }
 }

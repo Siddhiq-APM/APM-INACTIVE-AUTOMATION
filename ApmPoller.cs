@@ -34,7 +34,8 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
                 var imeis = state.Devices.Select(d => d.Imei).ToList();
                 foreach (var gone in logsReadFor.Keys.Except(imeis)) logsReadFor.TryRemove(gone, out _); // removed devices start afresh if added again
                 var last = imeis.ToDictionary(i => i, i => state.Status.TryGetValue(i, out var s) ? s.Apm.LastCheckedAt : null);
-                var due = ApmSchedule.Due(imeis, last, now, startedAt.Value, TimeSpan.FromSeconds(state.Settings.ApmIntervalSeconds));
+                var due = ApmSchedule.Due(imeis, last, now, startedAt.Value, TimeSpan.FromSeconds(state.Settings.ApmIntervalSeconds),
+                    imeis.Where(i => last[i] is null).ToHashSet()); // a device never checked goes first
                 await Parallel.ForEachAsync(due.Where(i => !askAlone.ContainsKey(i)).Chunk(BatchSize).Concat(due.Where(askAlone.ContainsKey).Chunk(1)).ToList(), new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
                     (imeis, c) => new ValueTask(Poll(imeis, state.Settings, c)));
             }

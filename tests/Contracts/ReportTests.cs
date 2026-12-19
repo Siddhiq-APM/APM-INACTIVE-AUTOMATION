@@ -26,6 +26,32 @@ static class ReportTests
 
     static async Task RunAsync()
     {
+        // size: the summary of 12,289 devices over 7 days builds within 60 s
+        {
+            var s = new AppState();
+            var many = new List<MonitorEvent>();
+            for (var i = 0; i < 12289; i++)
+            {
+                var imei = (860000000000000 + i).ToString();
+                s.Devices.Add(new Device(imei, "TN00XX" + i, default, "CH" + i, "RTO, Test", "Goods Carrier", "VAHAN Uploaded", "TEST DEALER"));
+                var on = i % 3 == 0 ? Status.Inactive : Status.Active;
+                s.Status[imei] = DeviceState.New(imei) with { Tn = ServerState.New() with { Confirmed = on, Since = At(15, 8, 0), LastDataAt = At(15, 7, 0) }, Apm = ServerState.New() with { Confirmed = Status.Active } };
+                if (i % 4 == 0) { many.Add(Ev("a" + i, imei, Server.Tn, Status.Inactive, At(10 + i % 7, 9, i % 60))); many.Add(Ev("b" + i, imei, Server.Tn, Status.Active, At(10 + i % 7, 12, i % 60))); }
+            }
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var data = Reports.SummaryData(many, many, s, new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 16), new DateOnly(2026, 12, 16), now: At(16, 20, 0));
+            clock.Stop();
+            Console.WriteLine($"     12,289 devices, {many.Count} events over 7 days: summary built in {clock.Elapsed.TotalSeconds:0.0} s");
+            T.True(clock.Elapsed < TimeSpan.FromSeconds(60), "the summary of 12,289 devices builds within 60 s");
+            T.True(data.Sheets.Any(x => x.Name == "Devices" && x.Rows.Count > 12000), "every device has its row");
+            // the styled workbook (Python + charts) must finish inside its 120 s limit with this many devices
+            var root = AppContext.BaseDirectory; while (root is not null && !File.Exists(Path.Combine(root, "ApmIa.csproj"))) root = Path.GetDirectoryName(root);
+            clock.Restart();
+            var xlsx = await Reports.RenderAsync(data, "python", root!, default);
+            Console.WriteLine($"     styled workbook for 12,289 devices: {clock.Elapsed.TotalSeconds:0.0} s, {xlsx.Length / 1048576.0:0.0} MB");
+            using (var z = new ZipArchive(new MemoryStream(xlsx))) T.True(z.Entries.Any(e => e.FullName.StartsWith("xl/charts/")) , "the styled report has its charts, so it did not fall back to the plain one");
+        }
+
         // Xlsx: both sheets named, formula text stays inline text.
         var x = Xlsx.Build([("A", [new[] { "h" }, new[] { "=HYPERLINK(\"x\")" }]), ("B", [new[] { "a&b" }])]);
         using (var zip = new ZipArchive(new MemoryStream(x)))
