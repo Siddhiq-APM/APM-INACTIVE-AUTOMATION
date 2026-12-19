@@ -12,6 +12,14 @@ without use. There are no default accounts or passwords. If no one can sign in, 
 locked: monitoring is not affected, and the newest copy is in the "data\backups" folder (one copy a day, 14 kept).
 Remote sign-in works only through a relay with a certificate (a wss:// address); see the relay notes.
 
+FOLLOW-UP (version 2.2 and later)
+"My work" in the left menu: take a number of devices from a category (only devices nobody holds), or - for a team lead
+or admin - give some to a person. Open a device to see its follow-up: "Check now" reads APM and TN right away and shows
+the category today; tick the checklist steps (the percentage follows), write notes, and close it. "Solved - Device Live"
+is accepted only after a check from the last 10 minutes shows TN and APM both live. A next follow-up date keeps the
+device with you, out of the pool, until that day. The app never sends SMS or commands: steps marked "done in APM DIMS"
+are ticked by hand after you do them there.
+
 FIRST RUN ON A NEW COMPUTER
 1. Windows may show "Windows protected your PC" when setup starts: the setup file is not code-signed.
    Click "More info", then "Run anyway".

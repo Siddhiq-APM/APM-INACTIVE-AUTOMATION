@@ -1,0 +1,137 @@
+// My work and Follow-up pages. Uses the dashboard's helpers (api, esc, toast, $, setView) and talks only to /api/followup/*.
+// The server decides who may do what; this page only hides what a person cannot use.
+(() => {
+  const TNPOLL = 1500;
+  let codes = null, current = null, checkRun = 0;
+  const role = () => (window.ME && window.ME.role) || 'Support';
+  const privileged = () => role() === 'Admin' || role() === 'Lead';
+  const when = x => x ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(x)) : '';
+  const opts = (items, value, blank) => (blank ? '<option value="">' + esc(blank) + '</option>' : '') +
+    items.map(i => { const v = typeof i === 'string' ? i : i.code, t = typeof i === 'string' ? i : i.code + ' · ' + i.title; return '<option value="' + esc(v) + '"' + (v === value ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('');
+  const load = async () => { codes = codes || await api('/api/followup/codes'); return codes; };
+  const chip = c => '<span class="hpill idle">' + esc(c) + '</span>';
+  const mark = s => s === 'Active' ? '<span class="hpill ok">Live</span>' : s === 'Inactive' ? '<span class="hpill bad">Not live</span>' : '<span class="hpill warn">Unknown</span>';
+
+  // ---------- My work ----------
+  async function renderMyWork() {
+    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const c = await load();
+    const [mine, pool, alerts, people] = await Promise.all([api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : []]);
+    const freeOf = k => (pool.find(p => p.code === k) || {}).free || 0;
+    const now = Date.now();
+    const rows = mine.map(m => {
+      const held = m.holdUntil && new Date(m.holdUntil).getTime() > now;
+      return '<tr><td>' + esc(m.imei) + '</td><td>' + chip(m.category) + '</td><td>' + esc(when(m.since)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
+        '<td><button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
+    }).join('');
+    const al = alerts.map(a => '<li><b>' + esc(a.subject) + '</b> <span class="sub">' + esc(when(a.at)) + '</span> ' +
+      (a.imei ? '<button class="button secondary" data-fu="show" data-imei="' + esc(a.imei) + '">View</button> ' : '') + '<button class="button secondary" data-fu="read" data-id="' + a.id + '">Dismiss</button></li>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>My work</h1><p class="sub">' + mine.length + ' device' + (mine.length === 1 ? '' : 's') + ' with you.</p></div></div>' +
+      (alerts.length ? '<div class="card alert-card"><div class="card-head"><h2>Alerts</h2></div><div class="card-body"><ul class="plain">' + al + '</ul></div></div>' : '') +
+      '<div class="card"><div class="card-head"><h2>Take devices</h2></div><div class="card-body"><form id="claim-form" class="inline-form">' +
+      '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '">' + esc(k.code + ' · ' + k.title + ' (' + freeOf(k.code) + ' free)') + '</option>').join('') + '</select></label> ' +
+      '<label>How many <input name="count" type="number" min="1" max="500" value="50" required></label> ' +
+      '<button class="button" type="submit">Take</button> <span class="sub">Only devices nobody holds can be taken.</span></form>' +
+      (privileged() ? '<form id="assign-form" class="inline-form"><label>Give to <select name="assignee">' + people.map(p => '<option value="' + p.id + '">' + esc(p.name + ' (' + p.role + ')') + '</option>').join('') + '</select></label> ' +
+        '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '">' + esc(k.code) + '</option>').join('') + '</select></label> ' +
+        '<label>How many <input name="count" type="number" min="1" max="500" value="50" required></label> <button class="button secondary" type="submit">Assign</button></form>' : '') + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>My devices</h2></div><div class="table-wrap"><table><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th></th><th></th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="5" class="sub">Nothing yet. Take devices above.</td></tr>') + '</tbody></table></div></div>';
+  }
+
+  // ---------- Follow-up ----------
+  async function renderFollowup(imei) {
+    imei = imei || (current && current.imei); if (!imei) return setView('mywork');
+    checkRun++;
+    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
+    current = { imei, v };
+    const o = v.open;
+    const head = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + '</p></div>' +
+      '<div><button class="button secondary" data-fu="back">← My work</button></div></div>';
+    if (!o) {
+      box.innerHTML = head + '<div class="card"><div class="card-body"><button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">The device must be with you (or you are a lead or admin).</span></div></div>' + historyCard(v.history);
+      return;
+    }
+    const groups = {}; v.steps.forEach(s => (groups[s.category] = groups[s.category] || []).push(s));
+    const steps = Object.entries(groups).map(([cat, list]) => '<h3>' + esc(cat) + '</h3><ul class="plain steps">' + list.map(s => {
+      const who = s.done ? '<span class="sub"> · ' + esc(s.byName || '') + ' ' + esc(when(s.at)) + '</span>' : '';
+      if (s.kind === 'choice') return '<li><label>' + esc(s.text) + ' <select data-fu-choice="' + esc(s.code) + '">' + opts((s.choices || '').split('|'), s.choice, 'Choose…') + '</select></label>' + who + '</li>';
+      return '<li><label><input type="checkbox" data-fu-step="' + esc(s.code) + '"' + (s.done ? ' checked' : '') + '> ' + esc(s.text) + (s.optional ? ' <span class="sub">(optional)</span>' : '') + '</label>' + who + '</li>';
+    }).join('') + '</ul>').join('');
+    const entries = v.entries.map(e => '<tr><td>' + esc(when(e.at)) + '</td><td>' + esc(e.by) + '</td><td>' + esc([e.callOutcome, e.customerSaid].filter(Boolean).join(' / ')) + '</td><td>' + esc([e.deviceStatus, e.pendingStatus, e.finalStatus].filter(Boolean).join(' · ')) + '</td><td>' + esc(e.remarks || '') + '</td><td>' + esc(e.nextFollowup || '') + '</td></tr>').join('');
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    box.innerHTML = head +
+      '<div class="card"><div class="card-head"><h2>Check now</h2></div><div class="card-body"><button class="button" data-fu="check" data-imei="' + esc(imei) + '">Check now</button> <span id="check-note" class="sub">Reads APM and TN right now and shows the category the device is in today.</span><div id="check-result"></div></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Checklist <span class="hpill ok" id="fu-percent">' + v.percent + '%</span></h2></div><div class="card-body">' +
+      '<div class="meter"><div class="meter-fill" id="fu-meter" data-w="' + v.percent + '"></div></div>' + steps + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>Add a note</h2></div><div class="card-body"><form id="entry-form" class="grid-form">' +
+      '<label>Call outcome <select name="callOutcome">' + opts(c.callOutcomes, '', '—') + '</select></label>' +
+      '<label>Customer said <select name="customerSaid">' + opts(c.customerSaid, '', '—') + '</select></label>' +
+      '<label>Device status <select name="deviceStatus">' + opts(c.deviceStatus, '', '—') + '</select></label>' +
+      '<label>Pending status <select name="pendingStatus">' + opts(c.pendingStatus, '', '—') + '</select></label>' +
+      '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label>' +
+      '<label class="wide">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>' +
+      '<button class="button" type="submit">Save note</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Close this follow-up</h2></div><div class="card-body"><form id="close-form" class="inline-form">' +
+      '<label>Final status <select name="finalStatus" required>' + opts(c.finalStatus, '', 'Choose…') + '</select></label> ' +
+      '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label> ' +
+      '<button class="button" type="submit">Close</button></form><p class="sub">With a next date the device stays with you until that day. “Solved – Device Live” needs a check from the last 10 minutes showing TN and APM both live.</p></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Notes so far</h2></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Call</th><th>Status</th><th>Remarks</th><th>Next</th></tr></thead><tbody>' +
+      (entries || '<tr><td colspan="6" class="sub">No notes yet.</td></tr>') + '</tbody></table></div></div>' + historyCard(v.history);
+    const fill = $('fu-meter'); if (fill) fill.style.width = fill.dataset.w + '%';
+  }
+  const historyCard = h => '<div class="card"><div class="card-head"><h2>Earlier follow-ups</h2></div><div class="card-body">' + (h.length ?
+    '<ul class="plain">' + h.map(x => '<li>' + esc(when(x.openedAt)) + ' → ' + esc(when(x.closedAt)) + ' · ' + chip(x.category) + ' · ' + esc(x.finalStatus || '') + '</li>').join('') + '</ul>' : '<p class="sub">None.</p>') + '</div></div>';
+
+  async function runCheck(imei) {
+    const run = ++checkRun, note = $('check-note'), out = $('check-result');
+    const r = await api('/api/followup/' + encodeURIComponent(imei) + '/check', {});
+    for (;;) {
+      await new Promise(res => setTimeout(res, TNPOLL));
+      if (run !== checkRun) return;
+      const p = await api('/api/followup/check/' + r.checkId);
+      if (p.result) {
+        const x = p.result;
+        note.textContent = 'Checked ' + when(x.at) + '.';
+        out.innerHTML = '<p>TN ' + mark(x.tn) + ' &nbsp; APM ' + mark(x.apm) + (x.tnState === 'failed' ? ' <span class="sub">(TN did not answer; not treated as not live)</span>' : '') + '</p>' +
+          '<p>Category before: ' + (x.categoriesBefore.map(chip).join(' ') || 'none') + ' → now: ' + (x.categoriesNow.map(chip).join(' ') || 'none') + '</p>' +
+          (x.changed ? '<p class="hpill warn">The main category changed (' + esc(x.mainBefore || 'none') + ' → ' + esc(x.mainNow || 'none') + ').</p>' : '');
+        return;
+      }
+      if (p.error) { note.textContent = 'The check failed (' + p.error + '). Try again.'; return; }
+      note.textContent = p.stage === 'starting' ? 'Starting…' : 'Checking ' + p.stage + '…';
+    }
+  }
+
+  document.addEventListener('click', async e => {
+    const t = e.target.closest('[data-fu]'); if (!t) return;
+    const a = t.dataset.fu, imei = t.dataset.imei;
+    try {
+      if (a === 'open' || a === 'show') { if (a === 'open') await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); current = { imei }; setView('followup'); }
+      else if (a === 'back') setView('mywork');
+      else if (a === 'start') { await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); renderFollowup(imei); }
+      else if (a === 'check') { t.disabled = true; try { await runCheck(imei); } finally { t.disabled = false; } }
+      else if (a === 'read') { await api('/api/followup/alerts/' + t.dataset.id + '/read', {}); renderMyWork(); }
+    } catch (x) { toast(x.message, true); }
+  });
+  document.addEventListener('change', async e => {
+    const step = e.target.dataset && (e.target.dataset.fuStep || e.target.dataset.fuChoice); if (!step || !current || !current.v.open) return;
+    const choice = e.target.dataset.fuChoice, body = choice ? { step, done: !!e.target.value, choice: e.target.value || null } : { step, done: e.target.checked };
+    try { await api('/api/followup/' + current.v.open.id + '/tick', body); renderFollowup(current.imei); } catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; }
+  });
+  document.addEventListener('submit', async e => {
+    const f = e.target; if (!['claim-form', 'assign-form', 'entry-form', 'close-form'].includes(f.id)) return;
+    e.preventDefault(); const d = Object.fromEntries(new FormData(f).entries());
+    const blank = v => (v === '' || v === undefined) ? null : v;
+    try {
+      if (f.id === 'claim-form') { const r = await api('/api/followup/claim', { category: d.category, count: +d.count }); toast('Took ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
+      else if (f.id === 'assign-form') { const r = await api('/api/followup/assign', { assigneeId: +d.assignee, category: d.category, count: +d.count }); toast('Assigned ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
+      else if (f.id === 'entry-form') { await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup) }); toast('Note saved.'); renderFollowup(current.imei); }
+      else { await api('/api/followup/' + current.v.open.id + '/close', { finalStatus: d.finalStatus, nextFollowup: blank(d.nextFollowup) }); toast('Follow-up closed.'); renderFollowup(current.imei); }
+    } catch (x) { toast(x.message, true); }
+  });
+
+  window.renderMyWork = renderMyWork;
+  window.renderFollowup = () => renderFollowup();
+})();

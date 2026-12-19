@@ -235,6 +235,52 @@ def scenario(data_dir, restart):
     wait_for("A/Tn/Active event", lambda: events(A, "Tn", "Active"))
     wait_for("A/Apm/Active event", lambda: events(A, "Apm", "Active"))
 
+    # follow-up end to end: a support user takes a B4 device, checks it now, works the checklist, writes a note and closes it live
+    admin_cookie = SESSION["cookie"]
+
+    def new_user(name, role):
+        SESSION["cookie"] = admin_cookie
+        made = call("/api/users", {"username": name, "displayName": name, "role": role})[1]
+        SESSION["cookie"] = None
+        call("/api/auth/login", {"username": name, "password": made["oneTimePassword"]})
+        call("/api/auth/password", {"current": made["oneTimePassword"], "next": "Smoke-" + name + "-Pass-91"}, "POST")
+        cookie = SESSION["cookie"]; SESSION["cookie"] = admin_cookie
+        return cookie
+    sup2, sup3, lead = new_user("smoke-sup2", "Support"), new_user("smoke-sup3", "Support"), new_user("smoke-lead", "Lead")
+    SESSION["cookie"] = sup2
+    wait_for("a B4 device is waiting in the pool", lambda: next((p for p in call("/api/followup/pool")[1] if p["code"] == "B4" and p["free"] >= 1), None), 240)
+    code, claim = call("/api/followup/claim", {"category": "B4", "count": 1}, "POST")
+    check("support takes one B4 device", code == 200 and claim["count"] == 1, (code, claim))
+    dev = claim["imeis"][0]
+    code, opened = call(f"/api/followup/{dev}/open", {}, "POST")
+    check("support opens its follow-up", code == 200 and opened["category"] == "B4", (code, opened))
+    SESSION["cookie"] = sup3
+    check("another support user cannot open it (403)", call(f"/api/followup/{dev}/open", {}, "POST")[0] == 403)
+    check("nor check it (403)", call(f"/api/followup/{dev}/check", {}, "POST")[0] == 403)
+    SESSION["cookie"] = sup2
+    view = call(f"/api/followup/{dev}")[1]
+    check("follow-up shows B4 steps at 0 percent", view["open"]["category"] == "B4" and view["percent"] == 0 and len(view["steps"]) >= 3, view)
+    code, refused = call(f"/api/followup/{view['open']['id']}/close", {"finalStatus": "Solved \u2013 Device Live"}, "POST")
+    check("closing as live without a fresh check is refused (400)", code == 400, (code, refused))
+    check_id = call(f"/api/followup/{dev}/check", {}, "POST")[1]["checkId"]
+    result = wait_for("fresh check finishes", lambda: call(f"/api/followup/check/{check_id}")[1].get("result"), 90)
+    check("fresh check: TN and APM both live", result["tn"] == "Active" and result["apm"] == "Active", result)
+    check("fresh check again within a minute is refused (400)", call(f"/api/followup/{dev}/check", {}, "POST")[0] == 400)
+    first = view["steps"][0]["code"]
+    check("tick a step", call(f"/api/followup/{view['open']['id']}/tick", {"step": first, "done": True}, "POST")[0] == 200)
+    view = call(f"/api/followup/{dev}")[1]
+    check("percent moves after a tick", view["percent"] > 0, view["percent"])
+    code, _ = call(f"/api/followup/{view['open']['id']}/entry", {"callOutcome": "C1", "customerSaid": "V3", "remarks": "spoke to dealer"}, "POST")
+    check("save a note", code == 200 and len(call(f"/api/followup/{dev}")[1]["entries"]) == 1, code)
+    check("an invalid code is refused (400)", call(f"/api/followup/{view['open']['id']}/entry", {"callOutcome": "C9"}, "POST")[0] == 400)
+    code, closed = call(f"/api/followup/{view['open']['id']}/close", {"finalStatus": "Solved \u2013 Device Live"}, "POST")
+    check("close as live after the fresh check", code == 200, (code, closed))
+    after = call(f"/api/followup/{dev}")[1]
+    check("history keeps the closed follow-up", after["open"] is None and len(after["history"]) == 1, after)
+    SESSION["cookie"] = lead
+    check("a team lead opens a free device", call(f"/api/followup/{dev}/open", {}, "POST")[0] == 200)
+    SESSION["cookie"] = admin_cookie
+
     restart()  # graceful exit + relaunch; start is NOT called again
     body = call("/api/status")[1]
     check("running after restart", body["running"] is True and body["counts"]["devices"] == 3, body)
