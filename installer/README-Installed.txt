@@ -72,3 +72,11 @@ If a device still has steps to do, "Leave for now" asks why and when to remind y
 choose, up to 7 days). Another device cannot be started until you do. The reminder appears in the bell at the top; if it
 is over 2 hours late your team lead and the admins are told. Next day, "Where you stopped" in My work lists what was left,
 the step you reached and why you left it, and you get one alert a day while work is left.
+
+HISTORY, HELP, RECOVERED DEVICES, TEAM (version 2.4 and later)
+Every device page lists everything done on it (who, what, when); nothing can be edited or deleted. "Ask someone for help"
+sends a request to a named person in the app; their answer is written on the device and alerts you. Help from outside the
+app (a SIM vendor) is recorded by hand. A device closed as live is watched for 7 days: if it goes offline again or gets a
+category, its owner and the team leads are alerted and the device returns to the owner's list marked Relapsed. A device
+with a next follow-up date comes back to its owner's list that day. "Team" shows each person's numbers (support sees only
+their own); leads and admins can download a report.
