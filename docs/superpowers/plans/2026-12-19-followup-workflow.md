@@ -17,7 +17,7 @@
 - Roles are `Support < Lead < Admin`. The permission table lives in one place (`Permissions`) and is default-deny: a route with no entry is refused.
 - Passwords: PBKDF2-SHA256 (`Rfc2898DeriveBytes.Pbkdf2`), random 16-byte salt per user, iteration count from current OWASP guidance stored in the hash string. Session token 32 random bytes, only its SHA-256 stored. Cookie `HttpOnly; SameSite=Strict; Path=/`, `Secure` when served over HTTPS. Idle 8 h, absolute 12 h, lockout 15 min after 5 failures.
 - No password, token or hash in any log, issue log, diagnostics ZIP, exception text or test output. Tests use invented values.
-- `audit` and `followup_entries` are append-only, enforced by SQLite triggers that `RAISE(ABORT)` on UPDATE and DELETE.
+- Every data-changing service call writes one `audit` line through `Audit.Write`; `audit` and `followup_entries` are append-only, enforced by SQLite triggers that `RAISE(ABORT)` on UPDATE and DELETE.
 - Day boundaries ("today", "yesterday", quota) use IST (`JournalStore.IstDay`).
 - Test environment only (`ASPNETCORE_ENVIRONMENT=Testing`): a seeded test admin so existing smoke tests still log in. A real build contains no default account.
 - TN only. No device commands, SMS, e-mail, owner names, addresses or phone numbers.
@@ -49,13 +49,14 @@
 - Produces: `enum Role { Support = 0, Lead = 1, Admin = 2 }`
 - Produces: `sealed class FollowupDb(IOptions<MonitorOptions>, IWebHostEnvironment)` with `SqliteConnection Open()` (WAL, `foreign_keys=ON`, busy timeout 5 s), `void Migrate()` (idempotent, `PRAGMA user_version`), property `string Path`.
 - Produces: `static class PasswordHasher { string Hash(string password); bool Verify(string password, string stored); }`
+- Produces: `sealed class Audit(FollowupDb db) { void Write(long? userId, string action, string? imei, string? detail); }` and a `settings(key, value)` table read through `FollowupDb.Setting(string key, string fallback)` (`ClaimLimit` 100, `WatchDays` 7).
 - Produces: `sealed record User(long Id, string Username, string DisplayName, Role Role, bool Active, bool MustChange)`
 - Produces: `sealed class UserService(FollowupDb db)`: `User Create(string username, string displayName, Role role, string oneTimePassword)`, `User? Authenticate(string username, string password, DateTimeOffset now)` (null on wrong password, inactive or locked), `void ChangePassword(long id, string newPassword)`, `void ResetPassword(long id, string oneTimePassword)` (sets MustChange), `void Deactivate(long id)` (also deletes the user's sessions), `bool AnyAdmin()`, `IReadOnlyList<User> List()`.
 - Produces: `sealed class SessionService(FollowupDb db)`: `string Start(long userId, DateTimeOffset now)` returns the raw token; `Session? Find(string token, DateTimeOffset now)` (slides idle expiry, enforces absolute 12 h, rejects inactive users); `void End(string token)`. `sealed record Session(long UserId, string Username, string DisplayName, Role Role, bool MustChange)`.
 
 - [ ] **Step 1: Failing tests** in `AuthTests.cs`, each with a name that states the rule: `hash_is_salted_and_verifies` (same password twice gives different strings, both verify, a wrong one fails, a malformed stored string fails without throwing); `password_never_stored_in_clear` (after `Create`, no byte of `followup.db` contains the password); `lockout_after_five_failures` (5 wrong then the right password within 15 min returns null, after 15 min returns the user); `session_idle_and_absolute_expiry` (7 h 59 m idle ok, 8 h 1 m idle gone; activity every hour still dies at 12 h); `token_stored_hashed` (raw token not in the file; `Find` with a changed character returns null); `deactivate_kills_sessions` (rule 14, Review Focus 1); `reset_forces_change`; `audit_is_append_only` (UPDATE and DELETE on `audit` throw).
 - [ ] **Step 2:** `dotnet run --project tests/Contracts -c Release`. Expected: compile errors for the missing types, then FAIL.
-- [ ] **Step 3:** Implement the types above. Schema v1: `users`, `sessions(token_hash PK, user_id, created_at, last_seen_at)`, `login_attempts(username, at, ok)`, `audit(id, at, user_id, action, imei, detail)` with the two triggers. Migrations are numbered scripts applied in order inside a transaction.
+- [ ] **Step 3:** Implement the types above. Schema v1: `users`, `sessions(token_hash PK, user_id, created_at, last_seen_at)`, `login_attempts(username, at, ok)`, `audit(id, at, user_id, action, imei, detail)` with the two triggers, `settings(key PK, value)`. Migrations are numbered scripts applied in order inside a transaction.
 - [ ] **Step 4:** Run the contract tests. Expected: ALL PASSED.
 - [ ] **Step 5:** Commit `feat: accounts database, password hashing, sessions`.
 
@@ -134,33 +135,34 @@
 ### Task 6: Main category, batches, claims, assignment
 
 **Files:**
-- Create: `Assignments.cs`
-- Modify: `Categories.cs` (add `Main`), `FollowupDb.cs` (migration 2)
+- Create: `Assignments.cs`, `Alerts.cs`
+- Modify: `Categories.cs` (add `Main`), `FollowupDb.cs` (migration 2: assignments, batches, alerts)
 - Test: `tests/Contracts/AssignmentTests.cs`
 
 **Interfaces:**
 - Produces: `static string? Categories.Main(IEnumerable<string> codes)` using the order A1, A2, B4, B1, B2, B3, B6, B5.
+- Produces: `sealed class AlertService(FollowupDb db)`: `void Raise(long toUserId, string kind, string subject, string? imei = null, DateTimeOffset? dueAt = null)`, `IReadOnlyList<Alert> For(long userId, bool unreadOnly)`, `void MarkRead(long userId, long alertId)` (only own alerts); kinds are constants in `AlertKind`; table `alerts(id, to_user_id, kind, subject, imei, created_at, due_at, read_at)`.
 - Produces: `sealed class AssignmentService(FollowupDb db, StateStore store, AlertService alerts)`:
-  `IReadOnlyList<string> Unassigned(string category, int take)` (open category periods whose main category is `category`, no open assignment, not hidden until a future follow-up date; ordered by category start time then IMEI);
+  `IReadOnlyList<string> Unassigned(string category, int take)` (open category periods whose main category is `category` and that have no open assignment; ordered by category start time then IMEI);
   `Batch Claim(Session by, string category, int n, DateTimeOffset now)` (any role; one transaction; refuses above the person's open limit, default 100, `settings` row `ClaimLimit`);
   `Batch Assign(Session by, long assigneeId, string category, int n)` (Lead or Admin only, else `Forbidden`);
   `void AssignDevice(Session by, string imei, long assigneeId)`.
   `sealed record Batch(long Id, string Category, long AssigneeId, string Mode, IReadOnlyList<string> Imeis)`.
-- Schema: `assignments(id, imei, category, assignee_id, batch_id, mode, assigned_by, assigned_at, released_at, release_reason)` with `CREATE UNIQUE INDEX one_open_per_imei ON assignments(imei) WHERE released_at IS NULL`; `batches(id, category, assignee_id, by_id, mode, day, size)`.
+- Schema: `assignments(id, imei, category, assignee_id, batch_id, mode, assigned_by, assigned_at, released_at, release_reason, hold_until)` with `CREATE UNIQUE INDEX one_open_per_imei ON assignments(imei) WHERE released_at IS NULL`; `batches(id, category, assignee_id, by_id, mode, day, size)`.
 
-- [ ] **Step 1: Failing tests:** `main_category_order`; `claim_takes_only_unassigned` (rule 5: devices assigned to someone else are never returned); `two_parallel_claims_get_different_devices` (20 tasks, a pool of 100, N=10 each: no IMEI twice; Review Focus 2); `claim_refused_over_limit`; `support_cannot_assign` (rule 2); `lead_and_admin_can_assign_next_50`; `claim_alerts_lead`; `device_removed_from_app_releases_assignment` (Review Focus 5); `hidden_until_next_followup_date`.
+- [ ] **Step 1: Failing tests:** `main_category_order`; `claim_takes_only_unassigned` (rule 5: devices assigned to someone else are never returned); `two_parallel_claims_get_different_devices` (20 tasks, a pool of 100, N=10 each: no IMEI twice; Review Focus 2); `claim_refused_over_limit`; `support_cannot_assign` (rule 2); `lead_and_admin_can_assign_next_50`; `claim_alerts_lead`; `device_removed_from_app_releases_assignment` (Review Focus 5); `unassigned_excludes_devices_with_an_open_assignment_even_on_hold`.
 - [ ] **Step 2 to 4:** run (FAIL), implement, run (ALL PASSED).
 - [ ] **Step 5:** Commit `feat: batches, claims and assignment`.
 
 ### Task 7: Hand-over, deactivation rule, alerts table, endpoints
 
 **Files:**
-- Create: `Alerts.cs`, `FollowupApi.cs`
-- Modify: `AuthApi.cs` (deactivation needs a target), `Permissions.cs`
+- Create: `FollowupApi.cs`
+- Modify: `Alerts.cs`, `AuthApi.cs` (deactivation needs a target), `Permissions.cs`
 - Test: `tests/Contracts/HandoverTests.cs`, `tests/Contracts/AlertTests.cs`
 
 **Interfaces:**
-- Produces: `sealed class AlertService(FollowupDb db)`: `void Raise(long toUserId, string kind, string subject, string? imei = null, DateTimeOffset? dueAt = null)`, `IReadOnlyList<Alert> For(long userId, bool unreadOnly)`, `void MarkRead(long userId, long alertId)` (only own alerts). Kinds are constants in `AlertKind`.
+- Consumes: `AlertService` from Task 6.
 - Produces on `AssignmentService`: `void HandOver(Session by, string imei, long toUserId, string reason)` (owner, Lead or Admin only; reason required; alerts the receiver, all Leads and Admins), `void Deactivate(Session by, long userId, long? moveToUserId)` (Admin only; open work moves to `moveToUserId` or is released to the pool with mode `returned`; alerts Leads and Admins).
 - Produces routes: `POST /api/followup/claim`, `/assign`, `/handover`, `POST /api/users/{id}/deactivate {moveTo}`, `GET /api/followup/alerts`, `POST /api/followup/alerts/{id}/read`, `GET /api/followup/mine`.
 
@@ -200,7 +202,7 @@
 **Interfaces:**
 - Produces: `sealed class FollowupService(FollowupDb db, AssignmentService assignments, SopService sop, AlertService alerts)`: `Followup Open(Session by, string imei)` (owner, or Lead/Admin who then takes over the device, Calls 3), `void Tick(Session by, long followupId, string stepCode, bool done, string? note)`, `long AddEntry(Session by, long followupId, FollowupEntry entry)`, `void Close(Session by, long followupId, string finalStatus, DateOnly? nextFollowup, FreshCheckResult? check)`, `FollowupView Get(string imei)` (read for everyone).
 - `FollowupEntry` fields from the handover: call outcome C1 to C8, customer said V1 to V15, device status, pending status, final status, remarks, next follow-up date (today or later). Value lists live in `FollowupCodes.cs`.
-- Close rules: `Solved - Device Live` needs a `FreshCheckResult` with TN and APM both live and taken in the last 10 minutes; a next follow-up date hides the device from claims until then and keeps the owner (Calls 2); closed with nothing pending releases it.
+- Close rules: `Solved - Device Live` needs a `FreshCheckResult` with TN and APM both live and taken in the last 10 minutes; a next follow-up date keeps the assignment open with `hold_until` set, so the device stays with its owner, off the owner's list and out of claims until then (Calls 2); closed with nothing pending releases it.
 
 - [ ] **Step 1: Failing tests:** `one_open_followup_per_device`; `support_cannot_open_others_device` (rule 14); `lead_open_takes_over_device_and_alerts_owner` (Calls 3); `tick_records_who_and_when`; `entries_are_append_only` (UPDATE throws); `next_followup_date_in_past_rejected`; `live_close_needs_fresh_check`; `main_category_change_alerts_and_keeps_steps` (Calls 1); `percent_from_ticks`.
 - [ ] **Step 2 to 4:** run, implement, run.
