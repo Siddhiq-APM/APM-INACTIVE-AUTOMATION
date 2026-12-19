@@ -14,6 +14,7 @@ ApiTests.Run();
 ReportTests.Run();
 CategoryTests.Run();
 CategoryServiceTests.Run();
+MissingPacketTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

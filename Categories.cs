@@ -76,7 +76,9 @@ public static class Categories
         }
         // B4: no packets to read. APM can still show a last-data time (sometimes a bare date) with no packets behind it.
         if (st.Apm.LastCheckedAt is not null && (i is null || !hasPackets))
-            c["B4"] = st.Apm.LastDataAt is { } ld ? $"APM Connect shows last data {Ist(ld)} but has no packets or logs for it"
+            c["B4"] = st.Apm.LastDataAt is { } ld
+                ? now - ld < TimeSpan.FromDays(3) ? $"APM Connect shows last data {Ist(ld)} but its logs hold no readable position packet yet"
+                    : $"APM Connect shows last data {Ist(ld)} but has no packets or logs for it"
                 : "APM Connect has no data, packets or logs for this device";
         if (apmOff && tnOff && i is not null && hasPackets && !c.ContainsKey("B1") && !c.ContainsKey("B2") && !c.ContainsKey("B3")
             && (i.OtaAt is null || i.OtaAt < i.At.AddHours(-24)))

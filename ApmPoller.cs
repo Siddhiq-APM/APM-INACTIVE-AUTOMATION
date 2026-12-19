@@ -8,6 +8,24 @@ public interface IReadingSink
     string? ApmSessionError { get; set; }
 }
 
+/// <summary>How far back a packet read looks. Devices that send a position packet only now and then need a wider look than 3 h.</summary>
+public static class ApmLogWindow
+{
+    static readonly int[] Hours = [3, 24, 72];
+    public static TimeSpan For(int step) => TimeSpan.FromHours(Hours[Math.Clamp(step, 0, Hours.Length - 1)]);
+    public static int Next(int step) => Math.Min(step + 1, Hours.Length - 1);
+
+    /// <summary>What a log answer held, for the issue log: counts by packet type, never the packets themselves.</summary>
+    public static string Summary(IReadOnlyList<ApmLogRow> logs)
+    {
+        if (logs.Count == 0) return "no logs";
+        var types = logs.Select(l => Ais140.ToPacket(l.LogAt, l.Data).PacketType ?? "other").GroupBy(t => t).OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => $"{g.Key} x{g.Count()}");
+        var unreadable = logs.Count(l => Ais140.ToPacket(l.LogAt, l.Data) is { PacketType: "PVT" } && Ais140.Info(l.LogAt, l.Data) is null);
+        return $"{logs.Count} logs: " + string.Join(", ", types) + (unreadable > 0 ? $"; PVT unreadable x{unreadable}" : "");
+    }
+}
+
 public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient client, ApmDetails details, ILogger<ApmPoller> log) : BackgroundService
 {
     DateTimeOffset? startedAt;
@@ -19,6 +37,9 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset Data, DateTimeOffset At)> logsReadFor = new();
     // IMEIs whose shared request failed: asked alone until they succeed, so one bad IMEI cannot keep failing its neighbours.
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> askAlone = new();
+    // Devices whose last look found no readable position packet: how wide their next look is (ApmLogWindow), and the day their summary was written.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> widen = new();
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateOnly> summarised = new();
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -27,7 +48,7 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), ct);
-                if (!sink.Running) { startedAt = null; logsReadFor.Clear(); askAlone.Clear(); continue; }
+                if (!sink.Running) { startedAt = null; logsReadFor.Clear(); askAlone.Clear(); widen.Clear(); summarised.Clear(); continue; }
                 startedAt ??= DateTimeOffset.UtcNow;
                 var state = store.Read();
                 var now = DateTimeOffset.UtcNow;
@@ -101,7 +122,8 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
         var have = store.Read().Info.GetValueOrDefault(imei);
         if (have is not null && have.At >= latest.AddMinutes(-10)) return;
         if (logsReadFor.TryGetValue(imei, out var read) && read.Data >= latest.AddMinutes(-10) && DateTimeOffset.UtcNow - read.At < TimeSpan.FromHours(1)) return;
-        var from = have is not null && have.At > latest.AddHours(-3) ? have.At : latest.AddHours(-3);
+        var look = ApmLogWindow.For(widen.GetValueOrDefault(imei));
+        var from = have is not null && have.At > latest - look ? have.At : latest - look;
         var r = await client.GetAsync(imei, from, latest.AddMinutes(1), true, ct);
         if (!r.Ok) return;
         logsReadFor[imei] = (latest, DateTimeOffset.UtcNow);
@@ -115,7 +137,21 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
             info = newest = Categories.Track(info, p, ota, settingsNow());
             ota = false;
         }
-        if (newest is null) return;
+        if (newest is null)
+        {
+            // Nothing readable in this look: next time look further back (up to 72 h) and say once a day what APM did return.
+            widen[imei] = ApmLogWindow.Next(widen.GetValueOrDefault(imei));
+            var day = JournalStore.IstDay(DateTimeOffset.UtcNow);
+            if (r.Logs.Count > 0 || have is null)
+                if (summarised.TryGetValue(imei, out var done) && done == day) { } else
+                {
+                    summarised[imei] = day;
+                    IssueLog.Current?.Write("server/ApmPoller", "info", "APM logs held no readable position packet for a device",
+                        $"device ...{imei[^6..]}: last data {latest:u}, looked back {(latest - from).TotalHours:0} h, answer: {ApmLogWindow.Summary(r.Logs)}");
+                }
+            return;
+        }
+        widen.TryRemove(imei, out _);
         info = newest;
         await store.UpdateAsync(s => { if (s.Devices.Any(d => d.Imei == imei)) s.Info[imei] = info; return 0; }, false, ct);
     }

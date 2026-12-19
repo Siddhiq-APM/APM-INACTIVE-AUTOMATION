@@ -25,3 +25,7 @@ Evidence: live server (4,396 devices), read-only, plus the code. No APM credenti
 6. **B1 flapping** (finding 7). Decide after task 5's data: hold B1 until 3 consecutive 5-minute polls agree.
 
 Tasks 1 to 4 are proven and safe. Task 5's widening and wording need the operator's diagnostics from a real run to confirm which cause the 92 devices have. Task 6 waits for data.
+
+## Status (19 Dec)
+
+Tasks 1, 2, 4 done (8b07b53). Task 5 done: log window widens 3 h, 24 h, 72 h per device; one issue-log line per device per day names what APM returned (counts by packet type, never packets); B4 wording splits recent (under 3 days) from old; event evidence windows bounded (Active: at most 24 h back; Inactive: at most 24 h after the last data). Task 6 (B1 flapping) waits for the next real diagnostics run.

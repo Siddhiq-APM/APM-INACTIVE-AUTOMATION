@@ -184,6 +184,9 @@ def scenario(data_dir, restart):
     wait_for("3 devices APM Active", lambda: call("/api/status")[1]["counts"]["apmActive"] == 3)
 
     check("several IMEIs in one APM request", max(APM_BATCHES) == 3, APM_BATCHES[:10])
+    # Devices whose logs hold no readable position packet are named in the issue log, with what APM returned and never the packets.
+    wait_for("issue log says what APM returned", lambda: any("no readable position packet" in i["message"] and "HBT x1" in (i.get("detail") or "")
+                                                        for i in call("/api/issues")[1]), 40)
     b = IMEIS[1]
     volts = lambda: (call("/api/devices/" + b)[1]["info"] or {}).get("mainVolts")
     apm_live(b, 12.7, 3)
