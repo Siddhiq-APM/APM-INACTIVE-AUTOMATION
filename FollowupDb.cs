@@ -57,6 +57,11 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         CREATE TRIGGER entries_no_update BEFORE UPDATE ON followup_entries BEGIN SELECT RAISE(ABORT, 'entries are append-only'); END;
         CREATE TRIGGER entries_no_delete BEFORE DELETE ON followup_entries BEGIN SELECT RAISE(ABORT, 'entries are append-only'); END;
         """,
+        """
+        CREATE TABLE pauses(id INTEGER PRIMARY KEY AUTOINCREMENT, followup_id INTEGER NOT NULL REFERENCES followups(id), by_id INTEGER NOT NULL REFERENCES users(id),
+            reason TEXT NOT NULL, remind_at TEXT NOT NULL, created_at TEXT NOT NULL, resumed_at TEXT, due_alerted_at TEXT, late_alerted_at TEXT);
+        CREATE INDEX pauses_followup ON pauses(followup_id);
+        """,
     ];
 
     public SqliteConnection Open()

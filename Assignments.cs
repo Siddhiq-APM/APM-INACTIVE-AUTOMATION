@@ -79,7 +79,7 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         return batch;
     }
 
-    IEnumerable<User> LeadsAndAdmins() => new UserService(db).List().Where(u => u.Active && u.Role is Role.Lead or Role.Admin);
+    IEnumerable<User> LeadsAndAdmins() => new UserService(db).List().Where(u => u.Active && (u.Role is Role.Lead or Role.Admin));
 
     Batch Take(Session by, long assigneeId, string category, int n, string mode, DateTimeOffset now, int? limit)
     {

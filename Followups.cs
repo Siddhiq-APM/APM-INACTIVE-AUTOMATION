@@ -14,6 +14,7 @@ public sealed record FollowupEntry(string? CallOutcome, string? CustomerSaid, st
 public sealed record EntryView(long Id, DateTimeOffset At, string ByName, FollowupEntry Entry) { public string? FinalStatus => Entry.FinalStatus; }
 
 public sealed record StepView(string Category, string Code, string Text, string Kind, bool Optional, string? Choices, int Version, bool Done, string? ByName, DateTimeOffset? At, string? Note, string? Choice);
+public sealed record Pause(long Id, long FollowupId, string Reason, DateTimeOffset RemindAt, DateTimeOffset CreatedAt, DateTimeOffset? ResumedAt);
 public sealed record FollowupView(Followup? Open, IReadOnlyList<Followup> History, IReadOnlyList<StepView> Steps, double Percent);
 
 /// <summary>One follow-up per device at a time. The owner (or a team lead or admin, who then takes the device over) works the checklist,
@@ -102,9 +103,11 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
             audit.Write(by.UserId, "followup.takeover", imei, $"from {was?.Username}", now);
         }
         assignments.SetHold(imei, null); // opening early ends any wait for the next follow-up date
+        if (Get(imei).Open is null) RequireLeft(by, imei);
         var existing = Get(imei).Open;
         if (existing is not null)
         {
+            Resume(existing.Id, now);
             if (existing.AssigneeId != by.UserId && assignments.OpenFor(imei) is { } a && a.AssigneeId != existing.AssigneeId) SetAssignee(existing.Id, a.AssigneeId);
             return ById(existing.Id)!;
         }
@@ -119,6 +122,56 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     }
 
     IEnumerable<string> OpenCodes(string imei) => store.Read().Categories.TryGetValue(imei, out var cats) ? cats.Keys : [];
+
+    /// <summary>A person with another follow-up that still has unticked required steps (and no pause) must leave it with a reason before starting a new one.</summary>
+    void RequireLeft(Session by, string imei)
+    {
+        List<(long Id, string Imei)> mine = [];
+        using (var c = db.Open())
+        {
+            using var q = c.CreateCommand();
+            q.CommandText = "SELECT f.id, f.imei FROM followups f JOIN assignments a ON a.imei = f.imei AND a.released_at IS NULL WHERE f.closed_at IS NULL AND a.assignee_id = $u AND f.imei <> $i " +
+                            "AND NOT EXISTS (SELECT 1 FROM pauses p WHERE p.followup_id = f.id AND p.resumed_at IS NULL)";
+            q.Parameters.AddWithValue("$u", by.UserId); q.Parameters.AddWithValue("$i", imei);
+            using var r = q.ExecuteReader(); while (r.Read()) mine.Add((r.GetInt64(0), r.GetString(1)));
+        }
+        foreach (var m in mine)
+            if (Get(m.Imei).Percent < 100) throw new ClaimRefused($"Device {m.Imei[^6..]} still has steps to do. Leave it with a reason and a reminder first, or finish it.");
+    }
+
+    public Pause Leave(Session by, long followupId, string reason, DateTimeOffset remindAt, DateTimeOffset now)
+    {
+        var f = Mine(by, followupId);
+        if (string.IsNullOrWhiteSpace(reason)) throw new ClaimRefused("Say why you are leaving it.");
+        if (reason.Length > 500) throw new ClaimRefused("The reason is too long.");
+        if (remindAt <= now) throw new ClaimRefused("The reminder time must be in the future.");
+        if (remindAt > now.AddDays(7)) throw new ClaimRefused("The reminder can be at most 7 days away.");
+        Resume(f.Id, now);
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "INSERT INTO pauses(followup_id, by_id, reason, remind_at, created_at) VALUES($f, $by, $r, $at, $t) RETURNING id";
+        q.Parameters.AddWithValue("$f", f.Id); q.Parameters.AddWithValue("$by", by.UserId); q.Parameters.AddWithValue("$r", reason.Trim());
+        q.Parameters.AddWithValue("$at", FollowupDb.Stamp(remindAt)); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now));
+        var id = (long)q.ExecuteScalar()!;
+        audit.Write(by.UserId, "followup.leave", f.Imei, reason.Trim(), now);
+        return new(id, f.Id, reason.Trim(), remindAt, now, null);
+    }
+
+    void Resume(long followupId, DateTimeOffset now)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "UPDATE pauses SET resumed_at = $t WHERE followup_id = $f AND resumed_at IS NULL";
+        q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$f", followupId); q.ExecuteNonQuery();
+    }
+
+    public IReadOnlyList<Pause> Pauses(long followupId)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "SELECT id, followup_id, reason, remind_at, created_at, resumed_at FROM pauses WHERE followup_id = $f ORDER BY id"; q.Parameters.AddWithValue("$f", followupId);
+        using var r = q.ExecuteReader(); var all = new List<Pause>();
+        static DateTimeOffset T(string s) => DateTimeOffset.Parse(s, CultureInfo.InvariantCulture);
+        while (r.Read()) all.Add(new(r.GetInt64(0), r.GetInt64(1), r.GetString(2), T(r.GetString(3)), T(r.GetString(4)), r.IsDBNull(5) ? null : T(r.GetString(5))));
+        return all;
+    }
 
     void SetAssignee(long id, long userId)
     {

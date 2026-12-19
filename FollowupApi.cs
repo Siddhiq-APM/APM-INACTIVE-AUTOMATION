@@ -10,6 +10,7 @@ public static class FollowupApi
     public sealed record SopBody(List<SopStepBody>? Steps, string? Note);
     public sealed record TickBody(string? Step, bool Done, string? Note, string? Choice);
     public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup);
+    public sealed record LeaveBody(string? Reason, DateTimeOffset RemindAt);
     public sealed record CloseBody(string? FinalStatus, string? NextFollowup);
     public sealed record HandOverBody(string? Imei, long ToUserId, string? Reason);
 
@@ -79,6 +80,7 @@ public static class FollowupApi
         }));
         app.MapGet("/api/followup/check/{checkId}", (HttpContext c, string checkId) => AuthApi.Run(c, () =>
             c.RequestServices.GetRequiredService<FreshCheckService>().Progress(checkId) is { } p ? Ok(new { stage = p.Stage, result = p.Result, error = p.Error }) : throw new ClaimRefused("No such check.")));
+        app.MapPost("/api/followup/{id:long}/leave", (HttpContext c, long id, LeaveBody b) => AuthApi.Run(c, () => { var p = followups.Leave(Me(c), id, b.Reason ?? "", b.RemindAt, now()); return Ok(new { left = true, remindAt = p.RemindAt }); }));
         app.MapPost("/api/followup/{id:long}/close", (HttpContext c, long id, CloseBody b) => AuthApi.Run(c, () => { var by = Me(c); var imei = followups.ImeiOf(id) ?? throw new ClaimRefused("No such follow-up."); followups.Close(by, id, b.FinalStatus ?? "", Day(b.NextFollowup), c.RequestServices.GetRequiredService<FreshCheckService>().Latest(imei), now()); return Ok(new { closed = true }); }));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));
