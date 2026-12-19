@@ -1,5 +1,17 @@
 APM Inactive Automation for Windows (64-bit)
 
+SIGNING IN (version 2.0 and later)
+Everyone signs in. The first time, the page asks you to create the first administrator on this PC (it cannot be done
+from the remote page). The administrator then creates a user for each person and gives them a one-time password,
+shown once; the person must choose their own password at their first sign-in. Roles:
+  Support    sees the live monitor, devices, events and logs (view only).
+  Team lead  everything Support sees, plus report downloads.
+  Admin      everything, including settings, credentials, users and the remote viewer.
+Passwords need at least 12 characters. Five wrong attempts lock an account for 15 minutes. Sessions end after 8 hours
+without use. There are no default accounts or passwords. If no one can sign in, the follow-up database is damaged or
+locked: monitoring is not affected, and the newest copy is in the "data\backups" folder (one copy a day, 14 kept).
+Remote sign-in works only through a relay with a certificate (a wss:// address); see the relay notes.
+
 FIRST RUN ON A NEW COMPUTER
 1. Windows may show "Windows protected your PC" when setup starts: the setup file is not code-signed.
    Click "More info", then "Run anyway".

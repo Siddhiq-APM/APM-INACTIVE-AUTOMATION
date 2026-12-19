@@ -27,7 +27,7 @@ builder.WebHost.ConfigureKestrel(server =>
 });
 builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
-builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>().AddSingleton<AuthFlow>().AddSingleton(new ShellKey(dataDir)); // accounts (follow-up spec 2026-12-19)
+builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>().AddSingleton<AuthFlow>().AddSingleton(new ShellKey(dataDir)).AddHostedService<FollowupBackup>(); // accounts (follow-up spec 2026-12-19)
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
 builder.Services.AddSingleton(new ApmDetails(dataDir));
 builder.Services.AddSingleton(new RelayConfig(dataDir))
@@ -51,7 +51,7 @@ app.Lifetime.ApplicationStopped.Register(() => { issues.Write("server", "info", 
 var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Requests");
 var store = app.Services.GetRequiredService<StateStore>();
 await store.InitializeAsync(CancellationToken.None);
-app.Services.GetRequiredService<FollowupDb>().Migrate();
+if (!app.Services.GetRequiredService<FollowupDb>().TryMigrate()) issues.Write("followup", "error", app.Services.GetRequiredService<FollowupDb>().Problem!); // never stops monitoring
 // Test builds only: the harness passes a one-off admin password in the environment. Production never reads it, and there is no default.
 if (app.Environment.IsEnvironment("Testing") && Environment.GetEnvironmentVariable("APM_IA_TEST_ADMIN_PASSWORD") is { Length: >= 12 } seeded)
 {

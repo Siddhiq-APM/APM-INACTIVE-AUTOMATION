@@ -23,6 +23,13 @@ public static class AuthApi
         return Results.Json(o.Body, statusCode: o.Status);
     }
 
+    // A locked or damaged follow-up database answers 503 with a message; it never reaches the page as a crash.
+    static IResult Run(HttpContext c, Func<Outcome> f)
+    {
+        try { return Send(c, f()); }
+        catch (Microsoft.Data.Sqlite.SqliteException) { return Send(c, new Outcome(503, new { error = AuthGuard.DatabaseDown })); }
+    }
+
     static Session? Who(HttpContext c) => c.Items["session"] as Session;
 
     public static void Map(WebApplication app)
@@ -30,24 +37,23 @@ public static class AuthApi
         var flow = app.Services.GetRequiredService<AuthFlow>();
         var now = () => DateTimeOffset.UtcNow;
 
-        app.MapGet("/api/auth/state", () => Send(null!, flow.State()));
+        app.MapGet("/api/auth/state", (HttpContext c) => Run(c, flow.State));
         app.MapPost("/api/auth/setup", (HttpContext c, SetupBody b) =>
-            Send(c, flow.Setup(b.Username ?? "", b.DisplayName ?? "", b.Password ?? "", Remote(c), now())));
-        app.MapPost("/api/auth/login", (HttpContext c, LoginBody b) => Send(c, flow.Login(b.Username ?? "", b.Password ?? "", now())));
+            Run(c, () => flow.Setup(b.Username ?? "", b.DisplayName ?? "", b.Password ?? "", Remote(c), now())));
+        app.MapPost("/api/auth/login", (HttpContext c, LoginBody b) => Run(c, () => flow.Login(b.Username ?? "", b.Password ?? "", now())));
         app.MapPost("/api/auth/logout", (HttpContext c) =>
         {
-            if (c.Request.Cookies[AuthGuard.Cookie] is { Length: > 0 } t) flow.Logout(t);
             c.Response.Cookies.Delete(AuthGuard.Cookie);
-            return Results.Ok(new { loggedOut = true });
+            return Run(c, () => { if (c.Request.Cookies[AuthGuard.Cookie] is { Length: > 0 } t) flow.Logout(t); return new Outcome(200, new { loggedOut = true }); });
         });
-        app.MapPost("/api/auth/password", (HttpContext c, PasswordBody b) => Send(c, flow.ChangePassword(Who(c)!, b.Current ?? "", b.Next ?? "", now())));
-        app.MapGet("/api/me", (HttpContext c) => Send(c, flow.Me(Who(c)!)));
+        app.MapPost("/api/auth/password", (HttpContext c, PasswordBody b) => Run(c, () => flow.ChangePassword(Who(c)!, b.Current ?? "", b.Next ?? "", now())));
+        app.MapGet("/api/me", (HttpContext c) => Run(c, () => flow.Me(Who(c)!)));
 
         // Admin only (the guard); on top of that, never from the relay: accounts are managed on the PC.
         IResult? NotRemote(HttpContext c) => Remote(c) ? Results.Json(new { error = "User management is done on the monitoring PC." }, statusCode: 403) : null;
-        app.MapGet("/api/users", (HttpContext c) => NotRemote(c) ?? Send(c, flow.List()));
-        app.MapPost("/api/users", (HttpContext c, NewUserBody b) => NotRemote(c) ?? Send(c, flow.CreateUser(Who(c)!, b.Username ?? "", b.DisplayName ?? "", b.Role ?? "")));
-        app.MapPost("/api/users/{id:long}/reset", (HttpContext c, long id) => NotRemote(c) ?? Send(c, flow.ResetUser(Who(c)!, id)));
-        app.MapPost("/api/users/{id:long}/deactivate", (HttpContext c, long id) => NotRemote(c) ?? Send(c, flow.DeactivateUser(Who(c)!, id)));
+        app.MapGet("/api/users", (HttpContext c) => NotRemote(c) ?? Run(c, flow.List));
+        app.MapPost("/api/users", (HttpContext c, NewUserBody b) => NotRemote(c) ?? Run(c, () => flow.CreateUser(Who(c)!, b.Username ?? "", b.DisplayName ?? "", b.Role ?? "")));
+        app.MapPost("/api/users/{id:long}/reset", (HttpContext c, long id) => NotRemote(c) ?? Run(c, () => flow.ResetUser(Who(c)!, id)));
+        app.MapPost("/api/users/{id:long}/deactivate", (HttpContext c, long id) => NotRemote(c) ?? Run(c, () => flow.DeactivateUser(Who(c)!, id)));
     }
 }

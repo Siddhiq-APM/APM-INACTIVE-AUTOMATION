@@ -22,6 +22,7 @@ public sealed class ShellKey
 public sealed class AuthGuard(SessionService sessions, Audit audit, ShellKey shell)
 {
     public const string Cookie = "apm_session";
+    public const string DatabaseDown = "The follow-up database is not available. Monitoring continues; ask the administrator.";
 
     /// <returns>True when the request may go on; otherwise the response is already written.</returns>
     public async Task<bool> HandleAsync(HttpContext ctx, DateTimeOffset now)
@@ -35,7 +36,9 @@ public sealed class AuthGuard(SessionService sessions, Audit audit, ShellKey she
         if (shellCall && !ctx.Request.Headers.ContainsKey("X-ApmIa-Remote") && shell.Matches(ctx.Request.Headers["X-ApmIa-Shell"].FirstOrDefault())) return true;
 
         var token = ctx.Request.Cookies[Cookie];
-        var session = string.IsNullOrEmpty(token) ? null : sessions.Find(token, now);
+        Session? session;
+        try { session = string.IsNullOrEmpty(token) ? null : sessions.Find(token, now); }
+        catch (Microsoft.Data.Sqlite.SqliteException) { return await Refuse(ctx, 503, DatabaseDown); } // locked or damaged: closed, never open
         if (session is null) return await Refuse(ctx, 401, "Login required.");
         ctx.Items["session"] = session;
 

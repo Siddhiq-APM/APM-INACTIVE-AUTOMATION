@@ -30,11 +30,31 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
         var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path }.ToString());
-        c.Open();
-        using var p = c.CreateCommand();
-        p.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
-        p.ExecuteNonQuery();
-        return c;
+        try
+        {
+            c.Open();
+            using var p = c.CreateCommand();
+            p.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
+            p.ExecuteNonQuery();
+            return c;
+        }
+        catch { c.Dispose(); SqliteConnection.ClearAllPools(); throw; } // a damaged file must not stay held open
+    }
+
+    /// <summary>Why the database could not be opened, in words for a person; null while it works.</summary>
+    public string? Problem { get; private set; }
+
+    /// <summary>Opens and migrates without throwing. A damaged or locked file is left exactly as it is (a person decides what to do with it),
+    /// the follow-up features answer 503, and monitoring carries on.</summary>
+    public bool TryMigrate()
+    {
+        try { Migrate(); Problem = null; return true; }
+        catch (SqliteException e)
+        {
+            Problem = "The follow-up database could not be opened (" + e.Message.Split('\n')[0] + "). Monitoring is not affected. " +
+                      "The file is untouched; restore the newest copy from the data\\backups folder (stop the app first) or ask whoever looks after this PC.";
+            return false;
+        }
     }
 
     public void Migrate()
