@@ -47,12 +47,13 @@
     checkRun++;
     const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
     const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
+    const act = activityCard(await api('/api/followup/history/' + encodeURIComponent(imei)));
     current = { imei, v };
     const o = v.open;
     const head = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + '</p></div>' +
       '<div><button class="button secondary" data-fu="back">← My work</button></div></div>';
     if (!o) {
-      box.innerHTML = head + '<div class="card"><div class="card-body"><button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">The device must be with you (or you are a lead or admin).</span></div></div>' + historyCard(v.history);
+      box.innerHTML = head + '<div class="card"><div class="card-body"><button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">The device must be with you (or you are a lead or admin).</span></div></div>' + historyCard(v.history) + act;
       return;
     }
     const groups = {}; v.steps.forEach(s => (groups[s.category] = groups[s.category] || []).push(s));
@@ -84,9 +85,11 @@
       '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label> ' +
       '<button class="button" type="submit">Close</button></form><p class="sub">With a next date the device stays with you until that day. “Solved – Device Live” needs a check from the last 10 minutes showing TN and APM both live.</p></div></div>' +
       '<div class="card"><div class="card-head"><h2>Notes so far</h2></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Call</th><th>Status</th><th>Remarks</th><th>Next</th></tr></thead><tbody>' +
-      (entries || '<tr><td colspan="6" class="sub">No notes yet.</td></tr>') + '</tbody></table></div></div>' + historyCard(v.history);
+      (entries || '<tr><td colspan="6" class="sub">No notes yet.</td></tr>') + '</tbody></table></div></div>' + historyCard(v.history) + act;
     const fill = $('fu-meter'); if (fill) fill.style.width = fill.dataset.w + '%';
   }
+  const activityCard = rows => '<div class="card"><div class="card-head"><h2>Everything done on this device</h2></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>' +
+    (rows.map(r => '<tr><td>' + esc(when(r.at)) + '</td><td>' + esc(r.by || 'system') + '</td><td>' + esc(r.action.replace(/^[a-z]+\./, '')) + '</td><td>' + esc(r.detail || '') + '</td></tr>').join('') || '<tr><td colspan="4" class="sub">Nothing yet.</td></tr>') + '</tbody></table></div></div>';
   const historyCard = h => '<div class="card"><div class="card-head"><h2>Earlier follow-ups</h2></div><div class="card-body">' + (h.length ?
     '<ul class="plain">' + h.map(x => '<li>' + esc(when(x.openedAt)) + ' → ' + esc(when(x.closedAt)) + ' · ' + chip(x.category) + ' · ' + esc(x.finalStatus || '') + '</li>').join('') + '</ul>' : '<p class="sub">None.</p>') + '</div></div>';
 

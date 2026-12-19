@@ -26,6 +26,7 @@ FollowupTests.Run();
 FreshCheckTests.Run();
 ReminderTests.Run();
 StoppedTests.Run();
+HistoryTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

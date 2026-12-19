@@ -14,6 +14,7 @@ public sealed record FollowupEntry(string? CallOutcome, string? CustomerSaid, st
 public sealed record EntryView(long Id, DateTimeOffset At, string ByName, FollowupEntry Entry) { public string? FinalStatus => Entry.FinalStatus; }
 
 public sealed record StepView(string Category, string Code, string Text, string Kind, bool Optional, string? Choices, int Version, bool Done, string? ByName, DateTimeOffset? At, string? Note, string? Choice);
+public sealed record HistoryRow(DateTimeOffset At, string? ByName, string Action, string? Detail);
 public sealed record Pause(long Id, long FollowupId, string Reason, DateTimeOffset RemindAt, DateTimeOffset CreatedAt, DateTimeOffset? ResumedAt);
 public sealed record FollowupView(Followup? Open, IReadOnlyList<Followup> History, IReadOnlyList<StepView> Steps, double Percent);
 
@@ -39,6 +40,17 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         using var c = db.Open(); using var q = c.CreateCommand();
         q.CommandText = $"SELECT {Cols} FROM followups WHERE id = $id"; q.Parameters.AddWithValue("$id", id);
         using var r = q.ExecuteReader(); return r.Read() ? Row(r) : null;
+    }
+
+    /// <summary>Everything done to this device's follow-up, newest first: who, what, when. Read from the append-only audit log, so it outlives the device.</summary>
+    public IReadOnlyList<HistoryRow> History(string imei)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "SELECT a.at, u.display_name, a.action, a.detail FROM audit a LEFT JOIN users u ON u.id = a.user_id WHERE a.imei = $i AND (a.action LIKE 'followup.%' OR a.action LIKE 'assignment.%' OR a.action LIKE 'escalation.%' OR a.action LIKE 'watch.%') ORDER BY a.id DESC LIMIT 1000";
+        q.Parameters.AddWithValue("$i", imei);
+        using var r = q.ExecuteReader(); var all = new List<HistoryRow>();
+        while (r.Read()) all.Add(new(DateTimeOffset.Parse(r.GetString(0), CultureInfo.InvariantCulture), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)));
+        return all;
     }
 
     public string? ImeiOf(long id) => ById(id)?.Imei;
@@ -222,7 +234,10 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     {
         var f = Mine(by, followupId);
         Validate(entry, now);
-        return Insert(f, by.UserId, entry, now);
+        var id = Insert(f, by.UserId, entry, now);
+        var said = string.Join(' ', new[] { entry.CallOutcome, entry.CustomerSaid, entry.DeviceStatus, entry.PendingStatus, entry.FinalStatus }.Where(x => !string.IsNullOrEmpty(x)));
+        audit.Write(by.UserId, "followup.entry", f.Imei, ((said + " " + entry.Remarks).Trim() is { Length: > 300 } t ? t[..300] : (said + " " + entry.Remarks).Trim()) + (entry.NextFollowup is { } d ? $" (next {d:yyyy-MM-dd})" : ""), now);
+        return id;
     }
 
     long Insert(Followup f, long byId, FollowupEntry e, DateTimeOffset now)

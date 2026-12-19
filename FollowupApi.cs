@@ -61,6 +61,11 @@ public static class FollowupApi
                 history = v.History.Select(h => new { id = h.Id, openedAt = h.OpenedAt, closedAt = h.ClosedAt, finalStatus = h.FinalStatus, category = h.Category, nextFollowup = h.NextFollowup }),
             });
         }));
+        app.MapGet("/api/followup/history/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
+        {
+            if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");
+            return Ok(followups.History(imei).Select(h => new { at = h.At, by = h.ByName, action = h.Action, detail = h.Detail }));
+        }));
         app.MapGet("/api/followup/{id:long}/entries", (HttpContext c, long id) => AuthApi.Run(c, () => Ok(followups.Entries(id).Select(Entry))));
         app.MapPost("/api/followup/{imei}/open", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
