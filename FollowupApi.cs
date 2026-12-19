@@ -6,6 +6,8 @@ public static class FollowupApi
     public sealed record ClaimBody(string? Category, int Count);
     public sealed record AssignBody(long AssigneeId, string? Category, int Count);
     public sealed record AssignDeviceBody(string? Imei, long AssigneeId);
+    public sealed record SopStepBody(string Category, string Code, string Text, int Sort, string? Kind, bool Optional, string? Choices);
+    public sealed record SopBody(List<SopStepBody>? Steps, string? Note);
     public sealed record HandOverBody(string? Imei, long ToUserId, string? Reason);
 
     static Session Me(HttpContext c) => (Session)c.Items["session"]!;
@@ -16,6 +18,7 @@ public static class FollowupApi
         var alerts = app.Services.GetRequiredService<AlertService>();
         var users = app.Services.GetRequiredService<UserService>();
         var store = app.Services.GetRequiredService<StateStore>();
+        var sop = app.Services.GetRequiredService<SopService>();
         var now = () => DateTimeOffset.UtcNow;
         static Outcome Ok(object o) => new(200, o);
         static object Show(Batch b) => new { id = b.Id, category = b.Category, mode = b.Mode, count = b.Imeis.Count, imeis = b.Imeis };
@@ -29,6 +32,9 @@ public static class FollowupApi
         app.MapGet("/api/followup/pool", (HttpContext c) => AuthApi.Run(c, () => Ok(Categories.All.Select(k => new { code = k.Code, title = k.Title, free = svc.Unassigned(k.Code, int.MaxValue).Count }))));
         // Names to pick from when handing over or assigning. No hashes, no more than the page needs.
         app.MapGet("/api/followup/people", (HttpContext c) => AuthApi.Run(c, () => Ok(users.List().Where(u => u.Active).Select(u => new { id = u.Id, name = u.DisplayName, role = u.Role.ToString() }))));
+        // The checklist: everyone reads the current version; an admin publishes a new one (old versions are kept for follow-ups already started).
+        app.MapGet("/api/followup/sop", (HttpContext c) => AuthApi.Run(c, () => { var v = sop.Current(); return Ok(new { version = v, steps = Categories.All.SelectMany(k => sop.Steps(k.Code, v)) }); }));
+        app.MapPost("/api/followup/sop", (HttpContext c, SopBody b) => AuthApi.Run(c, () => Ok(new { version = sop.Publish(Me(c), (b.Steps ?? []).Select(s => new SopStep(s.Category, s.Code, s.Text, s.Sort, s.Kind ?? "tick", s.Optional, s.Choices)).ToList(), b.Note ?? "") })));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));
     }

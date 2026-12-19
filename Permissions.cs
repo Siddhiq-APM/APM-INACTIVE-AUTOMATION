@@ -23,6 +23,7 @@ public static class Permissions
         ("POST", "/api/followup/claim", Access.Support), ("POST", "/api/followup/handover", Access.Support), ("GET", "/api/followup/mine", Access.Support),
         ("GET", "/api/followup/pool", Access.Support), ("GET", "/api/followup/people", Access.Support), ("GET", "/api/followup/alerts", Access.Support),
         ("POST", "/api/followup/alerts/{id}/read", Access.Support),
+        ("GET", "/api/followup/sop", Access.Support), ("POST", "/api/followup/sop", Access.Admin),
         ("POST", "/api/followup/assign", Access.Lead), ("POST", "/api/followup/assign-device", Access.Lead),
         // team lead and admin: report downloads
         ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),

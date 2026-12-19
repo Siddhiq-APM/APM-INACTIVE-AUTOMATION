@@ -36,6 +36,13 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
             imei TEXT, created_at TEXT NOT NULL, due_at TEXT, read_at TEXT);
         CREATE INDEX alerts_user ON alerts(to_user_id, read_at);
         """,
+        """
+        CREATE TABLE sop_versions(version INTEGER PRIMARY KEY, created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id), note TEXT NOT NULL);
+        CREATE TABLE sop_steps(version INTEGER NOT NULL REFERENCES sop_versions(version), category TEXT NOT NULL, code TEXT NOT NULL, text TEXT NOT NULL,
+            sort INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'tick', optional INTEGER NOT NULL DEFAULT 0, choices TEXT, PRIMARY KEY(version, category, code));
+        CREATE TRIGGER sop_steps_no_update BEFORE UPDATE ON sop_steps BEGIN SELECT RAISE(ABORT, 'checklist versions are never edited'); END;
+        CREATE TRIGGER sop_steps_no_delete BEFORE DELETE ON sop_steps BEGIN SELECT RAISE(ABORT, 'checklist versions are never edited'); END;
+        """,
     ];
 
     public SqliteConnection Open()
