@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import secrets
 import urllib.error
 import urllib.request
 import zipfile
@@ -53,8 +54,14 @@ class FakeApm(BaseHTTPRequestHandler):
         pass
 
 
-def call(path, body=None, method=None, headers=None, local=True):
+ADMIN_PASSWORD = "Smoke-" + secrets.token_urlsafe(12)   # one-off, lives only in this process and the test server's environment
+SESSION = {"cookie": None}
+
+
+def call(path, body=None, method=None, headers=None, local=True, session=True):
     merged = {"X-APM-Request": "local"} if local else {}
+    if session and SESSION["cookie"]:
+        merged["Cookie"] = "apm_session=" + SESSION["cookie"]
     merged.update(headers or {})
     payload = None if body is None else json.dumps(body).encode()
     if payload is not None:
@@ -67,11 +74,16 @@ def call(path, body=None, method=None, headers=None, local=True):
     with response:
         text = response.read().decode()
         ctype = response.headers.get("Content-Type", "")
+        if path == "/api/auth/login" and response.status == 200:
+            for h in response.headers.get_all("Set-Cookie") or []:
+                if h.startswith("apm_session="):
+                    SESSION["cookie"] = h.split(";")[0].split("=", 1)[1]
+                    SESSION["flags"] = h.lower()
         return response.status, (json.loads(text) if "application/json" in ctype and text else text)
 
 
 def fetch_bytes(path):
-    return HTTP.open(urllib.request.Request(BASE + path), timeout=15).read()
+    return HTTP.open(urllib.request.Request(BASE + path, headers={"Cookie": "apm_session=" + SESSION["cookie"]}), timeout=15).read()
 
 
 def check(label, condition, detail=""):
@@ -150,7 +162,7 @@ def launch(data_dir, log):
     env.update({
         "ASPNETCORE_ENVIRONMENT": "Testing", "APM_IA_TEST_PORT": "5198",
         "Monitor__DataDirectory": str(data_dir), "Monitor__TnWorkerScript": "tests/fake_tn.py",
-        "Monitor__RequireChromeWorkers": "false", "Monitor__ApmApiUrl": "http://127.0.0.1:5199/apm",
+        "APM_IA_TEST_ADMIN_PASSWORD": ADMIN_PASSWORD, "Monitor__RequireChromeWorkers": "false", "Monitor__ApmApiUrl": "http://127.0.0.1:5199/apm",
     })
     server = subprocess.Popen(["dotnet", str(ROOT / "bin" / "Release" / "net10.0" / "ApmIa.dll")],
                               cwd=ROOT, env=env, stdout=log, stderr=log)
@@ -160,6 +172,9 @@ def launch(data_dir, log):
             raise RuntimeError("server exited: " + (data_dir / "server.log").read_text(errors="replace"))
         try:
             if call("/api/health")[0] == 200:
+                login = call("/api/auth/login", {"username": "test-admin", "password": ADMIN_PASSWORD}, session=False)
+                if login[0] != 200:
+                    raise RuntimeError("smoke login failed: HTTP %s" % login[0])
                 return server
         except urllib.error.URLError:
             pass
@@ -267,6 +282,35 @@ def main():
         code, body = call("/api/health")
         check("health ok", code == 200 and body["status"] == "ok", body)
         check("POST without X-APM-Request -> 403", call("/api/monitor/start", {}, "POST", local=False)[0] == 403)
+        # accounts and roles (follow-up spec rules 14 and 15)
+        flags = SESSION.get("flags", "")
+        check("login cookie is HttpOnly and SameSite=Strict", "httponly" in flags and "samesite=strict" in flags, flags.split(";", 1)[-1])
+        check("no session -> 401", call("/api/status", session=False)[0] == 401)
+        check("health needs no session", call("/api/health", session=False)[0] == 200)
+        check("auth state says setup is done", call("/api/auth/state", session=False)[1] == {"setupNeeded": False})
+        check("setup refused once an admin exists -> 409", call("/api/auth/setup", {"username": "x", "displayName": "x", "password": "Some-Long-Password-1"}, "POST", session=False)[0] == 409)
+        code, me = call("/api/me")
+        check("me says Admin", code == 200 and me["role"] == "Admin" and me["username"] == "test-admin", (code, me))
+        check("wrong password and unknown user give the same answer",
+              call("/api/auth/login", {"username": "test-admin", "password": "wrong-wrong-wrong"}, session=False)[1]
+              == call("/api/auth/login", {"username": "ghost", "password": "wrong-wrong-wrong"}, session=False)[1])
+        check("a password is never echoed back", ADMIN_PASSWORD not in json.dumps(call("/api/users")[1]))
+        code, made = call("/api/users", {"username": "smoke-support", "displayName": "Smoke Support", "role": "Support"})
+        check("admin creates a support user", code == 200 and len(made["oneTimePassword"]) >= 14, (code,))
+        saved = SESSION["cookie"]; SESSION["cookie"] = None
+        code, mine = call("/api/auth/login", {"username": "smoke-support", "password": made["oneTimePassword"]})
+        check("support logs in and must change the password", code == 200 and mine["mustChange"] is True and mine["role"] == "Support", (code, mine))
+        check("must-change blocks data (428)", call("/api/devices")[0] == 428)
+        code, _ = call("/api/auth/password", {"current": made["oneTimePassword"], "next": "Smoke-Support-Pass-77"})
+        check("support changes the password", code == 200, code)
+        check("support reads devices", call("/api/devices")[0] == 200)
+        check("support cannot change settings (403)", call("/api/settings", {}, "POST")[0] == 403)
+        check("support cannot list users (403)", call("/api/users")[0] == 403)
+        check("support cannot open raw APM details (403)", call("/api/devices/" + IMEIS[0] + "/apm")[0] == 403)
+        check("an unlisted route is refused (403)", call("/api/zzz")[0] == 403)
+        call("/api/auth/logout", {}, "POST")
+        check("after logout the old cookie is dead (401)", call("/api/devices")[0] == 401)
+        SESSION["cookie"] = saved
         check("Host: evil -> 403", call("/api/health", headers={"Host": "evil"})[0] == 403)
 
         code, body = call("/api/devices/import", {"text": "\n".join(IMEIS)})

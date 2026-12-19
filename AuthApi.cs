@@ -1,0 +1,53 @@
+namespace ApmIa;
+
+/// <summary>Login, first-admin setup, password change and user management routes. The permission table (Permissions.cs) decides who may call each one.</summary>
+public static class AuthApi
+{
+    public sealed record SetupBody(string? Username, string? DisplayName, string? Password);
+    public sealed record LoginBody(string? Username, string? Password);
+    public sealed record PasswordBody(string? Current, string? Next);
+    public sealed record NewUserBody(string? Username, string? DisplayName, string? Role);
+
+    // The relay adds this header to every request it forwards, so the PC can tell a remote caller from one on the PC itself.
+    static bool Remote(HttpContext c) => c.Request.Headers.ContainsKey("X-ApmIa-Remote");
+
+    static IResult Send(HttpContext c, Outcome o)
+    {
+        if (o.Token is not null)
+            c.Response.Cookies.Append(AuthGuard.Cookie, o.Token, new CookieOptions
+            {
+                HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true,
+                Secure = c.Request.IsHttps, // plain http on the PC itself; the relay's https leg sets it for remote viewers
+                MaxAge = TimeSpan.FromHours(12),
+            });
+        return Results.Json(o.Body, statusCode: o.Status);
+    }
+
+    static Session? Who(HttpContext c) => c.Items["session"] as Session;
+
+    public static void Map(WebApplication app)
+    {
+        var flow = app.Services.GetRequiredService<AuthFlow>();
+        var now = () => DateTimeOffset.UtcNow;
+
+        app.MapGet("/api/auth/state", () => Send(null!, flow.State()));
+        app.MapPost("/api/auth/setup", (HttpContext c, SetupBody b) =>
+            Send(c, flow.Setup(b.Username ?? "", b.DisplayName ?? "", b.Password ?? "", Remote(c), now())));
+        app.MapPost("/api/auth/login", (HttpContext c, LoginBody b) => Send(c, flow.Login(b.Username ?? "", b.Password ?? "", now())));
+        app.MapPost("/api/auth/logout", (HttpContext c) =>
+        {
+            if (c.Request.Cookies[AuthGuard.Cookie] is { Length: > 0 } t) flow.Logout(t);
+            c.Response.Cookies.Delete(AuthGuard.Cookie);
+            return Results.Ok(new { loggedOut = true });
+        });
+        app.MapPost("/api/auth/password", (HttpContext c, PasswordBody b) => Send(c, flow.ChangePassword(Who(c)!, b.Current ?? "", b.Next ?? "", now())));
+        app.MapGet("/api/me", (HttpContext c) => Send(c, flow.Me(Who(c)!)));
+
+        // Admin only (the guard); on top of that, never from the relay: accounts are managed on the PC.
+        IResult? NotRemote(HttpContext c) => Remote(c) ? Results.Json(new { error = "User management is done on the monitoring PC." }, statusCode: 403) : null;
+        app.MapGet("/api/users", (HttpContext c) => NotRemote(c) ?? Send(c, flow.List()));
+        app.MapPost("/api/users", (HttpContext c, NewUserBody b) => NotRemote(c) ?? Send(c, flow.CreateUser(Who(c)!, b.Username ?? "", b.DisplayName ?? "", b.Role ?? "")));
+        app.MapPost("/api/users/{id:long}/reset", (HttpContext c, long id) => NotRemote(c) ?? Send(c, flow.ResetUser(Who(c)!, id)));
+        app.MapPost("/api/users/{id:long}/deactivate", (HttpContext c, long id) => NotRemote(c) ?? Send(c, flow.DeactivateUser(Who(c)!, id)));
+    }
+}

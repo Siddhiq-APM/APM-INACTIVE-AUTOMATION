@@ -51,7 +51,8 @@ static class PermissionTests
         PasswordHasher.Iterations = 1_000;
         var db = new FollowupDb(Options.Create(new MonitorOptions { DataDirectory = dir }), new TestEnv(dir)); db.Migrate();
         var users = new UserService(db); var sessions = new SessionService(db);
-        var guard = new AuthGuard(sessions, new Audit(db));
+        var shellKey = new ShellKey(dir);
+        var guard = new AuthGuard(sessions, new Audit(db), shellKey);
         var sup = users.Create("sam", "Sam", Role.Support, "Sam-Pass-123456"); users.ChangePassword(sup.Id, "Sam-Pass-123456");
         var lead = users.Create("lee", "Lee", Role.Lead, "Lee-Pass-123456"); users.ChangePassword(lead.Id, "Lee-Pass-123456");
         var adm = users.Create("ann", "Ann", Role.Admin, "Ann-Pass-123456"); users.ChangePassword(adm.Id, "Ann-Pass-123456");
@@ -63,6 +64,22 @@ static class PermissionTests
             var ok = await guard.HandleAsync(ctx, T0.AddMinutes(1));
             return ok ? 200 : ctx.Response.StatusCode;
         }
+        // the desktop window's own key: only the two native calls, never from the relay, never with a wrong key
+        async Task<int> Shell(string method, string path, string? key, bool remote = false)
+        {
+            var ctx = new DefaultHttpContext(); ctx.Request.Method = method; ctx.Request.Path = path;
+            if (key is not null) ctx.Request.Headers["X-ApmIa-Shell"] = key;
+            if (remote) ctx.Request.Headers["X-ApmIa-Remote"] = "1";
+            return await guard.HandleAsync(ctx, T0) ? 200 : ctx.Response.StatusCode;
+        }
+        var saved = File.ReadAllText(Path.Combine(dir, "shell.key")).Trim();
+        T.Equal(shellKey.Value, saved, "shell_key_is_written_for_the_desktop_window");
+        T.Equal(200, await Shell("GET", "/api/status", saved), "the shell key reads status");
+        T.Equal(200, await Shell("POST", "/api/portals/login", saved), "and opens the Chrome login");
+        T.Equal(401, await Shell("POST", "/api/monitor/start", saved), "but nothing else: it is not an admin, it is not even a session (401)");
+        T.Equal(401, await Shell("GET", "/api/devices", saved), "no data routes either (401)");
+        T.Equal(401, await Shell("GET", "/api/status", "wrong-key"), "a wrong key is just no session");
+        T.Equal(401, await Shell("GET", "/api/status", saved, remote: true), "shell_key_refused_when_remote");
         var tSup = sessions.Start(sup.Id, T0); var tLead = sessions.Start(lead.Id, T0); var tAdm = sessions.Start(adm.Id, T0); var tNew = sessions.Start(fresh.Id, T0);
 
         T.Equal(401, await Call("GET", "/api/status", null), "no_session_is_401");

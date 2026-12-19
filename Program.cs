@@ -27,7 +27,7 @@ builder.WebHost.ConfigureKestrel(server =>
 });
 builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
-builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>(); // accounts (follow-up spec 2026-12-19)
+builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>().AddSingleton<AuthFlow>().AddSingleton(new ShellKey(dataDir)); // accounts (follow-up spec 2026-12-19)
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
 builder.Services.AddSingleton(new ApmDetails(dataDir));
 builder.Services.AddSingleton(new RelayConfig(dataDir))
@@ -52,6 +52,12 @@ var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(
 var store = app.Services.GetRequiredService<StateStore>();
 await store.InitializeAsync(CancellationToken.None);
 app.Services.GetRequiredService<FollowupDb>().Migrate();
+// Test builds only: the harness passes a one-off admin password in the environment. Production never reads it, and there is no default.
+if (app.Environment.IsEnvironment("Testing") && Environment.GetEnvironmentVariable("APM_IA_TEST_ADMIN_PASSWORD") is { Length: >= 12 } seeded)
+{
+    var accounts = app.Services.GetRequiredService<UserService>();
+    if (!accounts.AnyAdmin()) accounts.ChangePassword(accounts.Create("test-admin", "Test admin", Role.Admin, seeded).Id, seeded);
+}
 if (store.Read().Running) app.Services.GetRequiredService<SleepGuard>().Enable();
 await app.Services.GetRequiredService<MonitorService>().RequeueSuspectedAsync(CancellationToken.None);
 app.Use(async (context, next) =>
@@ -100,5 +106,6 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 app.MapGet("/api/health", () => new { status = "ok", application = "APM-INACTIVE-AUTOMATION" });
+AuthApi.Map(app);
 Api.Map(app);
 app.Run();

@@ -176,7 +176,7 @@ internal sealed class MainForm : Form
         refreshing = true;
         try
         {
-            using var response = await http.GetAsync("/api/status");
+            using var response = await http.SendAsync(Shell(HttpMethod.Get, "/api/status"));
             if (!response.IsSuccessStatusCode) throw new InvalidOperationException();
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var root = doc.RootElement;
@@ -219,7 +219,7 @@ internal sealed class MainForm : Form
         bool tnOk, running;
         try
         {
-            using var response = await http.GetAsync("/api/status");
+            using var response = await http.SendAsync(Shell(HttpMethod.Get, "/api/status"));
             if (!response.IsSuccessStatusCode) return;
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             tnOk = doc.RootElement.GetProperty("tnSession").GetProperty("ok").GetBoolean();
@@ -238,9 +238,20 @@ internal sealed class MainForm : Form
         FlashWindowEx(ref info);
     }
 
+    // The server writes a fresh key to data\shell.key at each start; with it the window may read status and open the Chrome login, and nothing else.
+    private static HttpRequestMessage Shell(HttpMethod method, string path)
+    {
+        var request = new HttpRequestMessage(method, path);
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Start-Supervisor.ps1"))) dir = dir.Parent;
+        try { if (dir is not null) request.Headers.Add("X-ApmIa-Shell", File.ReadAllText(Path.Combine(dir.FullName, "data", "shell.key")).Trim()); }
+        catch (IOException) { } // server not started yet: the call is refused and the window shows "starting"
+        return request;
+    }
+
     private async Task Post(string path, object? body = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, path);
+        using var request = Shell(HttpMethod.Post, path);
         request.Headers.Add("X-APM-Request", "local");
         if (body is not null) request.Content = JsonContent.Create(body);
         await http.SendAsync(request);

@@ -47,6 +47,7 @@ async function api(path, body, method) {
   if (method !== 'GET') headers['X-APM-Request'] = 'local';
   const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
+  if ((r.status === 401 || r.status === 428) && window.ME) { location.reload(); throw Error(data.error || 'Please sign in again.'); } // session ended or a password change is due
   if (!r.ok) throw Error(data.error || 'The local request failed.');
   return data;
 }
@@ -93,7 +94,7 @@ function renderHealth(error) {
   if (navSettings && s.remote) navSettings.innerHTML = '<span>⚕</span> Health log';
   box.innerHTML =
     hp(run ? 'ok' : 'bad', run ? '● Monitoring' : '■ Stopped', run ? 'Running since ' + fullDate(s.runningSince) : 'Devices are not being checked') +
-    (s.remote ? hp('warn', '👁 View only', 'Remote view: monitoring is controlled on the monitoring PC') :
+    (s.remote ? hp('warn', '👁 View only', 'View only: monitoring is controlled by an admin') :
     '<button class="hbtn ' + (run ? 'stop' : 'start') + '" data-action="toggle">' + (run ? 'Stop' : '▶ Start monitoring') + '</button>') +
     hp(chrome, 'Chrome ' + w.alive + '/' + w.configured) +
     hp(s.tnSession.ok ? 'ok' : 'bad', 'TN login ' + (s.tnSession.ok ? '✓' : '✗'), s.tnSession.error || '') +
@@ -301,6 +302,7 @@ const busy = () => document.activeElement?.matches?.('#content select, #content 
 async function poll(first) {
   try {
     status = await api('/api/status');
+    if (window.ME && window.ME.role !== 'Admin') status.remote = true; // view only for everyone but the admin; the server refuses the rest anyway
     loginAlert();
     const [evs, att, cats] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention), api('/api/categories')]);
     attention = att; catChanges = cats;

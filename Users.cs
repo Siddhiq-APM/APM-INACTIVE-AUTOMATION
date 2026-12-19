@@ -74,6 +74,8 @@ public sealed class UserService(FollowupDb db)
         return ok ? Get(id) : null;
     }
 
+    public bool IsLocked(string username, DateTimeOffset now) { using var c = db.Open(); return Failures(c, Name(username), now) >= MaxFailures; }
+
     static long Failures(SqliteConnection c, string name, DateTimeOffset now)
     {
         using var q = c.CreateCommand();

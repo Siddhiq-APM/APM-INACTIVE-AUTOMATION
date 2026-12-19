@@ -312,3 +312,11 @@ pre.detail{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:
 #apm-full .sblock dd{overflow-wrap:anywhere}
 .apm-all{margin-top:16px}.apm-all summary{cursor:pointer;font-weight:600}.apm-all .check{margin:10px 0;display:block}.apm-all td{overflow-wrap:anywhere}.apm-all .apm-blank{display:none}.apm-all.show-empty .apm-blank{display:table-row}
 @media(max-width:700px){#apm-full table{min-width:0}}
+
+/* ---- Login gate and signed-in user ---- */
+.gate{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:var(--bg)}.gate[hidden]{display:none}
+.gate-card{width:min(420px,92vw);background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-lg);padding:26px;display:grid;gap:12px}
+.gate-card h1{margin:0;font-size:22px}.gate-card label{display:grid;gap:4px;font-size:13px;color:var(--muted)}.gate-card input{padding:9px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;color:var(--ink)}
+.gate-error{min-height:1.2em;margin:0;color:var(--red);font-size:13px}
+.who{margin-left:auto;font-size:13px;color:var(--muted);display:flex;gap:6px;align-items:center}
+.role-support [data-action="dl-xlsx"],.role-support [data-action="dl-cats"],.role-support [data-action="dl-zip"]{display:none}

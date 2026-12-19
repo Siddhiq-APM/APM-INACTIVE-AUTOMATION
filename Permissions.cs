@@ -39,7 +39,8 @@ public static class Permissions
         .OrderBy(t => t.Template.Contains('{') ? 1 : 0)
         .Select(t => (t.Method, new Regex("^" + Regex.Replace(Regex.Escape(t.Template), @"\\\{[^}]+\}", "[^/]+") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), t.Access))];
 
-    public static bool IsListed(string method, string template) => Table.Any(t => t.Method == method && t.Template == template);
+    /// <summary>Route constraints such as {id:long} are not part of the table's text.</summary>
+    public static bool IsListed(string method, string template) { template = Regex.Replace(template, @"\{(\w+):[^}]+\}", "{$1}"); return Table.Any(t => t.Method == method && t.Template == template); }
 
     public static Access For(string method, string path)
     {

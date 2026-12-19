@@ -17,6 +17,7 @@ CategoryServiceTests.Run();
 MissingPacketTests.Run();
 AuthTests.Run();
 PermissionTests.Run();
+AuthFlowTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();
