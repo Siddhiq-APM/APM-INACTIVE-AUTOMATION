@@ -13,7 +13,10 @@ builder.WebHost.UseUrls(Environment.GetEnvironmentVariable("APM_IA_RELAY_URLS") 
 builder.WebHost.ConfigureKestrel(k => k.AddServerHeader = false);
 builder.Logging.ClearProviders();
 var app = builder.Build();
-new RelayHub(key, line => Console.WriteLine($"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss} {line}")).Map(app);
+// Sign-in is accepted only over https. Behind a TLS-terminating proxy (nginx, Caddy), set APM_IA_RELAY_TRUST_PROXY=1 and have the proxy send X-Forwarded-Proto.
+var trustProxy = Environment.GetEnvironmentVariable("APM_IA_RELAY_TRUST_PROXY") == "1";
+new RelayHub(key, line => Console.WriteLine($"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss} {line}"),
+    ctx => ctx.Request.IsHttps || (trustProxy && ctx.Request.Headers["X-Forwarded-Proto"] == "https")).Map(app);
 Console.WriteLine($"APM IA relay listening on {string.Join(", ", app.Urls.DefaultIfEmpty(Environment.GetEnvironmentVariable("APM_IA_RELAY_URLS") ?? "http://0.0.0.0:50201"))}");
 await app.RunAsync();
 return 0;

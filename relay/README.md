@@ -1,7 +1,15 @@
 # APM Inactive Automation – remote viewer relay
 
-Shows the monitoring PC's pages **read-only** at `http://78.46.190.117:50201`: live monitor, devices, events,
-report downloads and the health log. Nothing can be changed from there, and nothing is stored on the server.
+Shows the monitoring PC's pages at `http://78.46.190.117:50201`: live monitor, devices, events,
+report downloads and the health log. Nothing is stored on the server.
+
+## Sign-in needs https
+Since version 2.0.0 every page asks the viewer to sign in with an account made on the monitoring PC. A password must
+never cross the internet in clear text, so **sign-in works only when the relay is reached over https and the PC
+connects with a `wss://` address**. Put a certificate in front of the relay (Caddy or nginx terminating TLS, with
+`APM_IA_RELAY_TRUST_PROXY=1` so the relay trusts the proxy's `X-Forwarded-Proto: https`), then on the monitoring PC
+open Settings, Remote viewer, enter the `wss://` address and tick *Allow sign-in through the relay*. Until then the relay
+only shows the sign-in page and refuses sign-in ("remote login not enabled"); nothing else is visible.
 
 ## 1. Choose a key
 Any secret of **at least 16 characters**. The same key goes on the server and on the monitoring PC.

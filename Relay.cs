@@ -17,18 +17,51 @@ namespace ApmIa;
 // Frames on one WebSocket: server -> agent text {"id","method","path"} or {"id","cancel":true};
 // agent -> server text {"id","status","headers"} then binary [id:4 bytes big-endian][chunk], an empty chunk ending the body.
 
-/// <summary>What a remote viewer may ask for: viewing and downloads only, GET/HEAD, exact paths.</summary>
+/// <summary>What a remote viewer may ask for: viewing and downloads (GET/HEAD, exact paths), signing in and out, and the follow-up routes.</summary>
 public static partial class RelayRules
 {
     static readonly HashSet<string> Exact = new(StringComparer.Ordinal)
     {
-        "/", "/index.html", "/app.js", "/styles.css", "/favicon.ico",
+        "/", "/index.html", "/app.js", "/login.js", "/styles.css", "/favicon.ico", "/api/me", "/api/auth/state",
         "/api/status", "/api/attention", "/api/categories", "/api/devices", "/api/events", "/api/health", "/api/issues",
         "/api/reports/summary.xlsx", "/api/reports/categories.xlsx", "/api/reports/logs.zip", "/api/diagnostics.zip",
     };
 
     [GeneratedRegex(@"^/api/devices/\d{15}$|^/api/events/[A-Za-z0-9-]{1,64}$", RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
+
+    // Sign in, out and change password: POST only. Everything under /api/followup/ takes any method; the PC checks the session and role.
+    static readonly HashSet<string> AuthPosts = new(StringComparer.Ordinal) { "/api/auth/login", "/api/auth/logout", "/api/auth/password" };
+    [GeneratedRegex(@"^/api/followup/[A-Za-z0-9._/-]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex FollowupPattern();
+    [GeneratedRegex(@"^apm_session=[A-Za-z0-9_-]{1,200}$", RegexOptions.CultureInvariant)]
+    private static partial Regex SessionPair();
+
+    /// <summary>Request bodies ride inside one text frame, so they are small: logins and follow-up saves are a few hundred bytes.</summary>
+    public const int MaxBody = 8 * 1024;
+    public const string SessionCookieName = "apm_session";
+
+    /// <summary>These two carry a password: refused unless the viewer's connection is https and the PC has remote login switched on.</summary>
+    public static bool IsCredentialPost(string method, string target) => method == "POST" && target.Split('?', 2)[0] is "/api/auth/login" or "/api/auth/password";
+
+    /// <summary>Of a viewer's Cookie header, only <c>apm_session=value</c> goes on; everything else is dropped.</summary>
+    public static string? SessionCookie(string? header)
+    {
+        foreach (var part in (header ?? "").Split(';'))
+            if (part.Trim() is var p && p.StartsWith(SessionCookieName + "=", StringComparison.Ordinal) && SessionPair().IsMatch(p)) return p;
+        return null;
+    }
+
+    /// <summary>Of the PC's Set-Cookie answers, only the session cookie comes back, rebuilt with our own flags (the PC's attributes are not trusted).</summary>
+    public static string? NormalizeSetCookie(string raw, bool secure)
+    {
+        var pair = raw.Split(';', 2)[0].Trim();
+        if (!pair.StartsWith(SessionCookieName + "=", StringComparison.Ordinal)) return null;
+        var value = pair[(SessionCookieName.Length + 1)..];
+        if (value.Length > 0 && !SessionPair().IsMatch(pair)) return null;
+        var flags = "; Path=/; HttpOnly; SameSite=Strict" + (secure ? "; Secure" : "");
+        return value.Length == 0 ? pair + flags + "; Max-Age=0" : pair + flags + "; Max-Age=43200";
+    }
 
     /// <summary>Response headers passed through to the viewer; nothing else is copied.</summary>
     public static readonly string[] Headers = ["Content-Type", "Content-Disposition", "Content-Security-Policy",
@@ -37,10 +70,11 @@ public static partial class RelayRules
     /// <param name="target">The raw request target (path and query) as the viewer sent it.</param>
     public static bool Allowed(string method, string target)
     {
-        if (method is not ("GET" or "HEAD")) return false;
         var path = target.Split('?', 2)[0];
         if (path.Length == 0 || path.Contains('%') || path.Contains('\\') || path.Contains("//") || path.Contains("..")) return false;
-        return Exact.Contains(path) || Pattern().IsMatch(path);
+        if (method is "GET" or "HEAD") return Exact.Contains(path) || Pattern().IsMatch(path) || FollowupPattern().IsMatch(path);
+        if (method is "POST" or "PUT" or "PATCH" or "DELETE") return (method == "POST" && AuthPosts.Contains(path)) || FollowupPattern().IsMatch(path);
+        return false;
     }
 
     public static string Proof(string key, string nonceBase64) =>
@@ -83,8 +117,9 @@ public static partial class RelayRules
 }
 
 /// <summary>Server side: holds the monitoring PC's connection and forwards allowed viewer requests through it.</summary>
-public sealed class RelayHub(string key, Action<string>? log = null)
+public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpContext, bool>? isSecure = null)
 {
+    readonly Func<HttpContext, bool> secure = isSecure ?? (c => c.Request.IsHttps);
     public const int MaxInFlight = 20;
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(180);
 
@@ -179,6 +214,22 @@ public sealed class RelayHub(string key, Action<string>? log = null)
             log?.Invoke($"{method} {target.Split('?')[0]} {ctx.Response.StatusCode}");
             return;
         }
+        string? body = null;
+        if (method is not ("GET" or "HEAD"))
+        {
+            // A custom header cannot be sent by another site's form or image, so this is the cross-site request check.
+            if (!ctx.Request.Headers.ContainsKey("X-APM-Request")) { await Json(ctx, 403, "Request not allowed."); return; }
+            if (RelayRules.IsCredentialPost(method, target) && !secure(ctx)) { await Json(ctx, 403, "remote login not enabled"); return; }
+            if (ctx.Request.ContentLength > RelayRules.MaxBody) { await Json(ctx, 413, "Request too large."); return; }
+            var buf = new byte[RelayRules.MaxBody + 1]; var n = 0; int r;
+            while (n < buf.Length && (r = await ctx.Request.Body.ReadAsync(buf.AsMemory(n), ctx.RequestAborted)) > 0) n += r;
+            if (n > RelayRules.MaxBody) { await Json(ctx, 413, "Request too large."); return; }
+            if (n > 0)
+            {
+                if (ctx.Request.ContentType?.StartsWith("application/json", StringComparison.OrdinalIgnoreCase) != true) { await Json(ctx, 415, "JSON only."); return; }
+                body = Convert.ToBase64String(buf, 0, n);
+            }
+        }
         var a = agent;
         if (a is null) { await Plain(ctx, 503, "The monitoring PC is offline. This page shows the APM Inactive Automation monitor when it is connected."); return; }
         if (Interlocked.Increment(ref inFlight) > MaxInFlight)
@@ -194,11 +245,12 @@ public sealed class RelayHub(string key, Action<string>? log = null)
         cts.CancelAfter(Timeout);
         try
         {
-            await RelayRules.SendTextAsync(a.Ws, a.Send, new { id, method, path = target }, cts.Token);
+            await RelayRules.SendTextAsync(a.Ws, a.Send, new { id, method, path = target, cookie = RelayRules.SessionCookie(ctx.Request.Headers.Cookie.ToString()), body }, cts.Token);
             var head = await p.Head.Task.WaitAsync(cts.Token);
             ctx.Response.StatusCode = head.Status;
             foreach (var h in RelayRules.Headers)
                 if (head.Headers.TryGetValue(h, out var v)) ctx.Response.Headers[h] = v;
+            if (head.Headers.TryGetValue("Set-Cookie", out var setCookie) && RelayRules.NormalizeSetCookie(setCookie, secure(ctx)) is { } ours) ctx.Response.Headers.SetCookie = ours;
             await foreach (var chunk in p.Body.Reader.ReadAllAsync(cts.Token))
             {
                 if (chunk.Length == 0) break;
@@ -221,6 +273,8 @@ public sealed class RelayHub(string key, Action<string>? log = null)
         }
     }
 
+    static Task Json(HttpContext ctx, int status, string error) { ctx.Response.StatusCode = status; return ctx.Response.WriteAsJsonAsync(new { error }); }
+
     static async Task Plain(HttpContext ctx, int status, string text)
     {
         ctx.Response.StatusCode = status;
@@ -235,7 +289,8 @@ public static class RelayAgent
     public enum Outcome { Closed, WrongKey }
 
     /// <summary>Runs one connection until it closes. Throws on connect errors.</summary>
-    public static async Task<Outcome> RunAsync(Uri server, string key, Uri local, HttpClient http, Action? connected, CancellationToken ct)
+    /// <param name="remoteLogin">Whether this PC allows people to sign in through the relay (only ever true on a wss:// relay address).</param>
+    public static async Task<Outcome> RunAsync(Uri server, string key, Uri local, HttpClient http, Action? connected, CancellationToken ct, Func<bool>? remoteLogin = null)
     {
         using var ws = new ClientWebSocket();
         ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
@@ -250,7 +305,7 @@ public static class RelayAgent
         {
             while (true)
             {
-                var m = await RelayRules.ReceiveAsync(ws, 16 * 1024, ct);
+                var m = await RelayRules.ReceiveAsync(ws, 32 * 1024, ct);
                 if (m is null) return ws.CloseStatus == WebSocketCloseStatus.PolicyViolation ? Outcome.WrongKey : Outcome.Closed;
                 if (m.Value.Type != WebSocketMessageType.Text) continue;
                 using var doc = JsonDocument.Parse(m.Value.Data);
@@ -259,11 +314,13 @@ public static class RelayAgent
                 if (doc.RootElement.TryGetProperty("cancel", out _)) { if (running.TryRemove(id, out var c)) Stop(c); continue; }
                 var method = doc.RootElement.GetProperty("method").GetString() ?? "";
                 var path = doc.RootElement.GetProperty("path").GetString() ?? "";
+                var cookie = doc.RootElement.TryGetProperty("cookie", out var ck) ? ck.GetString() : null;
+                var body = doc.RootElement.TryGetProperty("body", out var bd) && bd.ValueKind == JsonValueKind.String ? Convert.FromBase64String(bd.GetString()!) : null;
                 var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 running[id] = cts;
                 _ = Task.Run(async () =>
                 {
-                    try { await AnswerAsync(ws, send, id, method, path, local, http, cts.Token); }
+                    try { await AnswerAsync(ws, send, id, method, path, cookie, body, local, http, remoteLogin?.Invoke() ?? false, cts.Token); }
                     catch { } // the viewer's request fails on the server side; this connection carries on
                     finally { running.TryRemove(id, out _); cts.Dispose(); }
                 }, CancellationToken.None);
@@ -275,7 +332,7 @@ public static class RelayAgent
         static void Stop(CancellationTokenSource c) { try { c.Cancel(); } catch (ObjectDisposedException) { } }
     }
 
-    static async Task AnswerAsync(WebSocket ws, SemaphoreSlim send, int id, string method, string path, Uri local, HttpClient http, CancellationToken ct)
+    static async Task AnswerAsync(WebSocket ws, SemaphoreSlim send, int id, string method, string path, string? cookie, byte[]? body, Uri local, HttpClient http, bool remoteLogin, CancellationToken ct)
     {
         if (!RelayRules.Allowed(method, path)) // second guard: never trust the server's filter alone
         {
@@ -283,17 +340,30 @@ public static class RelayAgent
             await RelayRules.SendChunkAsync(ws, send, id, ReadOnlyMemory<byte>.Empty, ct);
             return;
         }
-        using var req = new HttpRequestMessage(method == "HEAD" ? HttpMethod.Head : HttpMethod.Get, new Uri(local, path));
+        var write = method is not ("GET" or "HEAD");
+        if (write && !remoteLogin) // this PC has not switched on remote sign-in (or its relay address is not wss://)
+        {
+            await RelayRules.SendTextAsync(ws, send, new { id, status = 403, headers = new Dictionary<string, string> { ["Content-Type"] = "application/json" } }, ct);
+            await RelayRules.SendChunkAsync(ws, send, id, Encoding.UTF8.GetBytes("{\"error\":\"remote login not enabled\"}"), ct);
+            await RelayRules.SendChunkAsync(ws, send, id, ReadOnlyMemory<byte>.Empty, ct);
+            return;
+        }
+        using var req = new HttpRequestMessage(new HttpMethod(method), new Uri(local, path));
         req.Headers.Add("X-ApmIa-Remote", "1");
+        if (write) req.Headers.Add("X-APM-Request", "local"); // the relay already required the viewer to send its own
+        if (RelayRules.SessionCookie(cookie) is { } session) req.Headers.Add("Cookie", session);
+        if (body is { Length: > 0 and <= RelayRules.MaxBody }) { req.Content = new ByteArrayContent(body); req.Content.Headers.ContentType = new("application/json"); }
         using var res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         var headers = new Dictionary<string, string>();
         foreach (var h in RelayRules.Headers)
             if (res.Headers.TryGetValues(h, out var v) || res.Content.Headers.TryGetValues(h, out v)) headers[h] = string.Join(", ", v);
+        if (res.Headers.TryGetValues("Set-Cookie", out var cookies))
+            foreach (var raw in cookies) if (RelayRules.NormalizeSetCookie(raw, false) is { } kept) { headers["Set-Cookie"] = kept; break; }
         await RelayRules.SendTextAsync(ws, send, new { id, status = (int)res.StatusCode, headers }, ct);
-        await using var body = await res.Content.ReadAsStreamAsync(ct);
+        await using var answer = await res.Content.ReadAsStreamAsync(ct);
         var buffer = new byte[RelayRules.Chunk];
         int n;
-        while ((n = await body.ReadAsync(buffer, ct)) > 0) await RelayRules.SendChunkAsync(ws, send, id, buffer.AsMemory(0, n), ct);
+        while ((n = await answer.ReadAsync(buffer, ct)) > 0) await RelayRules.SendChunkAsync(ws, send, id, buffer.AsMemory(0, n), ct);
         await RelayRules.SendChunkAsync(ws, send, id, ReadOnlyMemory<byte>.Empty, ct);
     }
 }

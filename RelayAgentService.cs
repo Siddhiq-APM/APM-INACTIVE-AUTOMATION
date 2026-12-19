@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace ApmIa;
 
-public sealed record RelaySettings(string Address, string Key);
+public sealed record RelaySettings(string Address, string Key, bool RemoteLogin = false);
 
 /// <summary>Remote viewer settings of this monitoring PC: relay address and key, DPAPI-encrypted like the portal credentials.</summary>
 public sealed class RelayConfig(string dataDir)
@@ -27,6 +27,10 @@ public sealed class RelayConfig(string dataDir)
     }
 
     public void Delete() { try { File.Delete(path); } catch (IOException) { } }
+
+    /// <summary>Remote sign-in sends passwords through the relay, so it needs a wss:// (https) relay address.</summary>
+    public static string? ValidateRemoteLogin(string? address, bool on) =>
+        on && !(Uri.TryCreate(address, UriKind.Absolute, out var u) && u.Scheme == "wss") ? "Remote sign-in needs a wss:// relay address (a relay with a certificate). Passwords never travel over plain ws://." : null;
 
     /// <summary>Error text, or null when the address and key can be saved.</summary>
     public static string? Validate(string? address, string? key, bool keyStored)
@@ -63,11 +67,12 @@ public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri l
             var host = new Uri(cfg.Address).Authority;
             try
             {
+                var loginOn = cfg.RemoteLogin && new Uri(cfg.Address).Scheme == "wss"; // the gate: never on plain ws://
                 var outcome = await RelayAgent.RunAsync(new Uri(cfg.Address), cfg.Key, local, http, () =>
                 {
                     State = "Connected"; delay = 5;
-                    issues.Write("relay", "info", $"Remote viewer: connected to {host}");
-                }, cts.Token);
+                    issues.Write("relay", "info", $"Remote viewer: connected to {host}" + (loginOn ? " (remote sign-in on)" : ""));
+                }, cts.Token, () => loginOn);
                 if (outcome == RelayAgent.Outcome.WrongKey)
                 {
                     if (State != "Wrong key") issues.Write("relay", "warning", $"Remote viewer: {host} rejected the key");

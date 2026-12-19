@@ -529,9 +529,10 @@ async function renderSettings() {
           (i.repeats ? ' <span class="sub">(+' + i.repeats + ' more)</span>' : '') + (i.detail ? '<details><summary class="sub">details</summary><pre class="detail">' + esc(i.detail) + '</pre></details>' : '') + '</td></tr>').join('') + '</tbody></table>'
           : '<p>No problems recorded today or yesterday.</p>') + '</div></div>',
       remote: '<div class="card"><div class="card-head"><h2>Remote viewer</h2><span class="hpill ' + (rv.state === 'Connected' ? 'ok' : rv.state === 'Off' ? 'idle' : 'bad') + '">' + esc(rv.state || '') + '</span></div><div class="card-body">' +
-        '<p class="sub">Shows these pages read-only at the relay server (no login there). Viewers can see the monitor, devices and events and download reports and the health log; they cannot change anything. The key must match APM_IA_RELAY_KEY on the server.</p>' +
+        '<p class="sub">Shows these pages at the relay server. Viewers sign in with their own account (Support, Team lead or Admin) and see only what that role allows. The key must match APM_IA_RELAY_KEY on the server.</p>' +
         '<div class="set-grid"><div class="field"><label for="rv-addr">Relay address</label><input id="rv-addr" value="' + esc(rv.address || '') + '"></div>' +
         '<div class="field"><label for="rv-key">Relay key</label><input id="rv-key" type="password" autocomplete="new-password" placeholder="' + (rv.keySet ? 'Saved (type to change)' : 'At least 16 characters') + '"></div></div>' +
+        '<label class="check"><input id="rv-login" type="checkbox"' + (rv.remoteLogin ? ' checked' : '') + '> Allow sign-in through the relay <span class="sub">(only with a wss:// address; passwords never travel over plain ws://)</span></label>' +
         '<div class="actions"><button class="button" data-action="save-relay">Save and connect</button>' + (rv.keySet ? '<button class="button secondary" data-action="relay-off">Turn off</button>' : '') + '</div></div></div>',
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
     };
@@ -606,7 +607,7 @@ document.addEventListener('click', async e => {
     else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
-    else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
+    else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value, remoteLogin: $('rv-login').checked }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
     else if (a === 'relay-off') { if (!confirm('Turn off the remote viewer? The remote page will show "offline".')) return; await api('/api/relay', { off: true }); toast('Remote viewer turned off.'); renderSettings(); }
     else if (a === 'save-cred') {
       const id = p.p, username = $('u-' + id).value.trim() || credsCache[id] || '';

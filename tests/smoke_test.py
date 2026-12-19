@@ -306,6 +306,7 @@ def main():
         check("support reads devices", call("/api/devices")[0] == 200)
         check("support cannot change settings (403)", call("/api/settings", {}, "POST")[0] == 403)
         check("support cannot list users (403)", call("/api/users")[0] == 403)
+        check("users are not managed through the relay (403 with the relay header)", call("/api/users", headers={"X-ApmIa-Remote": "1"})[0] == 403)
         check("support cannot open raw APM details (403)", call("/api/devices/" + IMEIS[0] + "/apm")[0] == 403)
         check("an unlisted route is refused (403)", call("/api/zzz")[0] == 403)
         call("/api/auth/logout", {}, "POST")
