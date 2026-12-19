@@ -23,6 +23,7 @@ AssignmentTests.Run();
 HandoverTests.Run();
 SopTests.Run();
 FollowupTests.Run();
+FreshCheckTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

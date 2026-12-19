@@ -14,6 +14,29 @@ static class TnQueueTests
         T.Null(q.Take(0, 3, now, Array.Empty<string>(), none, five), "avoid slot 0");
         T.Equal("A", q.Take(1, 3, now, Array.Empty<string>(), none, five)?.Imei, "slot 1 takes");
 
+        // follow-up checks: after a confirmation, before everything else, two at a time, never held back by minRecheck
+        q = new TnQueue();
+        var recent = (Func<string, DateTimeOffset?>)(_ => now.AddSeconds(-5));
+        q.Request("R", TnPriority.ApmChanged, now);
+        q.Request("F", TnPriority.Followup, now);
+        q.Request("C", TnPriority.Confirm, now);
+        T.Equal("C", q.Take(0, 3, now, Array.Empty<string>(), recent, five)?.Imei, "followup_priority_after_confirm_before_rest: confirm first");
+        T.Equal("F", q.Take(1, 3, now, Array.Empty<string>(), recent, five)?.Imei, "then the follow-up check, even though TN was read 5 s ago");
+        T.Equal("R", q.Take(2, 3, now, Array.Empty<string>(), none, five)?.Imei, "then the rest");
+
+        q = new TnQueue();
+        foreach (var i in new[] { "F1", "F2", "F3" }) q.Request(i, TnPriority.Followup, now);
+        T.Equal("F1", q.Take(0, 3, now, Array.Empty<string>(), none, five)?.Imei, "first fresh check");
+        T.Equal("F2", q.Take(1, 3, now, Array.Empty<string>(), none, five)?.Imei, "second fresh check");
+        T.Null(q.Take(2, 3, now, Array.Empty<string>(), none, five), "cap_two_fresh_checks_at_once_third_is_queued: no third");
+        T.Equal(1, q.FollowupPosition("F3"), "third waits at position 1");
+        T.Equal(0, q.FollowupPosition("F1"), "a running one is position 0");
+        T.Null(q.FollowupPosition("nobody"), "unknown device has no position");
+        q.Request("K", TnPriority.Confirm, now, isCanary: true);
+        T.Equal("K", q.Take(2, 3, now, Array.Empty<string>(), none, five)?.Imei, "confirm_and_canary_never_wait_for_fresh_checks");
+        q.Done("F1");
+        T.Equal("F3", q.Take(2, 3, now, Array.Empty<string>(), none, five)?.Imei, "a finished check frees the place");
+
         q = new TnQueue();
         q.Request("A", TnPriority.Confirm, now, avoidSlot: 0);
         T.Equal("A", q.Take(0, 1, now, Array.Empty<string>(), none, five)?.Imei, "alive 1 ignores avoid");

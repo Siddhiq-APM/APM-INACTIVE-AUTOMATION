@@ -40,6 +40,8 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         using var r = q.ExecuteReader(); return r.Read() ? Row(r) : null;
     }
 
+    public string? ImeiOf(long id) => ById(id)?.Imei;
+
     public FollowupView Get(string imei)
     {
         Followup? open = null; var history = new List<Followup>();

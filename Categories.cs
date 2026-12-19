@@ -133,7 +133,7 @@ public static class Categories
 }
 
 /// <summary>Re-evaluates every device's categories once a minute while monitoring runs, storing each start/clear.</summary>
-public sealed class CategoryService(IReadingSink monitor, StateStore store, JournalStore journal, ILogger<CategoryService> log) : BackgroundService
+public sealed class CategoryService(IReadingSink monitor, StateStore store, JournalStore journal, ILogger<CategoryService> log, FollowupService? followups = null) : BackgroundService
 {
     Dictionary<string, Dictionary<string, string>> previous = [];
     /// <summary>The latest pass's findings, so the UI can show a category seen once and awaiting its confirming pass.</summary>
@@ -186,5 +186,10 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
                 if (x.Devices.Any(d => d.Imei == imei)) { if (open.Count == 0) x.Categories.Remove(imei); else x.Categories[imei] = open; }
             return 0;
         }, false, ct);
+        // An open follow-up whose main category just changed keeps its ticks, gets the new steps and tells its owner.
+        if (followups is not null)
+            foreach (var imei in updates.Keys)
+                try { followups.OnCategoryChange(imei, now); }
+                catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or ClaimRefused) { log.LogWarning("Follow-up category update skipped: {Type}", e.GetType().Name); }
     }
 }

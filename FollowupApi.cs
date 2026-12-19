@@ -70,7 +70,16 @@ public static class FollowupApi
         app.MapPost("/api/followup/{id:long}/entry", (HttpContext c, long id, EntryBody b) => AuthApi.Run(c, () =>
             Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup)), now()) })));
         // The fresh check is looked up on the server (never trusted from the page); until it exists a live close is refused.
-        app.MapPost("/api/followup/{id:long}/close", (HttpContext c, long id, CloseBody b) => AuthApi.Run(c, () => { followups.Close(Me(c), id, b.FinalStatus ?? "", Day(b.NextFollowup), null, now()); return Ok(new { closed = true }); }));
+        app.MapPost("/api/followup/{imei}/check", (HttpContext c, string imei) => AuthApi.Run(c, () =>
+        {
+            if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");
+            var by = Me(c);
+            if (svc.OpenFor(imei) is not { } held || (held.AssigneeId != by.UserId && by.Role is not (Role.Lead or Role.Admin))) throw new ForbiddenException("This device is with someone else.");
+            return Ok(new { checkId = c.RequestServices.GetRequiredService<FreshCheckService>().Start(by, imei, now()) });
+        }));
+        app.MapGet("/api/followup/check/{checkId}", (HttpContext c, string checkId) => AuthApi.Run(c, () =>
+            c.RequestServices.GetRequiredService<FreshCheckService>().Progress(checkId) is { } p ? Ok(new { stage = p.Stage, result = p.Result, error = p.Error }) : throw new ClaimRefused("No such check.")));
+        app.MapPost("/api/followup/{id:long}/close", (HttpContext c, long id, CloseBody b) => AuthApi.Run(c, () => { var by = Me(c); var imei = followups.ImeiOf(id) ?? throw new ClaimRefused("No such follow-up."); followups.Close(by, id, b.FinalStatus ?? "", Day(b.NextFollowup), c.RequestServices.GetRequiredService<FreshCheckService>().Latest(imei), now()); return Ok(new { closed = true }); }));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));
     }

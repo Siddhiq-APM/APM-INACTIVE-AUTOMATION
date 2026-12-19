@@ -26,6 +26,7 @@ public static class Permissions
         ("GET", "/api/followup/sop", Access.Support), ("POST", "/api/followup/sop", Access.Admin),
         ("GET", "/api/followup/codes", Access.Support), ("GET", "/api/followup/{imei}", Access.Support), ("GET", "/api/followup/{id}/entries", Access.Support),
         ("POST", "/api/followup/{imei}/open", Access.Support), ("POST", "/api/followup/{id}/tick", Access.Support),
+        ("POST", "/api/followup/{imei}/check", Access.Support), ("GET", "/api/followup/check/{checkId}", Access.Support),
         ("POST", "/api/followup/{id}/entry", Access.Support), ("POST", "/api/followup/{id}/close", Access.Support),
         ("POST", "/api/followup/assign", Access.Lead), ("POST", "/api/followup/assign-device", Access.Lead),
         // team lead and admin: report downloads
