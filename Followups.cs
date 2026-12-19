@@ -42,6 +42,13 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         using var r = q.ExecuteReader(); return r.Read() ? Row(r) : null;
     }
 
+    /// <summary>A note written by someone other than the owner (an escalation answer). Append-only like every entry.</summary>
+    public void AddNote(long followupId, long byId, string remarks, DateTimeOffset now)
+    {
+        var f = ById(followupId) ?? throw new ClaimRefused("No such follow-up.");
+        Insert(f, byId, new(null, null, null, null, null, remarks.Length > MaxRemarks ? remarks[..MaxRemarks] : remarks, null), now);
+    }
+
     /// <summary>Everything done to this device's follow-up, newest first: who, what, when. Read from the append-only audit log, so it outlives the device.</summary>
     public IReadOnlyList<HistoryRow> History(string imei)
     {

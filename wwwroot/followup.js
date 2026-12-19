@@ -17,7 +17,7 @@
     const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
     const c = await load();
     const stoppedView = await api('/api/followup/stopped'); // first: it raises today's "you left work" alert
-    const [mine, pool, alerts, people] = await Promise.all([api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : []]);
+    const [mine, pool, alerts, people, esc2] = await Promise.all([api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : [], api('/api/followup/escalations')]);
     const freeOf = k => (pool.find(p => p.code === k) || {}).free || 0;
     const now = Date.now();
     const rows = mine.map(m => {
@@ -29,6 +29,8 @@
       (a.imei ? '<button class="button secondary" data-fu="show" data-imei="' + esc(a.imei) + '">View</button> ' : '') + '<button class="button secondary" data-fu="read" data-id="' + a.id + '">Dismiss</button></li>').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>My work</h1><p class="sub">' + mine.length + ' device' + (mine.length === 1 ? '' : 's') + ' with you.</p></div></div>' +
       (stoppedView.items.length ? '<div class="card"><div class="card-head"><h2>Where you stopped</h2></div><div class="table-wrap"><table><thead><tr><th>IMEI</th><th>Category</th><th>Done</th><th>Step reached</th><th>Why you left</th><th></th></tr></thead><tbody>' + stoppedView.items.map(i => '<tr><td>' + esc(i.imei) + '</td><td>' + chip(i.category) + '</td><td>' + (i.started ? i.percent + '%' : 'not started') + '</td><td>' + esc(i.stepReached || '') + '</td><td>' + esc(i.lastReason || '') + '</td><td><button class="button" data-fu="open" data-imei="' + esc(i.imei) + '">Go back</button></td></tr>').join('') + '</tbody></table></div></div>' : '') +
+      (esc2.open.length ? '<div class="card"><div class="card-head"><h2>Open requests for help</h2></div><div class="card-body"><ul class="plain">' + esc2.open.map(e => '<li><b>' + esc(e.imei) + '</b> · ' + esc(e.cause) + ' · ' + esc(e.raisedBy) + ' → ' + esc(e.to) + '<br>' + esc(e.message) +
+        '<form class="inline-form" data-answer="' + e.id + '"><label class="wide">Your answer <input name="result" maxlength="1000" required></label> <button class="button secondary" type="submit">Answer</button></form></li>').join('') + '</ul></div></div>' : '') +
       (alerts.length ? '<div class="card alert-card"><div class="card-head"><h2>Alerts</h2></div><div class="card-body"><ul class="plain">' + al + '</ul></div></div>' : '') +
       '<div class="card"><div class="card-head"><h2>Take devices</h2></div><div class="card-body"><form id="claim-form" class="inline-form">' +
       '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '">' + esc(k.code + ' · ' + k.title + ' (' + freeOf(k.code) + ' free)') + '</option>').join('') + '</select></label> ' +
@@ -47,6 +49,7 @@
     checkRun++;
     const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
     const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
+    const people = await api('/api/followup/people'), causes = (await api('/api/followup/escalations')).causes;
     const act = activityCard(await api('/api/followup/history/' + encodeURIComponent(imei)));
     current = { imei, v };
     const o = v.open;
@@ -76,6 +79,11 @@
       '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label>' +
       '<label class="wide">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>' +
       '<button class="button" type="submit">Save note</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Ask someone for help</h2></div><div class="card-body"><form id="escalate-form" class="inline-form">' +
+      '<label>Who <select name="to">' + people.map(p => '<option value="' + p.id + '">' + esc(p.name + ' (' + p.role + ')') + '</option>').join('') + '</select></label> ' +
+      '<label>About <select name="cause">' + causes.map(x => '<option>' + esc(x) + '</option>').join('') + '</select></label> ' +
+      '<label class="wide">What you need <input name="message" maxlength="1000" required></label> <button class="button secondary" type="submit">Send</button></form>' +
+      '<form id="outside-form" class="inline-form"><label>Someone outside the app <input name="who" maxlength="100" placeholder="e.g. SIM vendor" required></label> <label class="wide">What they said <input name="answer" maxlength="800" required></label> <button class="button secondary" type="submit">Record</button></form></div></div>' +
       '<div class="card"><div class="card-head"><h2>Leave for now</h2></div><div class="card-body"><form id="leave-form" class="inline-form">' +
       '<label class="wide">Why are you leaving it? <input name="reason" maxlength="500" required></label> ' +
       '<label>Remind me <select name="mins"><option value="15">in 15 minutes</option><option value="30">in 30 minutes</option><option value="60">in 1 hour</option><option value="custom">at a time I choose</option></select></label> ' +
@@ -130,13 +138,16 @@
     try { await api('/api/followup/' + current.v.open.id + '/tick', body); renderFollowup(current.imei); } catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; }
   });
   document.addEventListener('submit', async e => {
-    const f = e.target; if (!['claim-form', 'assign-form', 'entry-form', 'close-form', 'leave-form'].includes(f.id)) return;
+    const f = e.target; if (!['claim-form', 'assign-form', 'entry-form', 'close-form', 'leave-form', 'escalate-form', 'outside-form'].includes(f.id) && !f.dataset.answer) return;
     e.preventDefault(); const d = Object.fromEntries(new FormData(f).entries());
     const blank = v => (v === '' || v === undefined) ? null : v;
     try {
       if (f.id === 'claim-form') { const r = await api('/api/followup/claim', { category: d.category, count: +d.count }); toast('Took ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'assign-form') { const r = await api('/api/followup/assign', { assigneeId: +d.assignee, category: d.category, count: +d.count }); toast('Assigned ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'entry-form') { await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup) }); toast('Note saved.'); renderFollowup(current.imei); }
+      else if (f.dataset.answer) { await api('/api/followup/escalations/' + f.dataset.answer + '/answer', { result: d.result }); toast('Answer sent.'); renderMyWork(); }
+      else if (f.id === 'escalate-form') { await api('/api/followup/escalate', { imei: current.imei, toUserId: +d.to, cause: d.cause, message: d.message }); toast('Sent.'); f.reset(); }
+      else if (f.id === 'outside-form') { await api('/api/followup/' + current.v.open.id + '/outside', { who: d.who, answer: d.answer }); toast('Recorded.'); renderFollowup(current.imei); }
       else if (f.id === 'leave-form') {
         const at = d.mins === 'custom' ? new Date(d.at) : new Date(Date.now() + (+d.mins) * 60000);
         if (isNaN(at)) throw Error('Choose the time to be reminded.');

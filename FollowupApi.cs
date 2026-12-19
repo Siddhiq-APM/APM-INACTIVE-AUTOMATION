@@ -11,6 +11,9 @@ public static class FollowupApi
     public sealed record TickBody(string? Step, bool Done, string? Note, string? Choice);
     public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup);
     public sealed record LeaveBody(string? Reason, DateTimeOffset RemindAt);
+    public sealed record EscalateBody(string? Imei, long ToUserId, string? Cause, string? Message);
+    public sealed record AnswerBody(string? Result);
+    public sealed record OutsideBody(string? Who, string? Answer);
     public sealed record CloseBody(string? FinalStatus, string? NextFollowup);
     public sealed record HandOverBody(string? Imei, long ToUserId, string? Reason);
 
@@ -92,6 +95,14 @@ public static class FollowupApi
             st.RaiseDaily(me.UserId, t); var v = st.Get(me.UserId, t);
             return Ok(new { batches = v.Batches, items = v.Items, pending = v.Pending });
         }));
+        app.MapGet("/api/followup/escalations", (HttpContext c) => AuthApi.Run(c, () => Ok(new
+        {
+            causes = EscalationService.Causes,
+            open = c.RequestServices.GetRequiredService<EscalationService>().Open(Me(c)).Select(e => new { id = e.Id, imei = e.Imei, raisedBy = e.RaisedByName, to = e.ToName, toId = e.ToUserId, cause = e.Cause, message = e.Message, at = e.At }),
+        })));
+        app.MapPost("/api/followup/escalate", (HttpContext c, EscalateBody b) => AuthApi.Run(c, () => Ok(new { id = c.RequestServices.GetRequiredService<EscalationService>().Raise(Me(c), b.Imei ?? "", b.ToUserId, b.Cause ?? "", b.Message ?? "", now()) })));
+        app.MapPost("/api/followup/escalations/{id:long}/answer", (HttpContext c, long id, AnswerBody b) => AuthApi.Run(c, () => { c.RequestServices.GetRequiredService<EscalationService>().Answer(Me(c), id, b.Result ?? "", now()); return Ok(new { answered = true }); }));
+        app.MapPost("/api/followup/{id:long}/outside", (HttpContext c, long id, OutsideBody b) => AuthApi.Run(c, () => { c.RequestServices.GetRequiredService<EscalationService>().RecordOutside(Me(c), id, b.Who ?? "", b.Answer ?? "", now()); return Ok(new { recorded = true }); }));
         app.MapPost("/api/followup/{id:long}/leave", (HttpContext c, long id, LeaveBody b) => AuthApi.Run(c, () => { var p = followups.Leave(Me(c), id, b.Reason ?? "", b.RemindAt, now()); return Ok(new { left = true, remindAt = p.RemindAt }); }));
         app.MapPost("/api/followup/{id:long}/close", (HttpContext c, long id, CloseBody b) => AuthApi.Run(c, () => { var by = Me(c); var imei = followups.ImeiOf(id) ?? throw new ClaimRefused("No such follow-up."); followups.Close(by, id, b.FinalStatus ?? "", Day(b.NextFollowup), c.RequestServices.GetRequiredService<FreshCheckService>().Latest(imei), now()); return Ok(new { closed = true }); }));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));

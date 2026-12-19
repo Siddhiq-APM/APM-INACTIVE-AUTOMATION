@@ -62,6 +62,12 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
             reason TEXT NOT NULL, remind_at TEXT NOT NULL, created_at TEXT NOT NULL, resumed_at TEXT, due_alerted_at TEXT, late_alerted_at TEXT);
         CREATE INDEX pauses_followup ON pauses(followup_id);
         """,
+        """
+        CREATE TABLE escalations(id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL, followup_id INTEGER NOT NULL REFERENCES followups(id),
+            raised_by INTEGER NOT NULL REFERENCES users(id), to_user_id INTEGER NOT NULL REFERENCES users(id), cause TEXT NOT NULL, message TEXT NOT NULL,
+            created_at TEXT NOT NULL, answered_by INTEGER REFERENCES users(id), answered_at TEXT, result TEXT);
+        CREATE INDEX escalations_open ON escalations(to_user_id) WHERE answered_at IS NULL;
+        """,
     ];
 
     public SqliteConnection Open()
