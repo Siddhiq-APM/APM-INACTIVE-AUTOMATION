@@ -20,7 +20,7 @@ public sealed record FollowupView(Followup? Open, IReadOnlyList<Followup> Histor
 
 /// <summary>One follow-up per device at a time. The owner (or a team lead or admin, who then takes the device over) works the checklist,
 /// writes entries and closes it. Entries and the history are append-only.</summary>
-public sealed class FollowupService(FollowupDb db, AssignmentService assignments, SopService sop, AlertService alerts, StateStore store)
+public sealed class FollowupService(FollowupDb db, AssignmentService assignments, SopService sop, AlertService alerts, StateStore store, WatchService? watches = null)
 {
     readonly Audit audit = new(db);
     static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
@@ -283,6 +283,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         if (nextFollowup is { } next) assignments.SetHold(f.Imei, IstMidnight(next));
         else assignments.Release(f.Imei, "closed", now);
         audit.Write(by.UserId, "followup.close", f.Imei, finalStatus, now);
+        if (finalStatus == FollowupCodes.SolvedLive) watches?.Start(f.Imei, by.UserId, now);
     }
 
     // ---- category changes --------------------------------------------------------------------------------------------------

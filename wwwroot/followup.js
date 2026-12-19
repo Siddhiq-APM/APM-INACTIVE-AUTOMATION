@@ -22,7 +22,7 @@
     const now = Date.now();
     const rows = mine.map(m => {
       const held = m.holdUntil && new Date(m.holdUntil).getTime() > now;
-      return '<tr><td>' + esc(m.imei) + '</td><td>' + chip(m.category) + '</td><td>' + esc(when(m.since)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
+      return '<tr><td>' + esc(m.imei) + '</td><td>' + chip(m.category) + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
         '<td><button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
     }).join('');
     const al = alerts.map(a => '<li><b>' + esc(a.subject) + '</b> <span class="sub">' + esc(when(a.at)) + '</span> ' +

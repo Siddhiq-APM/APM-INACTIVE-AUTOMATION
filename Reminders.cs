@@ -45,7 +45,29 @@ public sealed class ReminderService(FollowupDb db, AlertService alerts, UserServ
                     alerts.Raise(u.Id, AlertKind.Late, $"{who} has not gone back to device {p.Imei[^6..]} (reminder was due {p.RemindAt.ToOffset(TimeSpan.FromHours(5.5)):dd MMM HH:mm} IST): {p.Reason}", p.Imei, p.RemindAt);
             }
         }
+        ReturnHeld(now);
         return Task.CompletedTask;
+    }
+
+    /// <summary>A device kept for its next follow-up date comes back to its owner's list on that day, with an alert, once.</summary>
+    void ReturnHeld(DateTimeOffset now)
+    {
+        var due = new List<(long Id, string Imei, long Owner)>();
+        using (var c = db.Open())
+        {
+            using var q = c.CreateCommand();
+            q.CommandText = "SELECT id, imei, assignee_id FROM assignments WHERE released_at IS NULL AND hold_until IS NOT NULL AND hold_until <= $t"; q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now));
+            using var r = q.ExecuteReader(); while (r.Read()) due.Add((r.GetInt64(0), r.GetString(1), r.GetInt64(2)));
+        }
+        foreach (var d in due)
+        {
+            using (var c = db.Open())
+            {
+                using var q = c.CreateCommand(); q.CommandText = "UPDATE assignments SET hold_until = NULL WHERE id = $id AND hold_until IS NOT NULL"; q.Parameters.AddWithValue("$id", d.Id);
+                if (q.ExecuteNonQuery() != 1) continue;
+            }
+            alerts.Raise(d.Owner, AlertKind.Reminder, $"Device {d.Imei[^6..]} is due for follow-up today.", d.Imei, null, now);
+        }
     }
 
     /// <summary>Marks the alert level done; false when another tick already did (so nothing is raised twice).</summary>

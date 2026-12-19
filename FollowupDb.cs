@@ -68,6 +68,11 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
             created_at TEXT NOT NULL, answered_by INTEGER REFERENCES users(id), answered_at TEXT, result TEXT);
         CREATE INDEX escalations_open ON escalations(to_user_id) WHERE answered_at IS NULL;
         """,
+        """
+        CREATE TABLE watches(id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL, owner_id INTEGER NOT NULL REFERENCES users(id), started_at TEXT NOT NULL,
+            until TEXT NOT NULL, ended_at TEXT, outcome TEXT);
+        CREATE UNIQUE INDEX one_open_watch ON watches(imei) WHERE ended_at IS NULL;
+        """,
     ];
 
     public SqliteConnection Open()

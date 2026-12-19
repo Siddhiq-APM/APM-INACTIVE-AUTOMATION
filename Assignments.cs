@@ -151,6 +151,18 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
     }
 
     /// <summary>Keeps a finished-for-now device with its owner but out of the pile until <paramref name="until"/>.</summary>
+    /// <summary>Puts a recovered device that went offline again back in its previous owner's list. False when someone already holds it.</summary>
+    public bool Reopen(string imei, long ownerId, DateTimeOffset now)
+    {
+        if (OpenFor(imei) is not null) return false;
+        var cats = store.Read().Categories;
+        var main = cats.TryGetValue(imei, out var open) ? Categories.MainCategory(open.Keys) : null;
+        using var c = db.Open();
+        Insert(c, imei, main ?? "B4", ownerId, null, "relapsed", ownerId, now);
+        audit.Write(null, "assignment.relapsed", imei, $"back to user {ownerId}", now);
+        return true;
+    }
+
     public void SetHold(string imei, DateTimeOffset? until)
     {
         using var c = db.Open();
