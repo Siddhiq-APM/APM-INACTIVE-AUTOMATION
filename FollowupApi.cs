@@ -95,6 +95,12 @@ public static class FollowupApi
             st.RaiseDaily(me.UserId, t); var v = st.Get(me.UserId, t);
             return Ok(new { batches = v.Batches, items = v.Items, pending = v.Pending });
         }));
+        app.MapGet("/api/followup/team", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<TeamService>().Get(Me(c), now()))));
+        app.MapGet("/api/followup/report.xlsx", (HttpContext c) =>
+        {
+            var team = c.RequestServices.GetRequiredService<TeamService>();
+            return Results.File(FollowupReport.Build(team.Get(Me(c), now())), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-followup_{JournalStore.IstDay(now()):yyyy-MM-dd}.xlsx");
+        });
         app.MapGet("/api/followup/escalations", (HttpContext c) => AuthApi.Run(c, () => Ok(new
         {
             causes = EscalationService.Causes,

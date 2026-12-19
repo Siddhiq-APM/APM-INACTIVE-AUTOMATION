@@ -169,6 +169,19 @@
   }
   setTimeout(badge, 1500); setInterval(badge, 60000);
 
+  // ---------- Team ----------
+  async function renderTeam() {
+    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const t = await api('/api/followup/team');
+    const rows = t.rows.map(r => '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.role) + '</td><td>' + r.open + '</td><td>' + r.inProgress + '</td><td>' + r.done + '</td><td>' + r.percent + '%</td><td>' + (r.overdue ? '<span class="hpill bad">' + r.overdue + '</span>' : '0') + '</td><td>' + esc(when(r.lastActivity)) + '</td></tr>').join('');
+    const pool = Object.entries(t.unassigned).map(([k, n]) => '<span class="hpill idle">' + esc(k) + ': ' + n + '</span> ').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Team</h1><p class="sub">' + (privileged() ? 'Everyone, and what nobody holds yet.' : 'Your own numbers.') + '</p></div>' +
+      (privileged() ? '<div><a class="button secondary" href="/api/followup/report.xlsx">Download report</a></div>' : '') + '</div>' +
+      '<div class="card"><div class="table-wrap"><table><thead><tr><th>Name</th><th>Role</th><th>Devices held</th><th>In progress</th><th>Closed today</th><th>Average done</th><th>Overdue</th><th>Last activity</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      (privileged() ? '<div class="card"><div class="card-head"><h2>Nobody holds yet</h2></div><div class="card-body">' + pool + '<p class="sub">' + t.openEscalations + ' open request' + (t.openEscalations === 1 ? '' : 's') + ' for help.</p></div></div>' : '');
+  }
+
+  window.renderTeam = renderTeam;
   window.renderMyWork = renderMyWork;
   window.renderFollowup = () => renderFollowup();
 })();

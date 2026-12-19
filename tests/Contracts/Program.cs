@@ -29,6 +29,7 @@ StoppedTests.Run();
 HistoryTests.Run();
 EscalationTests.Run();
 WatchTests.Run();
+TeamTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

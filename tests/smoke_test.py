@@ -285,6 +285,13 @@ def scenario(data_dir, restart):
     check("a released device cannot be opened again by support (400)", opened[0] == 400, opened)
     SESSION["cookie"] = lead
     check("a team lead opens a free device", call(f"/api/followup/{dev}/open", {}, "POST")[0] == 200)
+    check("lead reads the team page", len(call("/api/followup/team")[1]["rows"]) >= 4)
+    check("lead downloads the follow-up report", fetch_bytes("/api/followup/report.xlsx")[:2] == b"PK")
+    SESSION["cookie"] = sup3
+    check("support sees one row on the team page", len(call("/api/followup/team")[1]["rows"]) == 1)
+    check("support cannot download the follow-up report (403)", call("/api/followup/report.xlsx")[0] == 403)
+    check("history is readable by support", call(f"/api/followup/history/{dev}")[0] == 200)
+    SESSION["cookie"] = lead
     SESSION["cookie"] = admin_cookie
 
     restart()  # graceful exit + relaunch; start is NOT called again
