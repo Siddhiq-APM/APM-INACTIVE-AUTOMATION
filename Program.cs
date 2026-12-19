@@ -27,6 +27,7 @@ builder.WebHost.ConfigureKestrel(server =>
 });
 builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
+builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>(); // accounts (follow-up spec 2026-12-19)
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
 builder.Services.AddSingleton(new ApmDetails(dataDir));
 builder.Services.AddSingleton(new RelayConfig(dataDir))
@@ -50,6 +51,7 @@ app.Lifetime.ApplicationStopped.Register(() => { issues.Write("server", "info", 
 var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Requests");
 var store = app.Services.GetRequiredService<StateStore>();
 await store.InitializeAsync(CancellationToken.None);
+app.Services.GetRequiredService<FollowupDb>().Migrate();
 if (store.Read().Running) app.Services.GetRequiredService<SleepGuard>().Enable();
 await app.Services.GetRequiredService<MonitorService>().RequeueSuspectedAsync(CancellationToken.None);
 app.Use(async (context, next) =>

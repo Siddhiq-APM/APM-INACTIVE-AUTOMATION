@@ -7,6 +7,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.7" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Remove="DesktopProgram.cs" />
     <Compile Remove="tests\**\*.cs" />
     <Compile Remove="relay\**" />

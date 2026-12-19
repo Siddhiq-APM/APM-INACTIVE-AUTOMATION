@@ -1,0 +1,89 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Options;
+
+namespace ApmIa;
+
+/// <summary>The follow-up database (followup.db in the data directory): accounts, sessions, audit and, in later tasks, the follow-up work.</summary>
+public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnvironment environment)
+{
+    public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetFullPath(options.Value.DataDirectory, environment.ContentRootPath), "followup.db");
+
+    // Numbered migrations, applied in order inside one transaction each; PRAGMA user_version records how far this file has got.
+    static readonly string[] Migrations =
+    [
+        """
+        CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE, display_name TEXT NOT NULL,
+            role INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, must_change INTEGER NOT NULL DEFAULT 1, pw_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL);
+        CREATE INDEX sessions_user ON sessions(user_id);
+        CREATE TABLE login_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL COLLATE NOCASE, at TEXT NOT NULL, ok INTEGER NOT NULL);
+        CREATE INDEX login_attempts_user ON login_attempts(username, at);
+        CREATE TABLE audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, user_id INTEGER, action TEXT NOT NULL, imei TEXT, detail TEXT);
+        CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+        CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+        CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        """,
+    ];
+
+    public SqliteConnection Open()
+    {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path }.ToString());
+        c.Open();
+        using var p = c.CreateCommand();
+        p.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;";
+        p.ExecuteNonQuery();
+        return c;
+    }
+
+    public void Migrate()
+    {
+        using var c = Open();
+        using var v = c.CreateCommand(); v.CommandText = "PRAGMA user_version";
+        var have = Convert.ToInt32(v.ExecuteScalar(), CultureInfo.InvariantCulture);
+        for (var i = have; i < Migrations.Length; i++)
+        {
+            using var tx = c.BeginTransaction();
+            using var m = c.CreateCommand(); m.Transaction = tx; m.CommandText = Migrations[i]; m.ExecuteNonQuery();
+            using var u = c.CreateCommand(); u.Transaction = tx; u.CommandText = $"PRAGMA user_version = {i + 1}"; u.ExecuteNonQuery();
+            tx.Commit();
+        }
+    }
+
+    public string Setting(string key, string fallback)
+    {
+        using var c = Open();
+        using var q = c.CreateCommand(); q.CommandText = "SELECT value FROM settings WHERE key = $k"; q.Parameters.AddWithValue("$k", key);
+        return q.ExecuteScalar() as string ?? fallback;
+    }
+
+    public void SetSetting(string key, string value)
+    {
+        using var c = Open();
+        using var q = c.CreateCommand();
+        q.CommandText = "INSERT INTO settings(key, value) VALUES($k, $v) ON CONFLICT(key) DO UPDATE SET value = $v";
+        q.Parameters.AddWithValue("$k", key); q.Parameters.AddWithValue("$v", value);
+        q.ExecuteNonQuery();
+    }
+
+    /// <summary>Sortable UTC text for every time column.</summary>
+    public static string Stamp(DateTimeOffset t) => t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
+}
+
+/// <summary>One line per data-changing action. The table refuses UPDATE and DELETE.</summary>
+public sealed class Audit(FollowupDb db)
+{
+    public void Write(long? userId, string action, string? imei, string? detail, DateTimeOffset? at = null)
+    {
+        using var c = db.Open();
+        using var q = c.CreateCommand();
+        q.CommandText = "INSERT INTO audit(at, user_id, action, imei, detail) VALUES($at, $u, $a, $i, $d)";
+        q.Parameters.AddWithValue("$at", FollowupDb.Stamp(at ?? DateTimeOffset.UtcNow));
+        q.Parameters.AddWithValue("$u", (object?)userId ?? DBNull.Value);
+        q.Parameters.AddWithValue("$a", action);
+        q.Parameters.AddWithValue("$i", (object?)imei ?? DBNull.Value);
+        q.Parameters.AddWithValue("$d", (object?)detail ?? DBNull.Value);
+        q.ExecuteNonQuery();
+    }
+}
