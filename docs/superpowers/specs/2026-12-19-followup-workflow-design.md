@@ -16,6 +16,7 @@ whether the category changed, and the lead can see who did what and what is stil
   monitoring of devices that came back online (alert if they drop again).
 
 ## Non-goals
+- No import of the existing Excel tracker's follow-ups or history (user's decision: start fresh).
 - No sending of device commands, SMS, activation, recharge or SIM changes from this app (the handover forbids it too).
 - No SMS or e-mail alerts in this version; alerts are inside the app (list, badge, sound).
 - No customer or dealer phone numbers, owner names or addresses are read, stored or exported in this version (see Open items).
@@ -185,6 +186,8 @@ iteration count (use the current .NET/OWASP recommendation), polling intervals w
 5. **TN only**, as decided earlier. One database on one PC. Other states are a later design.
 6. **Fresh checks cannot starve the monitor.** New queue priority `Followup` sits after Confirm and before the rest, at most 2 fresh
    TN checks run at once; beyond that the page says "queued, position N". Confirm checks and canaries always go first.
+
+7. **Excel tracker: start fresh (user's decision).** No importer; the app begins empty. The tracker stays as a reference file.
 
 ## Open items
 - **Checklist text:** the step lists are not in the handover PDF. Phase 3 needs the SOP document or the v5.1 workbook.
