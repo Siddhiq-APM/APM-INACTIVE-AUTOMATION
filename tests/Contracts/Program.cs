@@ -20,5 +20,6 @@ DiagnosticsTests.Run();
 WorkerIssueTests.Run();
 DataResetTests.Run();
 TnPassTests.Run();
+TnListTests.Run();
 RelayTests.Run();
 Console.WriteLine("ALL PASSED");

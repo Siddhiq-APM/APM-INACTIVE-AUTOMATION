@@ -14,6 +14,9 @@ public interface ITnRunner
 {
     Task<TnRaw> CheckAsync(string imei, int slot, CancellationToken ct);
     Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct);
+    /// <summary>Reads TN's "vehicles" list. Never throws: a failure is a table with Ok false.</summary>
+    Task<TnTable> ReadTableAsync(int slot, string what, CancellationToken ct) =>
+        Task.FromResult(new TnTable(false, false, "not supported", 0, null, []));
 }
 
 /// <summary>Runs the Python TN workers (0-based slot). Worker failures never throw; they come back as ok:false.</summary>
@@ -36,6 +39,18 @@ public sealed class TnRunner(IOptions<MonitorOptions> options, IWebHostEnvironme
         catch (JsonException) { return Fail("malformed worker output"); }
     }
 
+    public async Task<TnTable> ReadTableAsync(int slot, string what, CancellationToken ct)
+    {
+        TnTable Fail(string error) => new(false, false, error, 0, null, []);
+        var script = Path.Combine(Path.GetDirectoryName(CheckScript)!, "tn_list.py");
+        // One Chrome reads the whole list by IMEI prefix in about 45 minutes (18 Dec trial); the report takes a minute.
+        var (line, error) = await RunAsync(script, [slot.ToString(CultureInfo.InvariantCulture), what], ct,
+            what == "vehicles" ? TimeSpan.FromMinutes(120) : TimeSpan.FromMinutes(5));
+        if (line is null) return Fail(error!);
+        try { return JsonSerializer.Deserialize<TnTable>(line, Web) ?? Fail("malformed worker output"); }
+        catch (JsonException) { return Fail("malformed worker output"); }
+    }
+
     public async Task<TnPage> KeepAliveAsync(int slot, CancellationToken ct)
     {
         var script = Path.Combine(Path.GetDirectoryName(CheckScript)!, "tn_keepalive.py");
@@ -51,8 +66,9 @@ public sealed class TnRunner(IOptions<MonitorOptions> options, IWebHostEnvironme
         catch (JsonException) { return TnPage.Unknown; }
     }
 
-    async Task<(string? LastLine, string? Error)> RunAsync(string script, string[] args, CancellationToken ct)
+    async Task<(string? LastLine, string? Error)> RunAsync(string script, string[] args, CancellationToken ct, TimeSpan? limit = null)
     {
+        var allowed = limit ?? Timeout;
         var psi = new ProcessStartInfo(options.Value.PythonExecutable)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -66,7 +82,7 @@ public sealed class TnRunner(IOptions<MonitorOptions> options, IWebHostEnvironme
         var stdout = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var stderr = p.StandardError.ReadToEndAsync(CancellationToken.None); // drained so the worker never blocks on a full pipe
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(Timeout);
+        timeout.CancelAfter(allowed);
         try
         {
             await p.WaitForExitAsync(timeout.Token);
@@ -82,7 +98,7 @@ public sealed class TnRunner(IOptions<MonitorOptions> options, IWebHostEnvironme
             try { p.Kill(entireProcessTree: true); } catch (Exception) { }
             ct.ThrowIfCancellationRequested();
             IssueLog.Current?.Write("worker/" + Path.GetFileNameWithoutExtension(script), "warning",
-                $"Python worker {Path.GetFileName(script)} did not finish within {Timeout.TotalSeconds:0} s and was stopped");
+                $"Python worker {Path.GetFileName(script)} did not finish within {allowed.TotalSeconds:0} s and was stopped");
             return (null, "timeout");
         }
     }

@@ -173,10 +173,10 @@ async def run(slot, what, out):
 
 
 def main() -> int:
-    ia_config.exit_with_parent(330)  # server timeout is 300 s
     out = {"ok": False, "notAuthenticated": False, "error": None, "total": 0, "refreshedText": None, "rows": []}
     try:
         slot, what = int(sys.argv[1]), sys.argv[2]
+        ia_config.exit_with_parent(7500 if what == "vehicles" else 330)  # the server stops it after 120 min / 5 min
         if what not in ("vehicles", "report", "refreshed") or not 0 <= slot < len(ia_config.WORKER_PORTS):
             raise ValueError("usage: tn_list.py <slot> vehicles|report|refreshed")
         asyncio.run(run(slot, what, out))

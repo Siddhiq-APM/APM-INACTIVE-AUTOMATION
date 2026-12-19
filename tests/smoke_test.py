@@ -323,6 +323,25 @@ def main():
 
         scenario(data_dir, restart)
 
+        # TN's own device list: two devices appear without an import, and the Devices page loses Import (the switch).
+        before = call("/api/devices")[1]["total"]
+        (ROOT / "tests" / ".artifacts" / "fake_tn_list.json").write_text(json.dumps([
+            {"imei": "860000000000101", "vehicle": "TN00XX0101", "chassis": "CH0101", "rto": "RTO, Test", "class": "Goods Carrier", "status": "VAHAN Uploaded", "franchisee": "TEST DEALER"},
+            {"imei": "860000000000102", "vehicle": "TN00XX0102", "chassis": "CH0102", "rto": "RTO, Test", "class": "Bus", "status": "VAHAN Uploaded", "franchisee": "TEST DEALER"}]), encoding="utf-8")
+        check("tn list refused while the switch is off", call("/api/tn-list/read", {}, "POST")[0] == 400)
+        cfg = call("/api/settings")[1]
+        check("switch is off by default", cfg["useTnList"] is False, cfg)
+        cfg["useTnList"] = True
+        check("turn the switch on", call("/api/settings", cfg, "POST")[1]["useTnList"] is True)
+        code, body = call("/api/tn-list/read", {}, "POST")
+        check("tn list read", code == 200 and body["ok"] and body["added"] == 2 and body["total"] == 2, (code, body))
+        check("two devices appeared without an import", call("/api/devices")[1]["total"] == before + 2)
+        st = call("/api/status")[1]["tnList"]
+        check("status reports the read", st["on"] and st["total"] == 2 and st["at"] and not st["reading"], st)
+        cfg["useTnList"] = False
+        call("/api/settings", cfg, "POST")
+        check("import still works with the switch off", call("/api/devices/import", {"text": "860000000000103"})[1]["imported"] == 1)
+
         if hold:
             print("SMOKE PASSED")
             print(f"HOLD: server up at {BASE} (fakes running). Ctrl+C to stop.", flush=True)

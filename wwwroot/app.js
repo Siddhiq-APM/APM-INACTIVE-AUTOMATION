@@ -315,7 +315,7 @@ window.addEventListener('focus', () => poll());
 // ---------- Devices ----------
 function renderDevices() {
   $('content').innerHTML =
-    '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div><button class="button" data-action="import">Upload IMEIs</button></div>' +
+    '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div>' + (status?.tnList?.on ? '' : '<button class="button" data-action="import">Upload IMEIs</button>') + '</div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="tn-unknown">TN unknown</option><option value="apm-unknown">APM unknown</option>' +
     '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
@@ -510,7 +510,8 @@ async function renderSettings() {
         num('s-cat-flap', 'A2 flapping: offline events in 24 h', s.catFlapCount ?? 2, 2, 20) + num('s-cat-csq', 'B3 weak signal: CSQ below', s.catCsqBelow ?? 12, 1, 31) +
         num('s-cat-sats', 'B3 low GPS: satellites below', s.catSatsBelow ?? 7, 1, 40) + num('s-cat-main', 'B1 main power below (V)', s.catMainVoltsBelow ?? 10, 1, 40) +
         num('s-workers', 'Chrome workers (1–15)', s.workerCount ?? 10, 1, 15, 'Each worker needs its own TN login (CAPTCHA). 10–12 is a safe range. Applies right away.') +
-        '</div><div class="actions"><label class="check"><input id="s-auto" type="checkbox"' + (s.autoStart ? ' checked' : '') + '> Start automatically when Windows signs in</label><label class="check"><input id="s-sound" type="checkbox"' + (s.sound ? ' checked' : '') + '> Sound on TN inactive</label><button class="button" data-action="save-settings">Save settings</button></div></div></div>',
+        '</div><div class="actions"><label class="check"><input id="s-tnlist" type="checkbox"' + (s.useTnList ? ' checked' : '') + '> Use TN\'s device list (no Excel upload)</label><button class="button secondary" data-action="tn-list-read">Read TN list now</button><span id="tn-list-note" class="sub">' + esc(tnListNote(status?.tnList)) + '</span></div>' +
+        '<div class="actions"><label class="check"><input id="s-auto" type="checkbox"' + (s.autoStart ? ' checked' : '') + '> Start automatically when Windows signs in</label><label class="check"><input id="s-sound" type="checkbox"' + (s.sound ? ' checked' : '') + '> Sound on TN inactive</label><button class="button" data-action="save-settings">Save settings</button></div></div></div>',
       storage: '<div class="card"><div class="card-head"><h2>Storage</h2></div><div class="card-body"><p>Used: <b>' + (st.bytes / 1048576).toFixed(1) + ' MB</b> · oldest day kept: ' + esc(st.oldestDay ? prettyDay(st.oldestDay) : 'none') + '</p>' +
         '<p class="sub">Deleting removes saved readings, event logs and evidence files older than the number of days below. Those events will no longer appear in reports or ZIP exports. The device list and logins are kept. This cannot be undone.</p>' +
         '<div class="actions"><label for="s-days">Delete data older than</label><input id="s-days" type="number" min="7" value="90"> days <button class="button danger" data-action="cleanup">Delete old data</button></div></div></div>' +
@@ -535,11 +536,17 @@ async function renderSettings() {
       (remote ? '' : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
   } catch (x) { $('content').innerHTML = '<p>' + esc(x.message) + '</p>'; }
 }
+function tnListNote(t) {
+  if (!t) return '';
+  if (t.reading) return 'Reading TN\'s list now.';
+  if (t.last && !t.last.ok) return t.last.error || '';
+  return t.at ? t.total.toLocaleString() + ' of ' + t.total.toLocaleString() + ' read, ' + new Date(t.at).toLocaleString() + (t.offTn ? ' · ' + t.offTn + ' no longer on TN' : '') : 'Not read yet.';
+}
 async function saveSettings() {
   const v = id => parseFloat($(id).value);
   // POST replaces the whole record: start from the last GET.
   const next = { ...settingsCache, tnCutoffHours: v('s-tnc'), apmCutoffHours: v('s-apmc'), apmIntervalSeconds: Math.round(v('s-apmi') * 60), tnMinRecheckSeconds: Math.round(v('s-tnr') * 60),
-    confirmDelaySeconds: Math.round(v('s-conf') * 60), gsmWeakBelow: Math.round(v('s-gsm')), batteryLowVolts: v('s-bat'), workerCount: Math.round(v('s-workers')), autoStart: $('s-auto').checked, sound: $('s-sound').checked,
+    confirmDelaySeconds: Math.round(v('s-conf') * 60), gsmWeakBelow: Math.round(v('s-gsm')), batteryLowVolts: v('s-bat'), workerCount: Math.round(v('s-workers')), autoStart: $('s-auto').checked, sound: $('s-sound').checked, useTnList: $('s-tnlist').checked,
     catOfflineDays: Math.round(v('s-cat-days')), catBatteryHours: v('s-cat-bat'), catFlapCount: Math.round(v('s-cat-flap')), catCsqBelow: Math.round(v('s-cat-csq')),
     catSatsBelow: Math.round(v('s-cat-sats')), catMainVoltsBelow: v('s-cat-main') };
   settingsCache = await api('/api/settings', next); toast('Settings saved.'); poll();
@@ -577,6 +584,11 @@ document.addEventListener('click', async e => {
     else if (a === 'logs' || a === 'details') openDetail(p.imei, p.id);
     else if (a === 'apm-refresh') { t.disabled = true; try { await loadApmFull(p.imei, true); toast('Details read from APM.'); } finally { t.disabled = false; } }
     else if (a === 'import') importDialog();
+    else if (a === 'tn-list-read') {
+      t.disabled = true; $('tn-list-note').textContent = 'Reading TN\'s list: about 45 minutes on one Chrome. Checking goes on.';
+      try { const r = await api('/api/tn-list/read', {}); $('tn-list-note').textContent = r.ok ? 'Read ' + r.read.toLocaleString() + ' of ' + r.total.toLocaleString() + ': ' + r.added + ' new, ' + r.gone + ' gone, ' + r.back + ' back.' : r.error; }
+      catch (x) { $('tn-list-note').textContent = x.message; } finally { t.disabled = false; poll(); }
+    }
     else if (a === 'submit-import') await submitImport();
     else if (a === 'prev') { if (devPage > 1) { devPage--; loadDevices(); } }
     else if (a === 'next') { if (devPage * 25 < devTotal) { devPage++; loadDevices(); } }

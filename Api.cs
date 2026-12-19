@@ -147,37 +147,45 @@ public static partial class Api
             return await journal.ReadEventsAsync(today, today, ct);
         }
 
-        app.MapGet("/api/status", async (HttpRequest req, TnScheduler scheduler, WatchdogService watchdog, CancellationToken ct) =>
+        app.MapGet("/api/status", async (HttpRequest req, TnScheduler scheduler, WatchdogService watchdog, TnListService tnList, CancellationToken ct) =>
         {
             var now = DateTimeOffset.UtcNow;
             var s = store.Read();
             var states = s.Devices.Select(d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList();
             var today = await TodayEvents(ct);
             var remote = req.Headers["X-ApmIa-Remote"] == "1"; // asked through the remote viewer relay: the page shows view only
-            var ages = states.Where(d => d.Tn.LastCheckedAt is not null).Select(d => (now - d.Tn.LastCheckedAt!.Value).TotalMinutes).ToList();
+            var onTn = s.Devices.Where(d => !d.OffTn).Select(d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList(); // a device TN no longer lists is not a TN device
+            var ages = onTn.Where(d => d.Tn.LastCheckedAt is not null).Select(d => (now - d.Tn.LastCheckedAt!.Value).TotalMinutes).ToList();
             return new
             {
                 running = s.Running, runningSince = s.RunningSince, remote,
                 workers = new { alive = scheduler.ReachableWorkers, configured = Workers.Count(store.Read().Settings) },
                 tnSession = new { ok = monitor.TnSessionError is null, error = monitor.TnSessionError },
                 apmSession = new { ok = monitor.ApmSessionError is null, error = monitor.ApmSessionError },
-                tn = ServerCounts.Of(states, today, Server.Tn), apm = ServerCounts.Of(states, today, Server.Apm),
+                tn = ServerCounts.Of(onTn, today, Server.Tn), apm = ServerCounts.Of(states, today, Server.Apm),
                 counts = new
                 {
                     devices = s.Devices.Count,
-                    tnActive = states.Count(d => d.Tn.Confirmed == Status.Active), tnInactive = states.Count(d => d.Tn.Confirmed == Status.Inactive),
+                    tnActive = onTn.Count(d => d.Tn.Confirmed == Status.Active), tnInactive = onTn.Count(d => d.Tn.Confirmed == Status.Inactive),
                     apmActive = states.Count(d => d.Apm.Confirmed == Status.Active), apmInactive = states.Count(d => d.Apm.Confirmed == Status.Inactive),
                     unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
                     notOnTn = s.Devices.Count(d => s.NotOnTn.ContainsKey(d.Imei)),
-                    tnNotChecked = states.Count(d => d.Tn.LastCheckedAt is null),
+                    tnNotChecked = onTn.Count(d => d.Tn.LastCheckedAt is null),
                     categories = Categories.All.ToDictionary(c => c.Code, c => s.Devices.Count(d => s.Categories.GetValueOrDefault(d.Imei)?.ContainsKey(c.Code) == true)),
                     offlineToday = today.Where(e => e.Direction == Status.Inactive).Select(e => e.Imei).Distinct().Count(),
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
+                tnList = new { on = s.Settings.UseTnList, at = s.TnListAt, total = s.TnListTotal, reading = tnList.Reading, last = tnList.Last, offTn = s.Devices.Count(d => d.OffTn) },
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
                 tnPass = s.Running ? PassInfo(monitor.Passes, s, states, now) : null,
                 alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
             };
+        });
+
+        app.MapPost("/api/tn-list/read", async (TnListService list, CancellationToken ct) =>
+        {
+            if (!store.Read().Settings.UseTnList) return Bad("Turn on \"Use TN's device list\" in Settings first.");
+            return Results.Ok(await list.ReadNowAsync(ct));
         });
 
         app.MapPost("/api/monitor/start", async (CancellationToken ct) => { await monitor.StartAsync(ct); return new { running = monitor.Running }; });

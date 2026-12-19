@@ -2,7 +2,15 @@ namespace ApmIa;
 
 public enum Server { Tn, Apm }
 public enum Status { Unknown, Active, Inactive }
-public sealed record Device(string Imei, string Vehicle, DateTimeOffset AddedAt);
+/// <summary>TnMissed counts complete reads of TN's own list that did not contain the device, in a row; TN details are
+/// filled from that list (owner, address and mobile are never read).</summary>
+public sealed record Device(string Imei, string Vehicle, DateTimeOffset AddedAt, string Chassis = "", string Rto = "",
+    string Class = "", string TnStatus = "", string Franchisee = "", int TnMissed = 0)
+{
+    public bool OffTn => TnMissed >= 2;
+    /// <summary>TN's list has contained it: an uploaded device TN never listed is "Not on TN", not "gone".</summary>
+    public bool ListedByTn => TnStatus.Length > 0;
+}
 public sealed record ServerState(Status Confirmed, DateTimeOffset? Since, DateTimeOffset? LastDataAt,
     DateTimeOffset? LastCheckedAt, Status LastReading, bool Suspected, int? SuspectSlot, DateTimeOffset? SuspectedAt)
 { public static ServerState New() => new(Status.Unknown, null, null, null, Status.Unknown, false, null, null); }
@@ -17,7 +25,8 @@ public sealed record Reading(string Imei, Server Server, Status Status, DateTime
 public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffHours = 2,
     int ApmIntervalSeconds = 300, int TnMinRecheckSeconds = 300, int ConfirmDelaySeconds = 120,
     int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true, int WorkerCount = 10,
-    int CatOfflineDays = 10, double CatBatteryHours = 6, int CatFlapCount = 2, int CatCsqBelow = 12, int CatSatsBelow = 7, double CatMainVoltsBelow = 10);
+    int CatOfflineDays = 10, double CatBatteryHours = 6, int CatFlapCount = 2, int CatCsqBelow = 12, int CatSatsBelow = 7, double CatMainVoltsBelow = 10,
+    bool UseTnList = false);
 /// <summary>Chrome TN workers: ports 9323.. one per slot. Arrays are sized for Max; only the first Count are used.</summary>
 public static class Workers
 {
@@ -82,6 +91,9 @@ public sealed class AppState
     public Dictionary<string, Dictionary<string, CategoryPeriod>> Categories { get; set; } = [];
     public bool Running { get; set; }
     public DateTimeOffset? RunningSince { get; set; }
+    /// <summary>The last COMPLETE read of TN's Vehicle List, and the total TN said it had then.</summary>
+    public DateTimeOffset? TnListAt { get; set; }
+    public int TnListTotal { get; set; }
 }
 public sealed record Result<T>(T? Value, string? Error)
 {

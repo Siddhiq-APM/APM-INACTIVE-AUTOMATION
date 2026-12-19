@@ -59,6 +59,20 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         return null;
     }
 
+    /// <summary>Runs long work (reading TN's list) on one healthy idle slot, which counts as alive meanwhile and takes no
+    /// checks. Null when every slot is busy or broken.</summary>
+    public async Task<T?> OnIdleSlotAsync<T>(Func<int, Task<T>> work, CancellationToken ct) where T : class
+    {
+        foreach (var slot in Enumerable.Range(0, Workers.Count(store.Read().Settings)))
+        {
+            if (trust.Broken(slot) || !await CdpUp(slot, ct) || !slotGate[slot].Wait(0)) continue;
+            Volatile.Write(ref busy[slot], true);
+            try { return await work(slot); }
+            finally { StampAlive(slot); Volatile.Write(ref busy[slot], false); slotGate[slot].Release(); }
+        }
+        return null;
+    }
+
     async Task<bool> CdpUp(int slot, CancellationToken ct)
     {
         if (!options.Value.RequireChromeWorkers) return true;
@@ -123,7 +137,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             var state = store.Read(); // snapshot: the Take callback runs under TnQueue's lock
             var now = DateTimeOffset.UtcNow;
             var alive = AliveSlots(lastAlive, busy, trust.Broken, now);
-            var work = queue.Take(slot, alive, now, [.. state.Devices.Select(d => d.Imei)],
+            var work = queue.Take(slot, alive, now, [.. state.Devices.Where(d => !d.OffTn).Select(d => d.Imei)],
                 i => state.Status.TryGetValue(i, out var d) ? d.Tn.LastCheckedAt : null,
                 TimeSpan.FromSeconds(state.Settings.TnMinRecheckSeconds));
             if (work is null) return false;
