@@ -1,0 +1,53 @@
+using System.Text.RegularExpressions;
+
+namespace ApmIa;
+
+/// <summary>Who may call a route. Denied is for a route nobody listed: it is refused to everyone, admin included.</summary>
+public enum Access { Public, Support, Lead, Admin, Denied }
+
+/// <summary>The one permission table (follow-up spec, roles table). Every /api route the app maps must have a line here,
+/// written with the same template text as its Map call; PermissionTests scans the source and fails if one is missing.</summary>
+public static class Permissions
+{
+    static readonly (string Method, string Template, Access Access)[] Table =
+    [
+        // no session
+        ("GET", "/api/health", Access.Public), ("GET", "/api/auth/state", Access.Public),
+        ("POST", "/api/auth/setup", Access.Public), ("POST", "/api/auth/login", Access.Public),
+        // everyone logged in: live data and logs, read-only
+        ("POST", "/api/auth/logout", Access.Support), ("POST", "/api/auth/password", Access.Support), ("GET", "/api/me", Access.Support),
+        ("GET", "/api/status", Access.Support), ("GET", "/api/attention", Access.Support), ("GET", "/api/categories", Access.Support),
+        ("GET", "/api/devices", Access.Support), ("GET", "/api/devices/{imei}", Access.Support),
+        ("GET", "/api/events", Access.Support), ("GET", "/api/events/{id}", Access.Support), ("GET", "/api/issues", Access.Support),
+        // team lead and admin: report downloads
+        ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
+        // admin only
+        ("GET", "/api/users", Access.Admin), ("POST", "/api/users", Access.Admin),
+        ("POST", "/api/users/{id}/reset", Access.Admin), ("POST", "/api/users/{id}/deactivate", Access.Admin),
+        ("GET", "/api/settings", Access.Admin), ("POST", "/api/settings", Access.Admin),
+        ("GET", "/api/credentials", Access.Admin), ("POST", "/api/credentials", Access.Admin), ("POST", "/api/credentials/test", Access.Admin),
+        ("POST", "/api/portals/login", Access.Admin), ("GET", "/api/relay", Access.Admin), ("POST", "/api/relay", Access.Admin),
+        ("POST", "/api/monitor/start", Access.Admin), ("POST", "/api/monitor/stop", Access.Admin),
+        ("POST", "/api/devices/import", Access.Admin), ("POST", "/api/devices/import-xlsx", Access.Admin), ("DELETE", "/api/devices/{imei}", Access.Admin),
+        ("GET", "/api/devices/{imei}/apm", Access.Admin), ("POST", "/api/devices/{imei}/apm/refresh", Access.Admin), // holds the owner's data
+        ("POST", "/api/tn-list/read", Access.Admin), ("GET", "/api/diagnostics.zip", Access.Admin), ("GET", "/api/storage", Access.Admin),
+        ("POST", "/api/storage/cleanup", Access.Admin), ("POST", "/api/data/clear", Access.Admin), ("POST", "/api/app/exit", Access.Admin),
+    ];
+
+    // Literal routes are tried before templates, so /api/devices/import is never read as /api/devices/{imei}.
+    static readonly (string Method, Regex Pattern, Access Access)[] Compiled = [.. Table
+        .OrderBy(t => t.Template.Contains('{') ? 1 : 0)
+        .Select(t => (t.Method, new Regex("^" + Regex.Replace(Regex.Escape(t.Template), @"\\\{[^}]+\}", "[^/]+") + "$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), t.Access))];
+
+    public static bool IsListed(string method, string template) => Table.Any(t => t.Method == method && t.Template == template);
+
+    public static Access For(string method, string path)
+    {
+        if (path != "/api" && !path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)) return Access.Public; // pages and scripts carry no data
+        if (path.Length > 1) path = path.TrimEnd('/');
+        var m = method.Equals("HEAD", StringComparison.OrdinalIgnoreCase) ? "GET" : method.ToUpperInvariant();
+        foreach (var (verb, pattern, access) in Compiled)
+            if (verb == m && pattern.IsMatch(path)) return access;
+        return Access.Denied;
+    }
+}

@@ -27,7 +27,7 @@ builder.WebHost.ConfigureKestrel(server =>
 });
 builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
-builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>(); // accounts (follow-up spec 2026-12-19)
+builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>(); // accounts (follow-up spec 2026-12-19)
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
 builder.Services.AddSingleton(new ApmDetails(dataDir));
 builder.Services.AddSingleton(new RelayConfig(dataDir))
@@ -73,6 +73,7 @@ app.Use(async (context, next) =>
         if (context.Request.Method != "GET" && context.Request.Headers["X-APM-Request"] != "local")
         { context.Response.StatusCode = 403; await context.Response.WriteAsJsonAsync(new { error = "Local request header required." }); return; }
     }
+    if (!await context.RequestServices.GetRequiredService<AuthGuard>().HandleAsync(context, DateTimeOffset.UtcNow)) return; // follow-up spec rule 14: roles are enforced here
     try { await next(context); }
     catch (BadHttpRequestException)
     { context.Response.StatusCode = 400; await context.Response.WriteAsJsonAsync(new { error = "Invalid request body." }); }
