@@ -30,6 +30,7 @@ HistoryTests.Run();
 EscalationTests.Run();
 WatchTests.Run();
 TeamTests.Run();
+FinishTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

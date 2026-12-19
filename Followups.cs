@@ -193,7 +193,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     void TakeOver(Session by, string imei, Assignment held, DateTimeOffset now)
     {
         var was = new UserService(db).Get(held.AssigneeId);
-        assignments.AssignDevice(by, imei, by.UserId, now);
+        assignments.AssignDevice(by, imei, by.UserId, now, notifyOthers: false);
         alerts.Raise(held.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} took over device {imei[^6..]} ({held.Category})", imei);
         audit.Write(by.UserId, "followup.takeover", imei, $"from {was?.Username}", now);
     }
@@ -306,7 +306,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
             using var q = c.CreateCommand(); q.CommandText = "UPDATE followups SET category = $c, categories = $cs WHERE id = $id";
             q.Parameters.AddWithValue("$c", main); q.Parameters.AddWithValue("$cs", string.Join(',', seen)); q.Parameters.AddWithValue("$id", f.Id); q.ExecuteNonQuery();
         }
-        alerts.Raise(f.AssigneeId, AlertKind.CategoryChanged, $"Device {imei[^6..]} is now {main} (was {f.Category}). Your ticks are kept; new steps were added.", imei);
+        alerts.Raise(assignments.OpenFor(imei)?.AssigneeId ?? f.AssigneeId, AlertKind.CategoryChanged, $"Device {imei[^6..]} is now {main} (was {f.Category}). Your ticks are kept; new steps were added.", imei);
         audit.Write(null, "followup.category", imei, $"{f.Category} to {main}", now);
     }
 }

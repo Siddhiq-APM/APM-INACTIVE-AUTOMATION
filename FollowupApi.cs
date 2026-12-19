@@ -7,6 +7,7 @@ public static class FollowupApi
     public sealed record AssignBody(long AssigneeId, string? Category, int Count);
     public sealed record AssignDeviceBody(string? Imei, long AssigneeId);
     public sealed record SopStepBody(string Category, string Code, string Text, int Sort, string? Kind, bool Optional, string? Choices);
+    public sealed record SettingsBody(int? ClaimLimit, int? WatchDays);
     public sealed record SopBody(List<SopStepBody>? Steps, string? Note);
     public sealed record TickBody(string? Step, bool Done, string? Note, string? Choice);
     public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup);
@@ -43,6 +44,17 @@ public static class FollowupApi
         // The checklist: everyone reads the current version; an admin publishes a new one (old versions are kept for follow-ups already started).
         app.MapGet("/api/followup/sop", (HttpContext c) => AuthApi.Run(c, () => { var v = sop.Current(); return Ok(new { version = v, steps = Categories.All.SelectMany(k => sop.Steps(k.Code, v)) }); }));
         app.MapPost("/api/followup/sop", (HttpContext c, SopBody b) => AuthApi.Run(c, () => Ok(new { version = sop.Publish(Me(c), (b.Steps ?? []).Select(s => new SopStep(s.Category, s.Code, s.Text, s.Sort, s.Kind ?? "tick", s.Optional, s.Choices)).ToList(), b.Note ?? "") })));
+        // Admin: how many open devices one person may claim, and how many days a recovered device is watched.
+        var fdb = app.Services.GetRequiredService<FollowupDb>();
+        app.MapGet("/api/followup/settings", (HttpContext c) => AuthApi.Run(c, () => Ok(new { claimLimit = int.Parse(fdb.Setting("ClaimLimit", "100")), watchDays = int.Parse(fdb.Setting("WatchDays", "7")) })));
+        app.MapPost("/api/followup/settings", (HttpContext c, SettingsBody b) => AuthApi.Run(c, () =>
+        {
+            if (b.ClaimLimit is not (null or (>= 1 and <= 1000))) throw new ClaimRefused("The claim limit must be between 1 and 1000.");
+            if (b.WatchDays is not (null or (>= 1 and <= 60))) throw new ClaimRefused("Watch days must be between 1 and 60.");
+            if (b.ClaimLimit is { } l) fdb.SetSetting("ClaimLimit", l.ToString());
+            if (b.WatchDays is { } w) fdb.SetSetting("WatchDays", w.ToString());
+            return Ok(new { saved = true });
+        }));
         app.MapGet("/api/followup/codes", (HttpContext c) => AuthApi.Run(c, () => Ok(new
         {
             callOutcomes = FollowupCodes.CallOutcomes.Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Select(x => new { code = x.Code, title = x.Title }),
@@ -99,7 +111,8 @@ public static class FollowupApi
         app.MapGet("/api/followup/report.xlsx", (HttpContext c) =>
         {
             var team = c.RequestServices.GetRequiredService<TeamService>();
-            return Results.File(FollowupReport.Build(team.Get(Me(c), now())), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-followup_{JournalStore.IstDay(now()):yyyy-MM-dd}.xlsx");
+            try { return Results.File(FollowupReport.Build(team.Get(Me(c), now())), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-followup_{JournalStore.IstDay(now()):yyyy-MM-dd}.xlsx"); }
+            catch (Microsoft.Data.Sqlite.SqliteException) { return Results.Json(new { error = AuthGuard.DatabaseDown }, statusCode: 503); }
         });
         app.MapGet("/api/followup/escalations", (HttpContext c) => AuthApi.Run(c, () => Ok(new
         {

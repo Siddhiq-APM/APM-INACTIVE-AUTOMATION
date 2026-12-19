@@ -28,7 +28,7 @@ public sealed class StoppedService(FollowupDb db, AssignmentService assignments,
                 var pause = followups.Pauses(o.Id).LastOrDefault(); if (pause is not null) { reason = pause.Reason; if (pause.CreatedAt > last) last = pause.CreatedAt; }
                 if (o.OpenedAt > last) last = o.OpenedAt;
             }
-            if (JournalStore.IstDay(last) >= today) continue;
+            if (JournalStore.IstDay(last) >= today || now - last < TimeSpan.FromHours(4)) continue; // taken just before midnight is not yesterday's work
             items.Add(new(a.Imei, a.Category, a.AssignedAt, started, percent, step, reason));
         }
         var batches = new List<StoppedBatch>();

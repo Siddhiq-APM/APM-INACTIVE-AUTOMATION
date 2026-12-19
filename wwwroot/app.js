@@ -557,11 +557,11 @@ async function saveSettings() {
 }
 
 // ---------- Navigation and actions ----------
-const titles = { monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', followup: 'Follow-up', team: 'Team', users: 'Users' };
+const titles = { monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', followup: 'Follow-up', team: 'Team', users: 'Users', sop: 'Checklist' };
 function setView(v) {
   view = v; $('breadcrumb').textContent = titles[v];
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
-  ({ monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers() })[v]();
+  ({ monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), sop: () => window.renderSop() })[v]();
   if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {

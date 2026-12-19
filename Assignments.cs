@@ -32,6 +32,11 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
             q.CommandText = "SELECT imei FROM assignments WHERE released_at IS NULL";
             using var r = q.ExecuteReader(); while (r.Read()) held.Add(r.GetString(0));
         }
+        using (var q = c.CreateCommand()) // a device closed as live stays out of the pool while it is watched
+        {
+            q.CommandText = "SELECT imei FROM watches WHERE ended_at IS NULL AND until > $t"; q.Parameters.AddWithValue("$t", FollowupDb.Stamp(DateTimeOffset.UtcNow));
+            using var r = q.ExecuteReader(); while (r.Read()) held.Add(r.GetString(0));
+        }
         var cats = store.Read().Categories;
         return cats.Where(kv => !held.Contains(kv.Key) && Categories.MainCategory(kv.Value.Keys) == category)
             .Select(kv => (Imei: kv.Key, Since: kv.Value[category].Since))
@@ -127,10 +132,11 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
     static void Exec(SqliteConnection c, string sql) { using var q = c.CreateCommand(); q.CommandText = sql; q.ExecuteNonQuery(); }
 
     /// <summary>Team lead or admin hands one device to a person, moving it from whoever holds it now.</summary>
-    public void AssignDevice(Session by, string imei, long assigneeId, DateTimeOffset now)
+    public void AssignDevice(Session by, string imei, long assigneeId, DateTimeOffset now, bool notifyOthers = true)
     {
         if (!CanAssign(by)) throw new ForbiddenException("Only a team lead or admin can assign work.");
         if (new UserService(db).Get(assigneeId) is not { Active: true }) throw new ClaimRefused("That person cannot be given work.");
+        var previous = OpenFor(imei);
         var cats = store.Read().Categories;
         if (!cats.TryGetValue(imei, out var open) || Categories.MainCategory(open.Keys) is not { } main) throw new ClaimRefused("That device has no open category.");
         using var c = db.Open();
@@ -148,6 +154,12 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         catch { try { Exec(c, "ROLLBACK"); } catch (SqliteException) { } throw; }
         audit.Write(by.UserId, "assignment.device", imei, $"to user {assigneeId}", now);
         if (assigneeId != by.UserId) alerts.Raise(assigneeId, AlertKind.Assigned, $"{by.DisplayName} assigned you device {imei[^6..]}", imei);
+        if (notifyOthers && previous is not null)
+        {
+            var to = new UserService(db).Get(assigneeId)?.DisplayName ?? "someone";
+            if (previous.AssigneeId != by.UserId && previous.AssigneeId != assigneeId) alerts.Raise(previous.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} reassigned device {imei[^6..]} from you to {to}", imei);
+            foreach (var u in LeadsAndAdmins().Where(u => u.Id != by.UserId && u.Id != assigneeId && u.Id != previous.AssigneeId)) alerts.Raise(u.Id, AlertKind.HandOver, $"{by.DisplayName} reassigned device {imei[^6..]} to {to}", imei);
+        }
     }
 
     /// <summary>Keeps a finished-for-now device with its owner but out of the pile until <paramref name="until"/>.</summary>
@@ -233,6 +245,11 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
             if (moveTo is { } t) Move(a, t, "handover", by.UserId, "owner deactivated", now);
             else Release(a.Imei, "returned", now);
         }
+        if (moveTo is { } esc)
+        {
+            using var ec = db.Open(); using var eq = ec.CreateCommand();
+            eq.CommandText = "UPDATE escalations SET to_user_id = $to WHERE to_user_id = $u AND answered_at IS NULL"; eq.Parameters.AddWithValue("$to", esc); eq.Parameters.AddWithValue("$u", userId); eq.ExecuteNonQuery();
+        }
         var name = users.Get(userId)?.DisplayName ?? "A user";
         var where = moveTo is { } m ? $"moved to {users.Get(m)!.DisplayName}" : "returned to the pool";
         audit.Write(by.UserId, "assignment.deactivation", null, $"user {userId}: {open.Count} devices {where}", now);
@@ -251,6 +268,12 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         {
             q.CommandText = "SELECT imei FROM assignments WHERE released_at IS NULL";
             using var r = q.ExecuteReader(); while (r.Read()) if (!present.Contains(r.GetString(0))) gone.Add(r.GetString(0));
+        }
+        foreach (var imei in gone)
+        {
+            using var pq = c.CreateCommand(); // its reminders stop with it
+            pq.CommandText = "UPDATE pauses SET resumed_at = $t WHERE resumed_at IS NULL AND followup_id IN (SELECT id FROM followups WHERE imei = $i AND closed_at IS NULL)";
+            pq.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); pq.Parameters.AddWithValue("$i", imei); pq.ExecuteNonQuery();
         }
         foreach (var imei in gone) { Release(imei, "device removed", now); audit.Write(null, "assignment.released", imei, "device removed from the app", now); }
     }

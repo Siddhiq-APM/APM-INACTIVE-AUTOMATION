@@ -96,7 +96,9 @@
       '<div class="card"><div class="card-head"><h2>Notes so far</h2></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Call</th><th>Status</th><th>Remarks</th><th>Next</th></tr></thead><tbody>' +
       (entries || '<tr><td colspan="6" class="sub">No notes yet.</td></tr>') + '</tbody></table></div></div>' + historyCard(v.history) + act;
     const fill = $('fu-meter'); if (fill) fill.style.width = fill.dataset.w + '%';
+    if (autoChecked !== imei) { autoChecked = imei; runCheck(imei).catch(() => {}); } // opening a device starts its fresh APM + TN check (rule 6)
   }
+  let autoChecked = null;
   const activityCard = rows => '<div class="card"><div class="card-head"><h2>Everything done on this device</h2></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>' +
     (rows.map(r => '<tr><td>' + esc(when(r.at)) + '</td><td>' + esc(r.by || 'system') + '</td><td>' + esc(r.action.replace(/^[a-z]+\./, '')) + '</td><td>' + esc(r.detail || '') + '</td></tr>').join('') || '<tr><td colspan="4" class="sub">Nothing yet.</td></tr>') + '</tbody></table></div></div>';
   const historyCard = h => '<div class="card"><div class="card-head"><h2>Earlier follow-ups</h2></div><div class="card-body">' + (h.length ?
@@ -132,6 +134,8 @@
       else if (a === 'check') { t.disabled = true; try { await runCheck(imei); } finally { t.disabled = false; } }
       else if (a === 'reset') { const r = await api('/api/users/' + t.dataset.id + '/reset', {}); shown = { name: t.closest('tr').children[1].textContent, pw: r.oneTimePassword }; renderUsers(); }
       else if (a === 'deactivate') { const card = $('deact-card'); card.hidden = false; card.querySelector('[name=id]').value = t.dataset.id; card.scrollIntoView(); }
+      else if (a === 'sop-del') t.closest('.sop-row').remove();
+      else if (a === 'sop-add') { const row = document.createElement('div'); row.className = 'sop-row'; row.dataset.code = ''; row.dataset.kind = 'tick'; row.dataset.choices = ''; row.innerHTML = '<input class="sop-text" maxlength="300"> <label><input type="checkbox" class="sop-opt"> optional</label> <button class="button secondary" type="button" data-fu="sop-del">Remove</button>'; document.querySelector('[data-cat="' + t.dataset.cat + '"]').appendChild(row); row.querySelector('input').focus(); }
       else if (a === 'read') { await api('/api/followup/alerts/' + t.dataset.id + '/read', {}); renderMyWork(); }
     } catch (x) { toast(x.message, true); }
   });
@@ -141,7 +145,7 @@
     try { await api('/api/followup/' + current.v.open.id + '/tick', body); renderFollowup(current.imei); } catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; }
   });
   document.addEventListener('submit', async e => {
-    const f = e.target; if (!['claim-form', 'assign-form', 'entry-form', 'close-form', 'leave-form', 'escalate-form', 'outside-form', 'user-form', 'deact-form', 'handover-form'].includes(f.id) && !f.dataset.answer) return;
+    const f = e.target; if (!['claim-form', 'assign-form', 'entry-form', 'close-form', 'leave-form', 'escalate-form', 'outside-form', 'user-form', 'deact-form', 'handover-form', 'settings-form', 'sop-form'].includes(f.id) && !f.dataset.answer) return;
     e.preventDefault(); const d = Object.fromEntries(new FormData(f).entries());
     const blank = v => (v === '' || v === undefined) ? null : v;
     try {
@@ -154,6 +158,14 @@
       else if (f.id === 'user-form') { const r = await api('/api/users', { username: d.username, displayName: d.displayName, role: d.role }); shown = { name: d.displayName, pw: r.oneTimePassword }; renderUsers(); }
       else if (f.id === 'deact-form') { if (!confirm('Deactivate this person now? They are signed out at once.')) return; await api('/api/users/' + d.id + '/deactivate', { moveTo: d.moveTo ? +d.moveTo : null }); toast('Deactivated.'); renderUsers(); }
       else if (f.id === 'handover-form') { await api('/api/followup/handover', { imei: current.imei, toUserId: +d.to, reason: d.reason }); toast('Handed over.'); setView('mywork'); }
+      else if (f.id === 'settings-form') { await api('/api/followup/settings', { claimLimit: +d.claimLimit, watchDays: +d.watchDays }); toast('Saved.'); }
+      else if (f.id === 'sop-form') {
+        const steps = []; document.querySelectorAll('#sop-form [data-cat]').forEach(g => {
+          const cat = g.dataset.cat; let n = 0; g.querySelectorAll('.sop-row').forEach(r => { const text = r.querySelector('.sop-text').value.trim(); if (!text) return; n++;
+            let code = r.dataset.code; if (!code) { let k = 1; const used = new Set([...g.querySelectorAll('.sop-row')].map(x => x.dataset.code)); while (used.has(cat + '.' + k) || steps.some(z => z.code === cat + '.' + k)) k++; code = cat + '.' + k; }
+            steps.push({ category: cat, code, text, sort: n, kind: r.dataset.kind, optional: r.querySelector('.sop-opt').checked, choices: r.dataset.choices || null }); }); });
+        await api('/api/followup/sop', { steps, note: d.note || '' }); toast('Published.'); renderSop();
+      }
       else if (f.id === 'leave-form') {
         const at = d.mins === 'custom' ? new Date(d.at) : new Date(Date.now() + (+d.mins) * 60000);
         if (isNaN(at)) throw Error('Choose the time to be reminded.');
@@ -205,6 +217,21 @@
     shown = null;
   }
 
+  // ---------- Checklist editor and settings (admin) ----------
+  async function renderSop() {
+    const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
+    const d = await api('/api/followup/sop'), s = await api('/api/followup/settings');
+    const cats = {}; d.steps.forEach(x => (cats[x.category] = cats[x.category] || []).push(x));
+    const rows = Object.entries(cats).map(([cat, list]) => '<h3>' + esc(cat) + '</h3><div data-cat="' + esc(cat) + '">' + list.map(x =>
+      '<div class="sop-row" data-code="' + esc(x.code) + '" data-kind="' + esc(x.kind || 'tick') + '" data-choices="' + esc(x.choices || '') + '"><input class="sop-text" value="' + esc(x.text) + '" maxlength="300"> <label><input type="checkbox" class="sop-opt"' + (x.optional ? ' checked' : '') + '> optional</label> <button class="button secondary" type="button" data-fu="sop-del">Remove</button></div>').join('') +
+      '</div><button class="button secondary" type="button" data-fu="sop-add" data-cat="' + esc(cat) + '">Add a step</button>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Checklist and settings</h1><p class="sub">Version ' + esc(d.version) + '. Publishing makes a new version for new follow-ups; ones already started keep theirs.</p></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Settings</h2></div><div class="card-body"><form id="settings-form" class="inline-form"><label>Most open devices one person may hold <input name="claimLimit" type="number" min="1" max="1000" value="' + s.claimLimit + '"></label> ' +
+      '<label>Days a recovered device is watched <input name="watchDays" type="number" min="1" max="60" value="' + s.watchDays + '"></label> <button class="button" type="submit">Save</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Checklist steps</h2></div><div class="card-body"><form id="sop-form">' + rows + '<p><label class="wide">What changed <input name="note" maxlength="300" placeholder="shown in the version history"></label> <button class="button" type="submit">Publish new version</button></p></form></div></div>';
+  }
+
+  window.renderSop = renderSop;
   window.renderUsers = renderUsers;
   window.renderTeam = renderTeam;
   window.renderMyWork = renderMyWork;

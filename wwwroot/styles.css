@@ -329,3 +329,7 @@ body:not([data-role=Admin]) .admin-only{display:none}
 ul.plain{list-style:none;margin:0;padding:0}ul.plain li{padding:6px 0;border-bottom:1px solid var(--line)}ul.steps label{display:inline-flex;gap:8px;align-items:center;font-size:14px;color:var(--ink)}
 .meter{height:8px;border-radius:6px;background:var(--pale);overflow:hidden;margin-bottom:12px}.meter-fill{height:100%;background:var(--green);width:0}
 ul.steps li label{display:flex;flex-direction:row;align-items:flex-start;justify-content:flex-start;gap:8px;text-align:left;width:auto}ul.steps li input[type=checkbox]{width:auto;flex:none;margin-top:3px}ul.steps li select{width:auto}
+.sop-row{display:flex;align-items:center;gap:10px;margin:6px 0}
+.sop-row .sop-text{flex:1;min-width:0}
+.sop-row label{display:flex;align-items:center;gap:6px;white-space:nowrap;margin:0}
+.sop-row input[type=checkbox]{width:auto}

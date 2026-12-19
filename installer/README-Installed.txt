@@ -80,3 +80,12 @@ app (a SIM vendor) is recorded by hand. A device closed as live is watched for 7
 category, its owner and the team leads are alerted and the device returns to the owner's list marked Relapsed. A device
 with a next follow-up date comes back to its owner's list that day. "Team" shows each person's numbers (support sees only
 their own); leads and admins can download a report.
+
+FINAL SET-UP PAGES (version 2.5)
+Administrators have two extra pages. "Users": add a person (you get a one-time password to hand over privately; they choose their
+own at first sign-in), issue a new one-time password, or deactivate someone and move their open devices to another person.
+"Checklist": edit, add or remove the steps people tick, set which are optional, and publish a new version (follow-ups already
+started keep the version they began with). The same page sets the most open devices one person may hold and how many days a
+recovered device is watched. Opening a device now starts its fresh APM and TN check at once. A lead or admin who ticks, notes,
+closes or leaves someone else's device takes it over, and the old holder is told. If followup.db goes missing while backups exist
+in data\backups, the app refuses to start a new empty one and says so: restore the newest copy.

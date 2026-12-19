@@ -28,7 +28,11 @@ public static class AuthApi
     internal static IResult Run(HttpContext c, Func<Outcome> f)
     {
         try { return Send(c, f()); }
-        catch (ForbiddenException e) { return Send(c, new Outcome(403, new { error = e.Message })); }
+        catch (ForbiddenException e)
+        {
+            try { c.RequestServices.GetService<Audit>()?.Write((c.Items["session"] as Session)?.UserId, "denied", null, $"{c.Request.Method} {c.Request.Path}: {e.Message}"); } catch (Microsoft.Data.Sqlite.SqliteException) { }
+            return Send(c, new Outcome(403, new { error = e.Message }));
+        }
         catch (ClaimRefused e) { return Send(c, new Outcome(400, new { error = e.Message })); }
         catch (Microsoft.Data.Sqlite.SqliteException) { return Send(c, new Outcome(503, new { error = AuthGuard.DatabaseDown })); }
     }
