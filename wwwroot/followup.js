@@ -16,6 +16,7 @@
   async function renderMyWork() {
     const box = $('content'); box.innerHTML = '<p class="sub">Loading…</p>';
     const c = await load();
+    const stoppedView = await api('/api/followup/stopped'); // first: it raises today's "you left work" alert
     const [mine, pool, alerts, people] = await Promise.all([api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : []]);
     const freeOf = k => (pool.find(p => p.code === k) || {}).free || 0;
     const now = Date.now();
@@ -27,6 +28,7 @@
     const al = alerts.map(a => '<li><b>' + esc(a.subject) + '</b> <span class="sub">' + esc(when(a.at)) + '</span> ' +
       (a.imei ? '<button class="button secondary" data-fu="show" data-imei="' + esc(a.imei) + '">View</button> ' : '') + '<button class="button secondary" data-fu="read" data-id="' + a.id + '">Dismiss</button></li>').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>My work</h1><p class="sub">' + mine.length + ' device' + (mine.length === 1 ? '' : 's') + ' with you.</p></div></div>' +
+      (stoppedView.items.length ? '<div class="card"><div class="card-head"><h2>Where you stopped</h2></div><div class="table-wrap"><table><thead><tr><th>IMEI</th><th>Category</th><th>Done</th><th>Step reached</th><th>Why you left</th><th></th></tr></thead><tbody>' + stoppedView.items.map(i => '<tr><td>' + esc(i.imei) + '</td><td>' + chip(i.category) + '</td><td>' + (i.started ? i.percent + '%' : 'not started') + '</td><td>' + esc(i.stepReached || '') + '</td><td>' + esc(i.lastReason || '') + '</td><td><button class="button" data-fu="open" data-imei="' + esc(i.imei) + '">Go back</button></td></tr>').join('') + '</tbody></table></div></div>' : '') +
       (alerts.length ? '<div class="card alert-card"><div class="card-head"><h2>Alerts</h2></div><div class="card-body"><ul class="plain">' + al + '</ul></div></div>' : '') +
       '<div class="card"><div class="card-head"><h2>Take devices</h2></div><div class="card-body"><form id="claim-form" class="inline-form">' +
       '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '">' + esc(k.code + ' · ' + k.title + ' (' + freeOf(k.code) + ' free)') + '</option>').join('') + '</select></label> ' +
@@ -73,6 +75,10 @@
       '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label>' +
       '<label class="wide">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>' +
       '<button class="button" type="submit">Save note</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Leave for now</h2></div><div class="card-body"><form id="leave-form" class="inline-form">' +
+      '<label class="wide">Why are you leaving it? <input name="reason" maxlength="500" required></label> ' +
+      '<label>Remind me <select name="mins"><option value="15">in 15 minutes</option><option value="30">in 30 minutes</option><option value="60">in 1 hour</option><option value="custom">at a time I choose</option></select></label> ' +
+      '<label>Time <input name="at" type="datetime-local"></label> <button class="button secondary" type="submit">Leave</button></form><p class="sub">You must do this before starting another device while steps here are not done. A late reminder (over 2 hours) tells your team lead.</p></div></div>' +
       '<div class="card"><div class="card-head"><h2>Close this follow-up</h2></div><div class="card-body"><form id="close-form" class="inline-form">' +
       '<label>Final status <select name="finalStatus" required>' + opts(c.finalStatus, '', 'Choose…') + '</select></label> ' +
       '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label> ' +
@@ -121,16 +127,33 @@
     try { await api('/api/followup/' + current.v.open.id + '/tick', body); renderFollowup(current.imei); } catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; }
   });
   document.addEventListener('submit', async e => {
-    const f = e.target; if (!['claim-form', 'assign-form', 'entry-form', 'close-form'].includes(f.id)) return;
+    const f = e.target; if (!['claim-form', 'assign-form', 'entry-form', 'close-form', 'leave-form'].includes(f.id)) return;
     e.preventDefault(); const d = Object.fromEntries(new FormData(f).entries());
     const blank = v => (v === '' || v === undefined) ? null : v;
     try {
       if (f.id === 'claim-form') { const r = await api('/api/followup/claim', { category: d.category, count: +d.count }); toast('Took ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'assign-form') { const r = await api('/api/followup/assign', { assigneeId: +d.assignee, category: d.category, count: +d.count }); toast('Assigned ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'entry-form') { await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup) }); toast('Note saved.'); renderFollowup(current.imei); }
+      else if (f.id === 'leave-form') {
+        const at = d.mins === 'custom' ? new Date(d.at) : new Date(Date.now() + (+d.mins) * 60000);
+        if (isNaN(at)) throw Error('Choose the time to be reminded.');
+        await api('/api/followup/' + current.v.open.id + '/leave', { reason: d.reason, remindAt: at.toISOString() }); toast('Left. You will be reminded at ' + when(at) + '.'); setView('mywork');
+      }
       else { await api('/api/followup/' + current.v.open.id + '/close', { finalStatus: d.finalStatus, nextFollowup: blank(d.nextFollowup) }); toast('Follow-up closed.'); renderFollowup(current.imei); }
     } catch (x) { toast(x.message, true); }
   });
+
+  // Alert badge in the header: unread count, refreshed every minute; a click opens My work.
+  async function badge() {
+    try {
+      const n = (await api('/api/followup/alerts?unread=1')).length;
+      let b = document.getElementById('alert-badge');
+      if (!b) { b = document.createElement('button'); b.id = 'alert-badge'; b.className = 'hpill'; b.dataset.view = 'mywork'; document.querySelector('.topbar')?.prepend(b); }
+      if (!b) return;
+      b.className = 'hpill ' + (n ? 'warn' : 'idle'); b.textContent = n ? '🔔 ' + n + ' alert' + (n === 1 ? '' : 's') : '🔔 No alerts';
+    } catch (x) { /* signed out or offline: the next tick tries again */ }
+  }
+  setTimeout(badge, 1500); setInterval(badge, 60000);
 
   window.renderMyWork = renderMyWork;
   window.renderFollowup = () => renderFollowup();

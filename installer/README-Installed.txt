@@ -66,3 +66,9 @@ Python: https://www.python.org/psf/license/
 Playwright: https://github.com/microsoft/playwright-python/blob/main/LICENSE
 openpyxl: https://openpyxl.readthedocs.io/en/stable/credits.html
 Each bundled Python distribution includes its license metadata in runtime\python.
+
+LEAVING A DEVICE (version 2.3 and later)
+If a device still has steps to do, "Leave for now" asks why and when to remind you (15, 30, 60 minutes or a time you
+choose, up to 7 days). Another device cannot be started until you do. The reminder appears in the bell at the top; if it
+is over 2 hours late your team lead and the admins are told. Next day, "Where you stopped" in My work lists what was left,
+the step you reached and why you left it, and you get one alert a day while work is left.

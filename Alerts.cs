@@ -13,13 +13,13 @@ public sealed record Alert(long Id, long ToUserId, string Kind, string Subject, 
 /// <summary>In-app notices for one person. Nothing is sent outside the app.</summary>
 public sealed class AlertService(FollowupDb db)
 {
-    public void Raise(long toUserId, string kind, string subject, string? imei = null, DateTimeOffset? dueAt = null)
+    public void Raise(long toUserId, string kind, string subject, string? imei = null, DateTimeOffset? dueAt = null, DateTimeOffset? at = null)
     {
         using var c = db.Open();
         using var q = c.CreateCommand();
         q.CommandText = "INSERT INTO alerts(to_user_id, kind, subject, imei, created_at, due_at) VALUES($u, $k, $s, $i, $t, $d)";
         q.Parameters.AddWithValue("$u", toUserId); q.Parameters.AddWithValue("$k", kind); q.Parameters.AddWithValue("$s", subject);
-        q.Parameters.AddWithValue("$i", (object?)imei ?? DBNull.Value); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(DateTimeOffset.UtcNow));
+        q.Parameters.AddWithValue("$i", (object?)imei ?? DBNull.Value); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(at ?? DateTimeOffset.UtcNow));
         q.Parameters.AddWithValue("$d", dueAt is { } d ? FollowupDb.Stamp(d) : DBNull.Value);
         q.ExecuteNonQuery();
     }

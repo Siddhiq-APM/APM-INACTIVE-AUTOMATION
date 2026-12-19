@@ -80,6 +80,13 @@ public static class FollowupApi
         }));
         app.MapGet("/api/followup/check/{checkId}", (HttpContext c, string checkId) => AuthApi.Run(c, () =>
             c.RequestServices.GetRequiredService<FreshCheckService>().Progress(checkId) is { } p ? Ok(new { stage = p.Stage, result = p.Result, error = p.Error }) : throw new ClaimRefused("No such check.")));
+        // Opening My work asks this: it also raises the once-a-day "you left work" alert.
+        app.MapGet("/api/followup/stopped", (HttpContext c) => AuthApi.Run(c, () =>
+        {
+            var st = c.RequestServices.GetRequiredService<StoppedService>(); var me = Me(c); var t = now();
+            st.RaiseDaily(me.UserId, t); var v = st.Get(me.UserId, t);
+            return Ok(new { batches = v.Batches, items = v.Items, pending = v.Pending });
+        }));
         app.MapPost("/api/followup/{id:long}/leave", (HttpContext c, long id, LeaveBody b) => AuthApi.Run(c, () => { var p = followups.Leave(Me(c), id, b.Reason ?? "", b.RemindAt, now()); return Ok(new { left = true, remindAt = p.RemindAt }); }));
         app.MapPost("/api/followup/{id:long}/close", (HttpContext c, long id, CloseBody b) => AuthApi.Run(c, () => { var by = Me(c); var imei = followups.ImeiOf(id) ?? throw new ClaimRefused("No such follow-up."); followups.Close(by, id, b.FinalStatus ?? "", Day(b.NextFollowup), c.RequestServices.GetRequiredService<FreshCheckService>().Latest(imei), now()); return Ok(new { closed = true }); }));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));

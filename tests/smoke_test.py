@@ -278,6 +278,12 @@ def scenario(data_dir, restart):
     after = call(f"/api/followup/{dev}")[1]
     check("history keeps the closed follow-up", after["open"] is None and len(after["history"]) == 1, after)
     SESSION["cookie"] = lead
+    st = call("/api/followup/stopped")[1]
+    check("where you stopped answers (nothing left from earlier days today)", isinstance(st["items"], list) and st["pending"] == 0, st)
+    SESSION["cookie"] = sup2
+    opened = call(f"/api/followup/{dev}/open", {}, "POST")
+    check("a released device cannot be opened again by support (400)", opened[0] == 400, opened)
+    SESSION["cookie"] = lead
     check("a team lead opens a free device", call(f"/api/followup/{dev}/open", {}, "POST")[0] == 200)
     SESSION["cookie"] = admin_cookie
 
