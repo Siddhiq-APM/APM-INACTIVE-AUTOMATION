@@ -95,6 +95,26 @@ static class StoreTests
             T.Equal(after + 1, big.Saves, "a flush saves at once");
         }
 
+        // the device window reads 90 days of events: a second read serves closed days from memory, and a changed file is read again
+        {
+            var dirJ = Temp();
+            await using var js = Make(dirJ);
+            await js.InitializeAsync(default);
+            var jr = new JournalStore(js);
+            var t0 = new DateTimeOffset(2026, 12, 11, 19, 0, 0, TimeSpan.Zero);
+            for (var k = 0; k < 5; k++) await jr.AppendEventAsync(Ev("e" + k, t0.AddDays(k)), default);
+            var days = (new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31));
+            T.Equal(5, (await jr.ReadEventsAsync(days.Item1, days.Item2, default)).Count, "first read finds the events");
+            var parsedOnce = jr.FilesParsed;
+            T.Equal(5, (await jr.ReadEventsAsync(days.Item1, days.Item2, default)).Count, "second read finds them too");
+            T.Equal(parsedOnce, jr.FilesParsed, "a second read parses no file again");
+            await jr.AppendEventAsync(Ev("new", t0.AddDays(2)), default);
+            T.Equal(6, (await jr.ReadEventsAsync(days.Item1, days.Item2, default)).Count, "a file that changed is read again");
+            T.Equal(parsedOnce + 1, jr.FilesParsed, "and only that file");
+            File.Delete(Path.Combine(dirJ, "events", "2026-12-12.jsonl"));
+            T.Equal(5, (await jr.ReadEventsAsync(days.Item1, days.Item2, default)).Count, "a deleted day (one event) is gone from the results");
+        }
+
         // a failed save must stay dirty and be retried
         var dir3 = Temp();
         await using (var flaky = Make(dir3))

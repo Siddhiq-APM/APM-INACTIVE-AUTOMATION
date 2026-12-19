@@ -307,6 +307,7 @@ async function poll(first) {
     addEvents(evs, initialLoaded); initialLoaded = true;
     renderHealth();
     if (view === 'monitor' && !busy()) renderMonitor();
+    else if (view === 'devices') loadDevices(true); // rows, chips and filter results follow the data; only the table body is replaced
   } catch (x) { renderHealth(true); }
 }
 setInterval(poll, 5000);
@@ -327,7 +328,7 @@ function renderDevices() {
 const srvCell = (s, notOnTn) => notOnTn
   ? badge('Not on TN', 'review') + ' <span class="sub il">not in TN vehicle list · checked ' + esc(date(notOnTn)) + '</span>'
   : stBadge(s.confirmed) + (s.suspected ? ' ' + badge('confirming', 'review') : '') + ' <span class="sub il">' + esc(date(s.lastDataAt)) + '</span>';
-async function loadDevices() {
+async function loadDevices(quiet) {
   try {
     const d = await api('/api/devices?filter=' + encodeURIComponent(devFilter) + '&q=' + encodeURIComponent(devQ) + '&page=' + devPage);
     $('dev-body').innerHTML = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td class="nowrap"><span class="imei">' + esc(r.imei) + '</span>' + (r.vehicle ? ' <span class="sub il">' + esc(r.vehicle) + '</span>' : '') + '</td>' +
@@ -335,7 +336,7 @@ async function loadDevices() {
       '<tr><td colspan="6"><div class="empty"><p>No devices match.</p></div></td></tr>';
     devTotal = d.total; const pages = Math.max(1, Math.ceil(d.total / 25));
     $('dev-count').textContent = d.total + ' device(s)'; $('dev-pages').textContent = 'Page ' + d.page + ' of ' + pages;
-  } catch (x) { toast(x.message, true); }
+  } catch (x) { if (!quiet) toast(x.message, true); }
 }
 
 function importDialog() {

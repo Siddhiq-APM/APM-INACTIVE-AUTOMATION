@@ -102,7 +102,8 @@ public static class Categories
                 changes.Add(new(imei, code, "Started", at, at, evidence));
             }
         foreach (var p in open.Values)
-            if (!now.ContainsKey(p.Code) && previous?.ContainsKey(p.Code) != true)
+            if (now.TryGetValue(p.Code, out var newer)) { if (newer != p.Evidence) next[p.Code] = p with { Evidence = newer }; } // still met: show today's evidence, not the first
+            else if (previous?.ContainsKey(p.Code) != true)
             {
                 next.Remove(p.Code);
                 changes.Add(new(imei, p.Code, "Cleared", at, p.Since, clearEvidence(p.Code)));
@@ -166,11 +167,12 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
             var open = s.Categories.GetValueOrDefault(d.Imei) ?? [];
             var (next, ch) = Categories.Step(d.Imei, open, cur, previous.GetValueOrDefault(d.Imei),
                 code => $"No longer met: {Categories.Rule(code, s.Settings)} · now: {Categories.StatusLine(st, info)}", now);
-            if (ch.Count > 0) { updates[d.Imei] = next; changes.AddRange(ch); }
+            if (ch.Count > 0 || next.Any(k => open.TryGetValue(k.Key, out var o) && o.Evidence != k.Value.Evidence)) updates[d.Imei] = next;
+            changes.AddRange(ch);
         }
         previous = current;
         LastPass = current;
-        if (changes.Count == 0) return;
+        if (updates.Count == 0) return;
         foreach (var c in changes) await journal.AppendCategoryAsync(c, ct);
         await store.UpdateAsync(x =>
         {

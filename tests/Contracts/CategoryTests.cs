@@ -59,6 +59,12 @@ static class CategoryTests
         var (o2, c2) = Categories.Step("x", o1, b1, b1, Clear, Now.AddMinutes(1));
         T.Equal("Started:B1", string.Join(",", c2.Select(c => c.Change + ":" + c.Code)), "second sighting starts");
         T.Equal(Now.AddMinutes(1), o2["B1"].Since, "since stored");
+        // an open category follows the data: same start, newer evidence, no journal line
+        var b1new = new Dictionary<string, string> { ["B1"] = "power 0 V, newer packet" };
+        var (o2b, c2b) = Categories.Step("x", o2, b1new, b1, Clear, Now.AddMinutes(2));
+        T.Equal(0, c2b.Count, "newer evidence writes no change line");
+        T.Equal("power 0 V, newer packet", o2b["B1"].Evidence, "open category shows the newest evidence");
+        T.Equal(Now.AddMinutes(1), o2b["B1"].Since, "and keeps its start");
         var (o3, c3) = Categories.Step("x", o2, empty, b1, Clear, Now.AddMinutes(2));
         T.Equal(0, c3.Count, "one miss does not clear");
         var (o4, c4) = Categories.Step("x", o3, empty, empty, Clear, Now.AddMinutes(3));

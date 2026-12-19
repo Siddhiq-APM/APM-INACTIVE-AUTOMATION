@@ -13,6 +13,7 @@ WatchdogTests.Run();
 ApiTests.Run();
 ReportTests.Run();
 CategoryTests.Run();
+CategoryServiceTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();
