@@ -65,7 +65,11 @@ static class OverviewTests
         var p1 = tr.Get(lead, new TrackerQuery { PageSize = 4 }, now); var p2 = tr.Get(lead, new TrackerQuery { PageSize = 4, Page = 2 }, now);
         T.Equal(4, p1.Rows.Count, "page 1 is full"); T.Equal(2, p2.Rows.Count, "page 2 has the rest");
         T.False(p1.Rows.Select(r => r.Imei).Intersect(p2.Rows.Select(r => r.Imei)).Any(), "pages do not overlap");
+        T.True(all.Rows.Select(r => r.Row).SequenceEqual(Enumerable.Range(1, 6)), "row numbers run 1..N in the category's oldest-first order");
+        var one = tr.Get(lead, new TrackerQuery { Owner = a.UserId }, now).Rows[0];
+        T.Equal(all.Rows.Single(r => r.Imei == one.Imei).Row, one.Row, "a filter does not renumber the rows");
         var mine = tr.Get(a, new TrackerQuery(), now);
+        T.Equal(all.Rows.Single(r => r.Imei == mine.Rows[0].Imei).Row, mine.Rows[0].Row, "support sees the same row number for their own device");
         T.Equal(1, mine.Total, "support sees only what they hold");
         T.Equal("sam", mine.Rows[0].Owner, "with the owner's team name");
         var xlsx = FollowupReport.BuildTracker(all.Rows);

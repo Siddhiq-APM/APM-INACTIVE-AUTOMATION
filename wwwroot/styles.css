@@ -394,3 +394,4 @@ body:not([data-role=Admin]):not([data-role=Lead]) .lead-only{display:none}
 
 .fu-page input.narrow{width:80px}
 .fu-todo li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 0}
+.fu-page td.num{color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}

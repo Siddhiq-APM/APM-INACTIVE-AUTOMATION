@@ -46,7 +46,7 @@ public sealed class OverviewService(FollowupDb db, StateStore store, AssignmentS
 }
 
 public sealed record TrackerQuery { public string? Category { get; init; } public long? Owner { get; init; } public string? Status { get; init; } public string? Q { get; init; } public int Page { get; init; } = 1; public int PageSize { get; init; } = 50; }
-public sealed record TrackerRow(string Imei, string Vehicle, string Franchisee, string Category, string? Owner, long? OwnerId, string Status, DateTimeOffset Since);
+public sealed record TrackerRow(string Imei, string Vehicle, string Franchisee, string Category, string? Owner, long? OwnerId, string Status, DateTimeOffset Since, int Row = 0);
 public sealed record TrackerPage(int Total, int Page, int PageSize, IReadOnlyList<TrackerRow> Rows);
 
 /// <summary>Every device with an open category, who holds it and how far it is; filtered and paged on the server. Support sees only their own devices.</summary>
@@ -74,6 +74,9 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
             Read(c, "SELECT imei, until FROM watches WHERE ended_at IS NULL", r => { if (DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture) > now) watching.Add(r.GetString(0)); });
         }
         var rows = new List<TrackerRow>();
+        var rank = new Dictionary<string, int>(); var next = new Dictionary<string, int>(); // row = place in the category list, oldest first (the number assign-by-rows uses)
+        foreach (var g in state.Categories.Where(kv => Categories.MainCategory(kv.Value.Keys) is not null).GroupBy(kv => Categories.MainCategory(kv.Value.Keys)!))
+            foreach (var kv in g.OrderBy(kv => kv.Value[g.Key].Since).ThenBy(kv => kv.Key, StringComparer.Ordinal)) rank[kv.Key] = next[g.Key] = next.GetValueOrDefault(g.Key) + 1;
         foreach (var (imei, cats) in state.Categories)
         {
             if (Categories.MainCategory(cats.Keys) is not { } main) continue;
@@ -81,7 +84,7 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
             if (!privileged && !(held && o.Id == viewerId)) continue;
             var status = held ? (o.Hold is { } h && h > now ? "on hold" : open.Contains(imei) ? "in progress" : "taken") : watching.Contains(imei) ? "watching" : "not taken";
             vehicles.TryGetValue(imei, out var d);
-            rows.Add(new(imei, d?.Vehicle ?? "", d?.Franchisee ?? "", main, held ? names.GetValueOrDefault(o.Id) : null, held ? o.Id : null, status, cats[main].Since));
+            rows.Add(new(imei, d?.Vehicle ?? "", d?.Franchisee ?? "", main, held ? names.GetValueOrDefault(o.Id) : null, held ? o.Id : null, status, cats[main].Since, rank[imei]));
         }
         IEnumerable<TrackerRow> f = rows;
         if (!string.IsNullOrWhiteSpace(q.Category)) f = f.Where(r => r.Category == q.Category);

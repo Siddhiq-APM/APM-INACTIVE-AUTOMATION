@@ -346,7 +346,7 @@
     const box = startBox();
     const [d, people, c] = await Promise.all([api('/api/followup/tracker?' + trQuery() + '&page=' + tr.page + '&size=50'), privileged() ? api('/api/followup/people') : [], load()]);
     const pages = Math.max(1, Math.ceil(d.total / d.pageSize));
-    const rows = d.rows.map(r => '<tr class="click" data-fu="' + (r.ownerId ? 'show' : 'noop') + '" data-imei="' + esc(r.imei) + '"><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.vehicle) + '</td><td>' + esc(r.franchisee) + '</td><td>' + chip(r.category) + '</td><td>' +
+    const rows = d.rows.map(r => '<tr class="click" data-fu="' + (r.ownerId ? 'show' : 'noop') + '" data-imei="' + esc(r.imei) + '"><td class="num">' + r.row + '</td><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.vehicle) + '</td><td>' + esc(r.franchisee) + '</td><td>' + chip(r.category) + '</td><td>' +
       (privileged() ? '<select data-tr-assign="' + esc(r.imei) + '"><option value="">' + esc(r.owner || 'Nobody') + '</option>' + people.filter(p => p.id !== r.ownerId).map(p => '<option value="' + p.id + '">→ ' + esc(p.name) + '</option>').join('') + '</select>' : esc(r.owner || '—')) +
       '</td><td><span class="hpill ' + (STATUS[r.status] || 'idle') + '">' + esc(r.status) + '</span></td><td>' + esc(short(r.since)) + '</td></tr>').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Tracker</h1><p class="sub">' + d.total + ' device' + (d.total === 1 ? '' : 's') + (privileged() ? '' : ' with you') + '. Click a row to open its follow-up.</p></div>' +
@@ -355,8 +355,8 @@
       '<select data-tr="category"><option value="">All categories</option>' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (tr.category === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
       (privileged() ? '<select data-tr="owner"><option value="">Anyone</option>' + people.map(p => '<option value="' + p.id + '"' + (String(tr.owner) === String(p.id) ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' : '') +
       '<select data-tr="status"><option value="">Any status</option>' + Object.keys(STATUS).map(s => '<option' + (tr.status === s ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></div>' +
-      '<div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Vehicle</th><th>Dealer</th><th>Category</th><th>Held by</th><th>Status</th><th>Category since</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="7" class="sub">No devices match.</td></tr>') + '</tbody></table></div>' +
+      '<div class="table-wrap"><table class="compact"><thead><tr><th title="Place in the category list, oldest first. Use it for Assign by rows.">Row</th><th>IMEI</th><th>Vehicle</th><th>Dealer</th><th>Category</th><th>Held by</th><th>Status</th><th>Category since</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="8" class="sub">No devices match.</td></tr>') + '</tbody></table></div>' +
       '<div class="fu-pager"><button class="button secondary" data-fu="tr-page" data-d="-1"' + (tr.page <= 1 ? ' disabled' : '') + '>Previous</button><span class="sub">Page ' + d.page + ' of ' + pages + '</span><button class="button secondary" data-fu="tr-page" data-d="1"' + (tr.page >= pages ? ' disabled' : '') + '>Next</button></div></div>';
   }
   document.addEventListener('change', async e => {

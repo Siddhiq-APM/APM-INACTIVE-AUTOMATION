@@ -105,3 +105,6 @@ NEW IN VERSION 2.7.1
 
 NEW IN VERSION 2.7.2
   Fixes from the review: the Overview no longer counts devices that left a category as still held; "closed today" is exact; very large page numbers on the Tracker give an empty page; dealers that differ only by spaces or capitals are one dealer; the assign form asks for a number or a From row.
+
+NEW IN VERSION 2.7.3
+  Tracker: a Row column (place in the category list, oldest first). Use these numbers in "Assign by rows" on My work.
