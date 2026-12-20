@@ -99,3 +99,6 @@ NEW IN VERSION 2.7.0
   Team: closed and made live by day, by person and by category, with a date window; a button prepares the daily meeting text (leads and admins).
   Dealers (leads and admins): devices needing follow-up per dealer, with a device list per dealer.
   SOP guide (everyone): steps, sub-categories and solutions for each category.
+
+NEW IN VERSION 2.7.1
+  My work: a "What to do in my categories" card, and leads can assign by rows (for example B1 rows 1 to 100) as well as by number. Rows follow the category list oldest first; a range that includes a device someone already holds is refused and nothing is given.

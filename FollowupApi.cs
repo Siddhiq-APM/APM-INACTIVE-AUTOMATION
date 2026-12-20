@@ -4,7 +4,7 @@ namespace ApmIa;
 public static class FollowupApi
 {
     public sealed record ClaimBody(string? Category, int Count);
-    public sealed record AssignBody(long AssigneeId, string? Category, int Count);
+    public sealed record AssignBody(long AssigneeId, string? Category, int Count, int FromRow = 0, int ToRow = 0);
     public sealed record AssignDeviceBody(string? Imei, long AssigneeId);
     public sealed record SopStepBody(string Category, string Code, string Text, int Sort, string? Kind, bool Optional, string? Choices);
     public sealed record SettingsBody(int? ClaimLimit, int? WatchDays);
@@ -33,7 +33,7 @@ public static class FollowupApi
         static object Show(Batch b) => new { id = b.Id, category = b.Category, mode = b.Mode, count = b.Imeis.Count, imeis = b.Imeis };
 
         app.MapPost("/api/followup/claim", (HttpContext c, ClaimBody b) => AuthApi.Run(c, () => Ok(Show(svc.Claim(Me(c), b.Category ?? "", b.Count, now())))));
-        app.MapPost("/api/followup/assign", (HttpContext c, AssignBody b) => AuthApi.Run(c, () => Ok(Show(svc.Assign(Me(c), b.AssigneeId, b.Category ?? "", b.Count, now())))));
+        app.MapPost("/api/followup/assign", (HttpContext c, AssignBody b) => AuthApi.Run(c, () => Ok(Show(b.FromRow > 0 || b.ToRow > 0 ? svc.AssignRows(Me(c), b.AssigneeId, b.Category ?? "", b.FromRow, b.ToRow, now()) : svc.Assign(Me(c), b.AssigneeId, b.Category ?? "", b.Count, now())))));
         app.MapPost("/api/followup/assign-device", (HttpContext c, AssignDeviceBody b) => AuthApi.Run(c, () => { svc.AssignDevice(Me(c), b.Imei ?? "", b.AssigneeId, now()); return Ok(new { assigned = true }); }));
         app.MapPost("/api/followup/handover", (HttpContext c, HandOverBody b) => AuthApi.Run(c, () => { svc.HandOver(Me(c), b.Imei ?? "", b.ToUserId, b.Reason ?? "", now()); return Ok(new { handedOver = true }); }));
         app.MapGet("/api/followup/mine", (HttpContext c) => AuthApi.Run(c, () => Ok(svc.OpenOf(Me(c).UserId).Select(a => new { imei = a.Imei, category = a.Category, since = a.AssignedAt, mode = a.Mode, holdUntil = a.HoldUntil }))));
@@ -57,7 +57,7 @@ public static class FollowupApi
         }));
         app.MapGet("/api/followup/codes", (HttpContext c) => AuthApi.Run(c, () => Ok(new
         {
-            subCategories = FollowupLists.Subs, solutions = FollowupLists.Solutions, callOutcomes = FollowupCodes.CallOutcomes.Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Select(x => new { code = x.Code, title = x.Title }),
+            actions = FollowupLists.Actions.ToDictionary(k => k.Key, k => new { action = k.Value.Action, rule = k.Value.Rule }), subCategories = FollowupLists.Subs, solutions = FollowupLists.Solutions, callOutcomes = FollowupCodes.CallOutcomes.Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Select(x => new { code = x.Code, title = x.Title }),
             deviceStatus = FollowupCodes.DeviceStatus, pendingStatus = FollowupCodes.PendingStatus, finalStatus = FollowupCodes.FinalStatus,
             categories = Categories.All.Select(x => new { code = x.Code, title = x.Title }),
         })));

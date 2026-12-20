@@ -84,9 +84,20 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         return batch;
     }
 
+    /// <summary>Gives rows <paramref name="from"/> to <paramref name="to"/> (1-based, oldest category first, counting every device of the category) to a person. Refused if any of them is already held.</summary>
+    public Batch AssignRows(Session by, long assigneeId, string category, int from, int to, DateTimeOffset now)
+    {
+        if (!CanAssign(by)) throw new ForbiddenException("Only a team lead or admin can assign work.");
+        if (from < 1 || to < from) throw new ClaimRefused("Row numbers start at 1 and the last row cannot be before the first.");
+        if (to - from + 1 > 1000) throw new ClaimRefused("At most 1000 devices at a time.");
+        var batch = Take(by, assigneeId, category, to - from + 1, "assigned", now, null, (from, to));
+        if (batch.Imeis.Count > 0) alerts.Raise(assigneeId, AlertKind.Assigned, $"{by.DisplayName} assigned you {batch.Imeis.Count} {category} devices", null);
+        return batch;
+    }
+
     IEnumerable<User> LeadsAndAdmins() => new UserService(db).List().Where(u => u.Active && (u.Role is Role.Lead or Role.Admin));
 
-    Batch Take(Session by, long assigneeId, string category, int n, string mode, DateTimeOffset now, int? limit)
+    Batch Take(Session by, long assigneeId, string category, int n, string mode, DateTimeOffset now, int? limit, (int From, int To)? rows = null)
     {
         var who = new UserService(db).Get(assigneeId);
         if (who is not { Active: true }) throw new ClaimRefused("That person cannot be given work.");
@@ -102,6 +113,17 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
                 if (open + n > max) throw new ClaimRefused($"You hold {open} open devices and the limit is {max}. Finish some first.");
             }
             var imeis = Pick(c, category, n);
+            if (rows is { } r)
+            {
+                var all = store.Read().Categories.Where(kv => Categories.MainCategory(kv.Value.Keys) == category)
+                    .OrderBy(kv => kv.Value[category].Since).ThenBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key).ToList();
+                if (r.To > all.Count) throw new ClaimRefused($"{category} has only {all.Count} devices; rows go up to {all.Count}.");
+                var slice = all.Skip(r.From - 1).Take(r.To - r.From + 1).ToList();
+                var free = Pick(c, category, int.MaxValue).ToHashSet();
+                var taken = slice.Count(i => !free.Contains(i));
+                if (taken > 0) throw new ClaimRefused($"Rows {r.From} to {r.To} include {taken} device{(taken == 1 ? "" : "s")} that someone already holds or that are being watched. Nothing was given.");
+                imeis = slice;
+            }
             long batchId = 0;
             if (imeis.Count > 0)
             {

@@ -33,6 +33,7 @@ TeamTests.Run();
 FinishTests.Run();
 OverviewTests.Run();
 ParityTests.Run();
+RangeTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

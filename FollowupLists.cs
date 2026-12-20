@@ -15,6 +15,19 @@ public static class FollowupLists
         ["B6"] = ["B6.a Vehicle not in use / parked long term", "B6.b Vehicle sold – new owner not traceable", "B6.c Device removed from vehicle", "B6.d Customer not reachable – letter needed", "B6.e Vehicle under long service / accident"],
     };
 
+    /// <summary>What kind of action the category needs, and the rule that puts a device in it.</summary>
+    public static readonly IReadOnlyDictionary<string, (string Action, string Rule)> Actions = new Dictionary<string, (string, string)>
+    {
+        ["A1"] = ("Firmware command (FOTA) / escalate", "Reporting live on APM but not live on the TN server."),
+        ["A2"] = ("Escalate to the Technical Solutions Head", "Keeps dropping offline and coming back."),
+        ["B1"] = ("Call customer or dealer", "Main power below 10V or 0V."),
+        ["B2"] = ("Call customer or dealer", "Main power on but internal battery stuck at 3.2 to 3.5V."),
+        ["B3"] = ("SMS commands", "Data stopped with weak signal (CSQ below 12) or low GPS satellites (below 7)."),
+        ["B4"] = ("SMS commands", "No packets, raw data or logs on APM Connect."),
+        ["B5"] = ("SMS commands", "Data stopped on both servers with no command and no weak-signal evidence."),
+        ["B6"] = ("Call customer or dealer, then letter", "No data on APM and TN for more than 10 to 15 days."),
+    };
+
     public static readonly IReadOnlyDictionary<string, string[]> Solutions = new Dictionary<string, string[]>
     {
         ["A1"] = ["SMS – 1st IP / Port corrected to TN server", "FOTA firmware update pushed", "Raw data / NIC packet checked with protocol", "GPS fix checked in raw data", "Escalated to Technical Solutions Head", "TN portal login ID requested", "Monitoring after correction", "Device live on TN after fix", "No action yet"],
