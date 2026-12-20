@@ -32,6 +32,7 @@ WatchTests.Run();
 TeamTests.Run();
 FinishTests.Run();
 OverviewTests.Run();
+ParityTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

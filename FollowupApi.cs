@@ -10,7 +10,7 @@ public static class FollowupApi
     public sealed record SettingsBody(int? ClaimLimit, int? WatchDays);
     public sealed record SopBody(List<SopStepBody>? Steps, string? Note);
     public sealed record TickBody(string? Step, bool Done, string? Note, string? Choice);
-    public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup);
+    public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup, string? SubCategory = null, string? Solution = null);
     public sealed record LeaveBody(string? Reason, DateTimeOffset RemindAt);
     public sealed record EscalateBody(string? Imei, long ToUserId, string? Cause, string? Message);
     public sealed record AnswerBody(string? Result);
@@ -57,12 +57,12 @@ public static class FollowupApi
         }));
         app.MapGet("/api/followup/codes", (HttpContext c) => AuthApi.Run(c, () => Ok(new
         {
-            callOutcomes = FollowupCodes.CallOutcomes.Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Select(x => new { code = x.Code, title = x.Title }),
+            subCategories = FollowupLists.Subs, solutions = FollowupLists.Solutions, callOutcomes = FollowupCodes.CallOutcomes.Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Select(x => new { code = x.Code, title = x.Title }),
             deviceStatus = FollowupCodes.DeviceStatus, pendingStatus = FollowupCodes.PendingStatus, finalStatus = FollowupCodes.FinalStatus,
             categories = Categories.All.Select(x => new { code = x.Code, title = x.Title }),
         })));
         static DateOnly? Day(string? s) => string.IsNullOrWhiteSpace(s) ? null : DateOnly.TryParseExact(s, "yyyy-MM-dd", out var d) ? d : throw new ClaimRefused("Dates look like 2026-12-31.");
-        static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, nextFollowup = e.Entry.NextFollowup };
+        static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, subCategory = e.Entry.SubCategory, solution = e.Entry.Solution, nextFollowup = e.Entry.NextFollowup };
         // Everyone may read a device's follow-up and its history; only the owner (or a lead or admin) changes it.
         app.MapGet("/api/followup/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
@@ -89,7 +89,7 @@ public static class FollowupApi
         }));
         app.MapPost("/api/followup/{id:long}/tick", (HttpContext c, long id, TickBody b) => AuthApi.Run(c, () => { followups.Tick(Me(c), id, b.Step ?? "", b.Done, b.Note, b.Choice, now()); return Ok(new { ticked = true }); }));
         app.MapPost("/api/followup/{id:long}/entry", (HttpContext c, long id, EntryBody b) => AuthApi.Run(c, () =>
-            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup)), now()) })));
+            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup), b.SubCategory, b.Solution), now()) })));
         // The fresh check is looked up on the server (never trusted from the page); until it exists a live close is refused.
         app.MapPost("/api/followup/{imei}/check", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
@@ -107,6 +107,16 @@ public static class FollowupApi
             st.RaiseDaily(me.UserId, t); var v = st.Get(me.UserId, t);
             return Ok(new { batches = v.Batches, items = v.Items, pending = v.Pending });
         }));
+        static DateOnly D(string? s, DateOnly dflt) => DateOnly.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : dflt;
+        app.MapGet("/api/followup/performance", (HttpContext c) => AuthApi.Run(c, () =>
+        {
+            var today = JournalStore.IstDay(now()); var q = c.Request.Query;
+            return Ok(c.RequestServices.GetRequiredService<TeamService>().Performance(Me(c), D(q["from"], today.AddDays(-6)), D(q["to"], today), q["category"], now()));
+        }));
+        app.MapGet("/api/followup/meeting", (HttpContext c) => AuthApi.Run(c, () =>
+            Ok(new { text = c.RequestServices.GetRequiredService<TeamService>().MeetingText(Me(c), D(c.Request.Query["day"], JournalStore.IstDay(now())), now()) })));
+        app.MapGet("/api/followup/dealers", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<DealerService>().List(now()))));
+        app.MapGet("/api/followup/dealers/detail", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<DealerService>().Detail(c.Request.Query["name"].ToString(), now()))));
         app.MapGet("/api/followup/overview", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<OverviewService>().Get(now()))));
         static TrackerQuery Query(HttpContext c)
         {

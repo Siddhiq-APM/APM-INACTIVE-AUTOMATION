@@ -93,3 +93,9 @@ in data\backups, the app refuses to start a new empty one and says so: restore t
 NEW IN VERSION 2.6.0
   Overview: counts per category (free, held, in progress, made live today) and how long each category has been open. Click a category to open it in the Tracker.
   Tracker: every device that needs follow-up, with search, filters (category, person, status), paging and a sheet download. Leads and admins can hand a device to someone else from the list. Support sees only their own devices.
+
+NEW IN VERSION 2.7.0
+  Notes: pick a sub-category and a solution for the device's category (lists from the SOP issue list; please check them against your SOP).
+  Team: closed and made live by day, by person and by category, with a date window; a button prepares the daily meeting text (leads and admins).
+  Dealers (leads and admins): devices needing follow-up per dealer, with a device list per dealer.
+  SOP guide (everyone): steps, sub-categories and solutions for each category.

@@ -384,3 +384,10 @@ ul.steps li label{display:flex;flex-direction:row;align-items:flex-start;justify
 .fu-page tr.click{cursor:pointer}.fu-page tr.click:hover td{background:#f4faf7}
 .fu-page td select{padding:4px 8px;font-size:12px;max-width:180px}
 .fu-pager{display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:10px 16px;border-top:1px solid var(--line)}
+
+body:not([data-role=Admin]):not([data-role=Lead]) .lead-only{display:none}
+.fu-cat-head b.fu-dname{font-size:15px;overflow-wrap:anywhere}
+.fu-pre{white-space:pre-wrap;background:var(--pale);border-radius:8px;padding:12px;margin-top:10px;font-size:13px}
+.fu-guide{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}.fu-guide h3{margin:0 0 6px;font-size:13px}.fu-guide ul,.fu-guide ol{margin:0;padding-left:18px;font-size:13px;display:flex;flex-direction:column;gap:3px}
+.fu-page details.fold>summary{display:flex;align-items:center;justify-content:flex-start;gap:10px;text-align:left}
+.fu-page details.fold>summary b{font-weight:600}

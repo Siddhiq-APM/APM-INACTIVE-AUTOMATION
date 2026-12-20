@@ -557,11 +557,11 @@ async function saveSettings() {
 }
 
 // ---------- Navigation and actions ----------
-const titles = { monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', sop: 'Checklist' };
+const titles = { monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', sop: 'Checklist' };
 function setView(v) {
   view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page');
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === (v === 'followup' ? 'mywork' : v)));
-  ({ monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), sop: () => window.renderSop() })[v]();
+  ({ monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), sop: () => window.renderSop() })[v]();
   if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {

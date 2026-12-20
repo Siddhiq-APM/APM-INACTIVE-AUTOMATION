@@ -73,6 +73,10 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
             until TEXT NOT NULL, ended_at TEXT, outcome TEXT);
         CREATE UNIQUE INDEX one_open_watch ON watches(imei) WHERE ended_at IS NULL;
         """,
+        """
+        ALTER TABLE followup_entries ADD COLUMN sub_category TEXT;
+        ALTER TABLE followup_entries ADD COLUMN solution TEXT;
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

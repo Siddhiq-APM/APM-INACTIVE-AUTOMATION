@@ -52,7 +52,14 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
 {
     public TrackerPage Get(Session viewer, TrackerQuery q, DateTimeOffset now) => Page(All(viewer, q, now), q);
 
-    public IReadOnlyList<TrackerRow> All(Session viewer, TrackerQuery q, DateTimeOffset now)
+    public string DealerOf(string imei) => store.Read().Devices.FirstOrDefault(d => d.Imei == imei)?.Franchisee ?? "";
+
+    /// <summary>Every row, for the dealers page (callers decide who may see it).</summary>
+    public IReadOnlyList<TrackerRow> Everything(DateTimeOffset now) => Build(true, 0, new TrackerQuery(), now);
+
+    public IReadOnlyList<TrackerRow> All(Session viewer, TrackerQuery q, DateTimeOffset now) => Build(viewer.Role is Role.Lead or Role.Admin, viewer.UserId, q, now);
+
+    IReadOnlyList<TrackerRow> Build(bool privileged, long viewerId, TrackerQuery q, DateTimeOffset now)
     {
         var state = store.Read(); var vehicles = state.Devices.ToDictionary(d => d.Imei);
         var names = users.List().ToDictionary(u => u.Id, u => u.DisplayName);
@@ -63,13 +70,12 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
             Read(c, "SELECT imei FROM followups WHERE closed_at IS NULL", r => open.Add(r.GetString(0)));
             Read(c, "SELECT imei, until FROM watches WHERE ended_at IS NULL", r => { if (DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture) > now) watching.Add(r.GetString(0)); });
         }
-        var privileged = viewer.Role is Role.Lead or Role.Admin;
         var rows = new List<TrackerRow>();
         foreach (var (imei, cats) in state.Categories)
         {
             if (Categories.MainCategory(cats.Keys) is not { } main) continue;
             owner.TryGetValue(imei, out var o); var held = owner.ContainsKey(imei);
-            if (!privileged && !(held && o.Id == viewer.UserId)) continue;
+            if (!privileged && !(held && o.Id == viewerId)) continue;
             var status = held ? (o.Hold is { } h && h > now ? "on hold" : open.Contains(imei) ? "in progress" : "taken") : watching.Contains(imei) ? "watching" : "not taken";
             vehicles.TryGetValue(imei, out var d);
             rows.Add(new(imei, d?.Vehicle ?? "", d?.Franchisee ?? "", main, held ? names.GetValueOrDefault(o.Id) : null, held ? o.Id : null, status, cats[main].Since));

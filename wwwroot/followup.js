@@ -83,7 +83,7 @@
       if (s.kind === 'choice') return '<li><label>' + esc(s.text) + ' <select data-fu-choice="' + esc(s.code) + '">' + opts((s.choices || '').split('|'), s.choice, 'Choose…') + '</select></label>' + who + '</li>';
       return '<li><label><input type="checkbox" data-fu-step="' + esc(s.code) + '"' + (s.done ? ' checked' : '') + '> ' + esc(s.text) + (s.optional ? ' <span class="sub">(optional)</span>' : '') + '</label>' + who + '</li>';
     }).join('') + '</ul>').join('');
-    const entries = v.entries.map(e => '<tr><td>' + esc(when(e.at)) + '</td><td>' + esc(e.by) + '</td><td>' + esc([e.callOutcome, e.customerSaid].filter(Boolean).join(' / ')) + '</td><td>' + esc([e.deviceStatus, e.pendingStatus, e.finalStatus].filter(Boolean).join(' · ')) + '</td><td>' + esc(e.remarks || '') + '</td><td>' + esc(e.nextFollowup || '') + '</td></tr>').join('');
+    const entries = v.entries.map(e => '<tr><td>' + esc(when(e.at)) + '</td><td>' + esc(e.by) + '</td><td>' + esc([e.callOutcome, e.customerSaid].filter(Boolean).join(' / ')) + '</td><td>' + esc([e.deviceStatus, e.pendingStatus, e.finalStatus].filter(Boolean).join(' · ')) + '</td><td>' + ([e.subCategory, e.solution].filter(Boolean).length ? '<div class="sub">' + esc([e.subCategory, e.solution].filter(Boolean).join(' → ')) + '</div>' : '') + esc(e.remarks || '') + '</td><td>' + esc(e.nextFollowup || '') + '</td></tr>').join('');
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
     box.innerHTML = head +
       '<div class="card"><div class="card-head"><h2>Check now</h2></div><div class="card-body"><button class="button" data-fu="check" data-imei="' + esc(imei) + '">Check now</button> <span id="check-note" class="sub">Reads APM and TN right now and shows the category the device is in today.</span><div id="check-result"></div></div></div>' +
@@ -94,6 +94,8 @@
       '<label>Customer said <select name="customerSaid">' + opts(c.customerSaid, '', '—') + '</select></label>' +
       '<label>Device status <select name="deviceStatus">' + opts(c.deviceStatus, '', '—') + '</select></label>' +
       '<label>Pending status <select name="pendingStatus">' + opts(c.pendingStatus, '', '—') + '</select></label>' +
+      '<label>Sub-category <select name="subCategory">' + opts((c.subCategories[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
+      '<label>Solution <select name="solution">' + opts((c.solutions[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
       '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label>' +
       '<label class="wide">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>' +
       '<button class="button" type="submit">Save note</button></form></div></div>' +
@@ -152,6 +154,8 @@
       else if (a === 'back') setView('mywork');
       else if (a === 'tracker-cat') { tr.category = t.dataset.cat; tr.owner = ''; tr.status = ''; tr.q = ''; tr.page = 1; setView('tracker'); }
       else if (a === 'tr-page') { tr.page = Math.max(1, tr.page + +t.dataset.d); renderTracker(); }
+      else if (a === 'dealer') showDealer(t.dataset.name);
+      else if (a === 'meeting') { const r = await api('/api/followup/meeting'); const pre = document.getElementById('meeting-text'); pre.textContent = r.text; pre.hidden = false; try { await navigator.clipboard.writeText(r.text); toast('Copied.'); } catch { /* the text stays on screen */ } }
       else if (a === 'noop') { /* nobody holds it: nothing to open */ }
       else if (a === 'start') { await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); renderFollowup(imei); }
       else if (a === 'check') { t.disabled = true; try { await runCheck(imei); } finally { t.disabled = false; } }
@@ -174,7 +178,7 @@
     try {
       if (f.id === 'claim-form') { const r = await api('/api/followup/claim', { category: d.category, count: +d.count }); toast('Took ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'assign-form') { const r = await api('/api/followup/assign', { assigneeId: +d.assignee, category: d.category, count: +d.count }); toast('Assigned ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
-      else if (f.id === 'entry-form') { await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup) }); toast('Note saved.'); renderFollowup(current.imei); }
+      else if (f.id === 'entry-form') { await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), subCategory: blank(d.subCategory), solution: blank(d.solution), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup) }); toast('Note saved.'); renderFollowup(current.imei); }
       else if (f.dataset.answer) { await api('/api/followup/escalations/' + f.dataset.answer + '/answer', { result: d.result }); toast('Answer sent.'); renderMyWork(); }
       else if (f.id === 'escalate-form') { await api('/api/followup/escalate', { imei: current.imei, toUserId: +d.to, cause: d.cause, message: d.message }); toast('Sent.'); f.reset(); }
       else if (f.id === 'outside-form') { await api('/api/followup/' + current.v.open.id + '/outside', { who: d.who, answer: d.answer }); toast('Recorded.'); renderFollowup(current.imei); }
@@ -211,18 +215,67 @@
   setTimeout(badge, 1500); setInterval(badge, 60000);
 
   // ---------- Team ----------
+  const perfQ = { from: '', to: '', category: '' };
   async function renderTeam() {
     const box = startBox();
-    const t = await api('/api/followup/team');
+    const qs = Object.entries(perfQ).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+    const [t, p, c] = await Promise.all([api('/api/followup/team'), api('/api/followup/performance?' + qs), load()]);
     const rows = t.rows.map(r => '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.role) + '</td><td>' + r.open + '</td><td>' + r.inProgress + '</td><td>' + r.done + '</td><td>' + r.percent + '%</td><td>' + (r.overdue ? '<span class="hpill bad">' + r.overdue + '</span>' : '0') + '</td><td>' + esc(when(r.lastActivity)) + '</td></tr>').join('');
     const pool = Object.entries(t.unassigned).map(([k, n]) => '<span class="hpill idle">' + esc(k) + ': ' + n + '</span> ').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Team</h1><p class="sub">' + (privileged() ? 'Everyone, and what nobody holds yet.' : 'Your own numbers.') + '</p></div>' +
       (privileged() ? '<div><a class="button secondary" href="/api/followup/report.xlsx">Download report</a></div>' : '') + '</div>' +
       '<div class="card"><div class="table-wrap"><table class="compact"><thead><tr><th>Name</th><th>Role</th><th>Held</th><th>In progress</th><th>Closed today</th><th>Avg done</th><th>Overdue</th><th>Last activity</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      perfCards(p, c) +
       (privileged() ? '<div class="card"><div class="card-head"><h2>Nobody holds yet</h2></div><div class="card-body">' + pool + '<p class="sub">' + t.openEscalations + ' open request' + (t.openEscalations === 1 ? '' : 's') + ' for help.</p></div></div>' : '');
   }
 
+  function perfCards(p, c) {
+    const days = p.daily.map(d => '<tr><td>' + esc(d.day) + '</td><td>' + d.closed + '</td><td>' + d.madeLive + '</td></tr>').join('');
+    const people = p.byPerson.map(x => '<tr><td>' + esc(x.name) + '</td><td>' + x.closed + '</td><td>' + x.madeLive + '</td></tr>').join('');
+    const cats = p.byCategory.map(x => '<tr><td>' + chip(x.category) + '</td><td>' + esc(x.name) + '</td><td>' + x.closed + '</td><td>' + x.madeLive + '</td></tr>').join('');
+    const tbl = (h, r) => '<div class="table-wrap"><table class="compact"><thead><tr>' + h.map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>' + (r || '<tr><td colspan="' + h.length + '" class="sub">Nothing in this window.</td></tr>') + '</tbody></table></div>';
+    return '<div class="card"><div class="card-head"><h2>Closed and made live</h2></div><div class="card-body fu-filters">' +
+      '<label class="sub">From <input type="date" data-perf="from" value="' + esc(perfQ.from) + '"></label><label class="sub">To <input type="date" data-perf="to" value="' + esc(perfQ.to) + '"></label>' +
+      '<select data-perf="category"><option value="">All categories</option>' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (perfQ.category === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
+      '<span class="sub">Default: the last 7 days. ' + p.closed + ' closed, ' + p.madeLive + ' made live.</span></div></div>' +
+      '<div class="fu-grid"><div class="card"><div class="card-head"><h2>By day</h2></div>' + tbl(['Day', 'Closed', 'Made live'], days) + '</div>' +
+      '<div class="card"><div class="card-head"><h2>By person</h2></div>' + tbl(['Person', 'Closed', 'Made live'], people) + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>Made live by category</h2></div>' + tbl(['Category', 'Person', 'Closed', 'Made live'], cats) + '</div>' +
+      (privileged() ? '<div class="card"><div class="card-head"><h2>Meeting report</h2></div><div class="card-body"><button class="button secondary" data-fu="meeting">Prepare text for today</button><pre class="fu-pre" id="meeting-text" hidden></pre></div></div>' : '');
+  }
+  document.addEventListener('change', e => { const t = e.target; if (t.dataset && t.dataset.perf !== undefined) { perfQ[t.dataset.perf] = t.value; renderTeam(); } });
+
+  // ---------- Dealers ----------
+  async function renderDealers() {
+    const box = startBox(); const list = await api('/api/followup/dealers');
+    const cards = list.map(d => '<button type="button" class="fu-cat" data-fu="dealer" data-name="' + esc(d.name) + '"><span class="fu-cat-head"><b class="fu-dname">' + esc(d.name) + '</b><b>' + d.devices + '</b></span>' +
+      '<span class="fu-bar"><i data-w="' + (d.devices ? Math.round(100 * d.held / d.devices) : 0) + '"></i></span><span class="fu-cat-nums"><span><b>' + d.held + '</b> held</span><span><b>' + d.inProgress + '</b> in progress</span><span><b>' + d.madeLive + '</b> made live</span></span></button>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Dealers</h1><p class="sub">Devices needing follow-up by dealer, as read from the portal. Click one to see its devices.</p></div></div>' +
+      '<div class="fu-cats">' + (cards || '<p class="sub">No devices need follow-up.</p>') + '</div><div id="dealer-detail"></div>';
+    box.querySelectorAll('[data-w]').forEach(i => { i.style.width = i.dataset.w + '%'; });
+  }
+  async function showDealer(name) {
+    const rows = await api('/api/followup/dealers/detail?name=' + encodeURIComponent(name)); const out = document.getElementById('dealer-detail'); if (!out) return;
+    out.innerHTML = '<div class="card"><div class="card-head"><h2>' + esc(name) + '</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Vehicle</th><th>Category</th><th>Held by</th><th>Status</th></tr></thead><tbody>' +
+      rows.map(r => '<tr><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.vehicle) + '</td><td>' + chip(r.category) + '</td><td>' + esc(r.owner || '—') + '</td><td>' + esc(r.status) + '</td></tr>').join('') + '</tbody></table></div></div>';
+    out.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  // ---------- SOP guide (read-only) ----------
+  async function renderGuide() {
+    const box = startBox(); const [c, s, o] = await Promise.all([load(), api('/api/followup/sop'), api('/api/followup/overview')]);
+    const count = Object.fromEntries(o.categories.map(k => [k.code, k.devices]));
+    const cards = c.categories.map(k => {
+      const steps = s.steps.filter(x => x.category === k.code).map(x => '<li>' + esc(x.text) + '</li>').join('');
+      const list = a => (a || []).map(x => '<li>' + esc(x) + '</li>').join('');
+      return '<details class="card fold"><summary><span class="cat cat-' + esc(k.code[0]) + '">' + esc(k.code) + '</span> <b>' + esc(k.title) + '</b> <span class="sub">' + (count[k.code] || 0) + ' devices now</span></summary><div class="card-body fu-guide">' +
+        '<div><h3>Steps</h3><ol>' + steps + '</ol></div><div><h3>Sub-categories</h3><ul>' + list(c.subCategories[k.code]) + '</ul></div><div><h3>Solutions</h3><ul>' + list(c.solutions[k.code]) + '</ul></div></div></details>';
+    }).join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>SOP guide</h1><p class="sub">What to do for each category, and the sub-categories and solutions you can pick on a note. Checklist version ' + esc(s.version) + '.</p></div></div>' + cards;
+  }
+
   // ---------- Users (admin, on the monitoring PC only) ----------
+
   let shown = null; // a one-time password is shown once, then gone
   async function renderUsers() {
     const box = startBox();
@@ -268,7 +321,7 @@
     }).join('');
     const max = Math.max(1, ...o.ages.map(a => a.count));
     const ages = o.ages.map(a => '<div class="fu-age"><span>' + esc(a.label) + '</span><span class="fu-bar"><i data-w="' + Math.round(100 * a.count / max) + '"></i></span><b>' + a.count + '</b></div>').join('');
-    box.innerHTML = '<div class="page-head"><div><h1>Follow-up overview</h1><p class="sub">Devices with an open category, and how far the team has got. Click a category to see its devices.</p></div></div>' +
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Follow-up overview</h1><p class="sub">Devices with an open category, and how far the team has got. Click a category to see its devices.</p></div></div>' +
       '<div class="fu-tiles">' + tile(o.totalDevices, 'Devices to follow up') + tile(o.totalFree, 'Free to take') + tile(o.totalHeld, 'Held by someone') + tile(o.totalInProgress, 'In progress') + tile(o.closedToday, 'Closed today') + tile(o.madeLive, 'Made live today') + '</div>' +
       '<div class="fu-cats">' + cards + '</div>' +
       '<div class="card"><div class="card-head"><h2>How long the category has been open</h2></div><div class="card-body">' + ages + '</div></div>';
@@ -287,7 +340,7 @@
     const rows = d.rows.map(r => '<tr class="click" data-fu="' + (r.ownerId ? 'show' : 'noop') + '" data-imei="' + esc(r.imei) + '"><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.vehicle) + '</td><td>' + esc(r.franchisee) + '</td><td>' + chip(r.category) + '</td><td>' +
       (privileged() ? '<select data-tr-assign="' + esc(r.imei) + '"><option value="">' + esc(r.owner || 'Nobody') + '</option>' + people.filter(p => p.id !== r.ownerId).map(p => '<option value="' + p.id + '">→ ' + esc(p.name) + '</option>').join('') + '</select>' : esc(r.owner || '—')) +
       '</td><td><span class="hpill ' + (STATUS[r.status] || 'idle') + '">' + esc(r.status) + '</span></td><td>' + esc(short(r.since)) + '</td></tr>').join('');
-    box.innerHTML = '<div class="page-head"><div><h1>Tracker</h1><p class="sub">' + d.total + ' device' + (d.total === 1 ? '' : 's') + (privileged() ? '' : ' with you') + '. Click a row to open its follow-up.</p></div>' +
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Tracker</h1><p class="sub">' + d.total + ' device' + (d.total === 1 ? '' : 's') + (privileged() ? '' : ' with you') + '. Click a row to open its follow-up.</p></div>' +
       (privileged() ? '<div><a class="button secondary" href="/api/followup/tracker.xlsx?' + trQuery() + '">Download sheet</a></div>' : '') + '</div>' +
       '<div class="card"><div class="card-body fu-filters"><input data-tr="q" placeholder="Search IMEI, vehicle or dealer" value="' + esc(tr.q) + '">' +
       '<select data-tr="category"><option value="">All categories</option>' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (tr.category === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
@@ -307,6 +360,8 @@
     }
   });
 
+  window.renderDealers = renderDealers;
+  window.renderGuide = renderGuide;
   window.renderOverview = renderOverview;
   window.renderTracker = renderTracker;
   window.renderTeam = renderTeam;

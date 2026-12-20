@@ -293,10 +293,20 @@ def scenario(data_dir, restart):
     check("lead reads the tracker", tk["total"] >= 1 and len(tk["rows"]) <= 5 and "imei" in tk["rows"][0], tk)
     check("tracker filter by a category with no devices is empty", call("/api/followup/tracker?category=A2&status=watching")[1]["total"] == 0)
     check("lead downloads the tracker sheet", fetch_bytes("/api/followup/tracker.xlsx")[:2] == b"PK")
+    dl = call("/api/followup/dealers")
+    check("lead reads the dealers page", dl[0] == 200 and isinstance(dl[1], list), dl)
+    pf = call("/api/followup/performance")[1]
+    check("lead reads team performance", "madeLive" in pf and isinstance(pf["daily"], list), pf)
+    check("lead gets the meeting text", "Follow-up report" in call("/api/followup/meeting")[1]["text"])
+    cd = call("/api/followup/codes")[1]
+    check("codes carry sub-categories and solutions for every category", len(cd["subCategories"]) == 8 and len(cd["solutions"]) == 8)
     SESSION["cookie"] = sup3
     check("support sees one row on the team page", len(call("/api/followup/team")[1]["rows"]) == 1)
     check("support cannot download the follow-up report (403)", call("/api/followup/report.xlsx")[0] == 403)
     check("support cannot download the tracker sheet (403)", call("/api/followup/tracker.xlsx")[0] == 403)
+    check("support cannot read dealers (403)", call("/api/followup/dealers")[0] == 403)
+    check("support cannot get the meeting text (403)", call("/api/followup/meeting")[0] == 403)
+    check("support reads performance (own only)", call("/api/followup/performance")[0] == 200)
     check("support reads the tracker (only their own)", call("/api/followup/tracker")[0] == 200)
     check("history is readable by support", call(f"/api/followup/history/{dev}")[0] == 200)
     SESSION["cookie"] = lead
