@@ -89,3 +89,7 @@ started keep the version they began with). The same page sets the most open devi
 recovered device is watched. Opening a device now starts its fresh APM and TN check at once. A lead or admin who ticks, notes,
 closes or leaves someone else's device takes it over, and the old holder is told. If followup.db goes missing while backups exist
 in data\backups, the app refuses to start a new empty one and says so: restore the newest copy.
+
+NEW IN VERSION 2.6.0
+  Overview: counts per category (free, held, in progress, made live today) and how long each category has been open. Click a category to open it in the Tracker.
+  Tracker: every device that needs follow-up, with search, filters (category, person, status), paging and a sheet download. Leads and admins can hand a device to someone else from the list. Support sees only their own devices.

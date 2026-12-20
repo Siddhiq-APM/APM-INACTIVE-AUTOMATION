@@ -107,6 +107,23 @@ public static class FollowupApi
             st.RaiseDaily(me.UserId, t); var v = st.Get(me.UserId, t);
             return Ok(new { batches = v.Batches, items = v.Items, pending = v.Pending });
         }));
+        app.MapGet("/api/followup/overview", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<OverviewService>().Get(now()))));
+        static TrackerQuery Query(HttpContext c)
+        {
+            var q = c.Request.Query;
+            long? owner = long.TryParse(q["owner"], out var o) ? o : null;
+            return new() { Category = q["category"], Owner = owner, Status = q["status"], Q = q["q"], Page = int.TryParse(q["page"], out var p) ? p : 1, PageSize = int.TryParse(q["size"], out var s) ? s : 50 };
+        }
+        app.MapGet("/api/followup/tracker", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<TrackerService>().Get(Me(c), Query(c), now()))));
+        app.MapGet("/api/followup/tracker.xlsx", (HttpContext c) =>
+        {
+            try
+            {
+                var rows = c.RequestServices.GetRequiredService<TrackerService>().All(Me(c), Query(c), now());
+                return Results.File(FollowupReport.BuildTracker(rows), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-tracker_{JournalStore.IstDay(now()):yyyy-MM-dd}.xlsx");
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException) { return Results.Json(new { error = AuthGuard.DatabaseDown }, statusCode: 503); }
+        });
         app.MapGet("/api/followup/team", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<TeamService>().Get(Me(c), now()))));
         app.MapGet("/api/followup/report.xlsx", (HttpContext c) =>
         {

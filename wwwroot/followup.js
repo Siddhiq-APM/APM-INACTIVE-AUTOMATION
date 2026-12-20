@@ -144,11 +144,15 @@
   }
 
   document.addEventListener('click', async e => {
+    if (e.target.closest('select')) return;
     const t = e.target.closest('[data-fu]'); if (!t) return;
     const a = t.dataset.fu, imei = t.dataset.imei;
     try {
       if (a === 'open' || a === 'show') { if (a === 'open') await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); current = { imei }; setView('followup'); }
       else if (a === 'back') setView('mywork');
+      else if (a === 'tracker-cat') { tr.category = t.dataset.cat; tr.owner = ''; tr.status = ''; tr.q = ''; tr.page = 1; setView('tracker'); }
+      else if (a === 'tr-page') { tr.page = Math.max(1, tr.page + +t.dataset.d); renderTracker(); }
+      else if (a === 'noop') { /* nobody holds it: nothing to open */ }
       else if (a === 'start') { await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); renderFollowup(imei); }
       else if (a === 'check') { t.disabled = true; try { await runCheck(imei); } finally { t.disabled = false; } }
       else if (a === 'reset') { const r = await api('/api/users/' + t.dataset.id + '/reset', {}); shown = { name: t.closest('tr').children[1].textContent, pw: r.oneTimePassword }; renderUsers(); }
@@ -252,6 +256,59 @@
 
   window.renderSop = renderSop;
   window.renderUsers = renderUsers;
+  // ---------- Overview ----------
+  async function renderOverview() {
+    const box = startBox(); const o = await api('/api/followup/overview');
+    const tile = (n, label) => '<div class="fu-tile"><b>' + n + '</b><span>' + label + '</span></div>';
+    const cards = o.categories.map(k => {
+      const pct = k.devices ? Math.round(100 * k.held / k.devices) : 0;
+      return '<button type="button" class="fu-cat cat-' + esc(k.code[0]) + '" data-fu="tracker-cat" data-cat="' + esc(k.code) + '"><span class="fu-cat-head"><span class="cat cat-' + esc(k.code[0]) + '">' + esc(k.code) + '</span><b>' + k.devices + '</b></span>' +
+        '<span class="fu-cat-title">' + esc(k.title) + '</span><span class="fu-bar"><i data-w="' + pct + '"></i></span>' +
+        '<span class="fu-cat-nums"><span><b>' + k.free + '</b> free</span><span><b>' + k.held + '</b> held</span><span><b>' + k.inProgress + '</b> in progress</span><span><b>' + k.madeLive + '</b> live today</span></span></button>';
+    }).join('');
+    const max = Math.max(1, ...o.ages.map(a => a.count));
+    const ages = o.ages.map(a => '<div class="fu-age"><span>' + esc(a.label) + '</span><span class="fu-bar"><i data-w="' + Math.round(100 * a.count / max) + '"></i></span><b>' + a.count + '</b></div>').join('');
+    box.innerHTML = '<div class="page-head"><div><h1>Follow-up overview</h1><p class="sub">Devices with an open category, and how far the team has got. Click a category to see its devices.</p></div></div>' +
+      '<div class="fu-tiles">' + tile(o.totalDevices, 'Devices to follow up') + tile(o.totalFree, 'Free to take') + tile(o.totalHeld, 'Held by someone') + tile(o.totalInProgress, 'In progress') + tile(o.closedToday, 'Closed today') + tile(o.madeLive, 'Made live today') + '</div>' +
+      '<div class="fu-cats">' + cards + '</div>' +
+      '<div class="card"><div class="card-head"><h2>How long the category has been open</h2></div><div class="card-body">' + ages + '</div></div>';
+    box.querySelectorAll('[data-w]').forEach(i => { i.style.width = i.dataset.w + '%'; });
+  }
+
+  // ---------- Tracker ----------
+  const short = x => new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(x));
+  const tr = { category: '', owner: '', status: '', q: '', page: 1 };
+  const trQuery = () => Object.entries(tr).filter(([k, v]) => v !== '' && k !== 'page').map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+  const STATUS = { 'not taken': 'idle', taken: 'warn', 'in progress': 'ok', 'on hold': 'warn', watching: 'ok' };
+  async function renderTracker() {
+    const box = startBox();
+    const [d, people, c] = await Promise.all([api('/api/followup/tracker?' + trQuery() + '&page=' + tr.page + '&size=50'), privileged() ? api('/api/followup/people') : [], load()]);
+    const pages = Math.max(1, Math.ceil(d.total / d.pageSize));
+    const rows = d.rows.map(r => '<tr class="click" data-fu="' + (r.ownerId ? 'show' : 'noop') + '" data-imei="' + esc(r.imei) + '"><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.vehicle) + '</td><td>' + esc(r.franchisee) + '</td><td>' + chip(r.category) + '</td><td>' +
+      (privileged() ? '<select data-tr-assign="' + esc(r.imei) + '"><option value="">' + esc(r.owner || 'Nobody') + '</option>' + people.filter(p => p.id !== r.ownerId).map(p => '<option value="' + p.id + '">→ ' + esc(p.name) + '</option>').join('') + '</select>' : esc(r.owner || '—')) +
+      '</td><td><span class="hpill ' + (STATUS[r.status] || 'idle') + '">' + esc(r.status) + '</span></td><td>' + esc(short(r.since)) + '</td></tr>').join('');
+    box.innerHTML = '<div class="page-head"><div><h1>Tracker</h1><p class="sub">' + d.total + ' device' + (d.total === 1 ? '' : 's') + (privileged() ? '' : ' with you') + '. Click a row to open its follow-up.</p></div>' +
+      (privileged() ? '<div><a class="button secondary" href="/api/followup/tracker.xlsx?' + trQuery() + '">Download sheet</a></div>' : '') + '</div>' +
+      '<div class="card"><div class="card-body fu-filters"><input data-tr="q" placeholder="Search IMEI, vehicle or dealer" value="' + esc(tr.q) + '">' +
+      '<select data-tr="category"><option value="">All categories</option>' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (tr.category === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
+      (privileged() ? '<select data-tr="owner"><option value="">Anyone</option>' + people.map(p => '<option value="' + p.id + '"' + (String(tr.owner) === String(p.id) ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' : '') +
+      '<select data-tr="status"><option value="">Any status</option>' + Object.keys(STATUS).map(s => '<option' + (tr.status === s ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></div>' +
+      '<div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Vehicle</th><th>Dealer</th><th>Category</th><th>Held by</th><th>Status</th><th>Category since</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="7" class="sub">No devices match.</td></tr>') + '</tbody></table></div>' +
+      '<div class="fu-pager"><button class="button secondary" data-fu="tr-page" data-d="-1"' + (tr.page <= 1 ? ' disabled' : '') + '>Previous</button><span class="sub">Page ' + d.page + ' of ' + pages + '</span><button class="button secondary" data-fu="tr-page" data-d="1"' + (tr.page >= pages ? ' disabled' : '') + '>Next</button></div></div>';
+  }
+  document.addEventListener('change', async e => {
+    const t = e.target; if (!t.dataset) return;
+    if (t.dataset.tr !== undefined) { tr[t.dataset.tr] = t.value; tr.page = 1; renderTracker(); }
+    else if (t.dataset.trAssign) {
+      if (!t.value) return;
+      try { await api('/api/followup/assign-device', { imei: t.dataset.trAssign, assigneeId: +t.value }); toast('Handed to the new holder.'); } catch (x) { toast(x.message, true); }
+      renderTracker();
+    }
+  });
+
+  window.renderOverview = renderOverview;
+  window.renderTracker = renderTracker;
   window.renderTeam = renderTeam;
   window.renderMyWork = renderMyWork;
   window.renderFollowup = () => renderFollowup();

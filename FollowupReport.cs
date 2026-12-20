@@ -49,6 +49,10 @@ public sealed class TeamService(FollowupDb db, AssignmentService assignments, Fo
 
 public static class FollowupReport
 {
+    /// <summary>The tracker as a sheet: device, vehicle, dealer, category, who holds it, status, since when. No owner, address or mobile of the vehicle.</summary>
+    public static byte[] BuildTracker(IReadOnlyList<TrackerRow> rows) => Xlsx.Build([("Tracker", [["IMEI", "Vehicle", "Dealer", "Category", "Held by", "Status", "Category since (IST)"],
+        .. rows.Select(r => new[] { r.Imei, r.Vehicle, r.Franchisee, r.Category, r.Owner ?? "", r.Status, r.Since.ToOffset(TimeSpan.FromHours(5.5)).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) })])]);
+
     /// <summary>One sheet per view, no IMEIs and no personal data: names are the team's own display names only.</summary>
     public static byte[] Build(TeamView v) => Xlsx.Build([
         ("Team", [["Name", "Role", "Devices held", "In progress", "Closed today", "Average percent", "Overdue reminders", "Last activity (IST)"],
