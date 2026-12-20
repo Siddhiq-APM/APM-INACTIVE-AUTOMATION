@@ -139,3 +139,9 @@ public sealed class VoiceService
     /// <summary>Waits until the queue is empty (tests).</summary>
     public Task Idle() { lock (gate) return worker; }
 }
+
+/// <summary>Testing only: a fixed answer, so the Record button can be tried without the model.</summary>
+public sealed class CannedVoiceEngine : IVoiceEngine
+{
+    public Task<VoiceText> TranscribeAsync(string audioPath, string lang, CancellationToken ct) => Task.FromResult(new VoiceText("Customer says the device was removed for service.", "Canned original text (" + lang + ")"));
+}

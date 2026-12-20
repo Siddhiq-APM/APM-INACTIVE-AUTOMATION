@@ -10,10 +10,13 @@ public static class FollowupApi
     public sealed record SettingsBody(int? ClaimLimit, int? WatchDays);
     public sealed record SopBody(List<SopStepBody>? Steps, string? Note);
     public sealed record TickBody(string? Step, bool Done, string? Note, string? Choice);
-    public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup, string? SubCategory = null, string? Solution = null, string? ActionBucket = null, string? LetterStatus = null, string? LetterDate = null);
+    public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup, string? SubCategory = null, string? Solution = null, string? ActionBucket = null, string? LetterStatus = null, string? LetterDate = null, string? VoiceEn = null, string? VoiceOrig = null, string? VoiceLang = null);
     public sealed record ConfirmBody(string? Category);
     public sealed record CommandBody(int? Id, string? Label, string? Text, int? Who, bool? TakesFile, bool? Active);
     public sealed record ActiveBody(bool On);
+    public sealed record VoiceBegin(string? Imei, string? Lang);
+    public sealed record VoiceChunk(int Index, string? Data);
+    public sealed record VoiceFinish(int Count);
     public sealed record SendBody(string? Imei, int CommandId);
     public sealed record ListBody(int CommandId, string[]? Imeis, string? Text, int ConfirmCount);
     public sealed record LeaveBody(string? Reason, DateTimeOffset RemindAt);
@@ -67,7 +70,7 @@ public static class FollowupApi
             categories = Categories.All.Select(x => new { code = x.Code, title = x.Title }),
         })));
         static DateOnly? Day(string? s) => string.IsNullOrWhiteSpace(s) ? null : DateOnly.TryParseExact(s, "yyyy-MM-dd", out var d) ? d : throw new ClaimRefused("Dates look like 2026-12-31.");
-        static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, subCategory = e.Entry.SubCategory, solution = e.Entry.Solution, actionBucket = e.Entry.ActionBucket, letterStatus = e.Entry.LetterStatus, letterDate = e.Entry.LetterDate, nextFollowup = e.Entry.NextFollowup };
+        static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, subCategory = e.Entry.SubCategory, solution = e.Entry.Solution, actionBucket = e.Entry.ActionBucket, letterStatus = e.Entry.LetterStatus, letterDate = e.Entry.LetterDate, voiceEn = e.Entry.VoiceEn, voiceOrig = e.Entry.VoiceOrig, voiceLang = e.Entry.VoiceLang, nextFollowup = e.Entry.NextFollowup };
         // Everyone may read a device's follow-up and its history; only the owner (or a lead or admin) changes it.
         app.MapGet("/api/followup/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
@@ -97,7 +100,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/{id:long}/tick", (HttpContext c, long id, TickBody b) => AuthApi.Run(c, () => { followups.Tick(Me(c), id, b.Step ?? "", b.Done, b.Note, b.Choice, now()); return Ok(new { ticked = true }); }));
         app.MapPost("/api/followup/{imei}/confirm-category", (HttpContext c, string imei, ConfirmBody b) => AuthApi.Run(c, () => { followups.ConfirmCategory(Me(c), imei, b.Category ?? "", now()); return Ok(new { confirmed = b.Category }); }));
         app.MapPost("/api/followup/{id:long}/entry", (HttpContext c, long id, EntryBody b) => AuthApi.Run(c, () =>
-            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup), b.SubCategory, b.Solution, b.ActionBucket, b.LetterStatus, Day(b.LetterDate)), now()) })));
+            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup), b.SubCategory, b.Solution, b.ActionBucket, b.LetterStatus, Day(b.LetterDate), b.VoiceEn, b.VoiceOrig, b.VoiceLang), now()) })));
         // The fresh check is looked up on the server (never trusted from the page); until it exists a live close is refused.
         app.MapPost("/api/followup/{imei}/check", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
@@ -185,6 +188,17 @@ public static class FollowupApi
         app.MapPost("/api/followup/command/batch", (HttpContext c, ListBody b) => AuthApi.Run(c, () => Ok(cmdSvc.StartBatch(Me(c), b.CommandId, Imeis(b), b.ConfirmCount, now()))));
         app.MapGet("/api/followup/command/batch/{id:int}", (HttpContext c, int id) => AuthApi.Run(c, () => Ok(cmdSvc.Batch(Me(c), id))));
         app.MapPost("/api/followup/command/batch/{id:int}/stop", (HttpContext c, int id) => AuthApi.Run(c, () => { cmdSvc.StopBatch(Me(c), id); return Ok(cmdSvc.Batch(Me(c), id)); }));
+        var voice = app.Services.GetRequiredService<VoiceService>(); var installer = app.Services.GetRequiredService<VoiceInstaller>();
+        app.MapPost("/api/followup/voice", (HttpContext c, VoiceBegin b) => AuthApi.Run(c, () => Ok(new { id = voice.Begin(Me(c), b.Imei ?? "", b.Lang ?? "") })));
+        app.MapPost("/api/followup/voice/{id}/chunk", (HttpContext c, string id, VoiceChunk b) => AuthApi.Run(c, () =>
+        {
+            byte[] data; try { data = Convert.FromBase64String(b.Data ?? ""); } catch (FormatException) { throw new ClaimRefused("That part of the recording is not valid."); }
+            voice.Chunk(Me(c), id, b.Index, data); return Ok(new { index = b.Index });
+        }));
+        app.MapPost("/api/followup/voice/{id}/finish", (HttpContext c, string id, VoiceFinish b) => AuthApi.Run(c, () => { voice.Finish(Me(c), id, b.Count); return Ok(voice.State(Me(c), id)); }));
+        app.MapGet("/api/followup/voice/install", (HttpContext c) => AuthApi.Run(c, () => Ok(new { state = installer.State, bytes = installer.TotalBytes, parts = VoiceInstaller.Default.Select(p => new { name = p.Name, bytes = p.Bytes }) })));
+        app.MapPost("/api/followup/voice/install", (HttpContext c) => AuthApi.Run(c, () => { installer.Start(); return Ok(new { state = installer.State }); }));
+        app.MapGet("/api/followup/voice/{id}", (HttpContext c, string id) => AuthApi.Run(c, () => Ok(voice.State(Me(c), id))));
         app.MapGet("/api/followup/pulse", (HttpContext c) => AuthApi.Run(c, () => Ok(new { monitoring = store.Read().Running, myOpen = svc.OpenOf(Me(c).UserId).Count, alerts = alerts.For(Me(c).UserId, true).Count })));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));

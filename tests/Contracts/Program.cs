@@ -42,6 +42,7 @@ FollowupMapTests.Run();
 CommandTests.Run();
 CommandSendTests.Run();
 VoiceTests.Run();
+VoiceEngineTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

@@ -73,6 +73,15 @@ static class FollowupMapTests
         svc.AddEntry(b2, f6.Id, B("Letter to Person", "sent", new DateOnly(2026, 12, 21)), T0.AddMinutes(7));
         var ents = svc.Entries(f6.Id); T.Equal("Letter to Person", ents[0].Entry.ActionBucket, "bucket saved"); T.Equal("sent", ents[0].Entry.LetterStatus, "letter status saved"); T.Equal(new DateOnly(2026, 12, 21), ents[0].Entry.LetterDate, "letter date saved");
 
+        // ---- voice text saved with the note; never in exports ----
+        svc.AddEntry(b2, f6.Id, new(null, null, "Inactive", "Pending – Customer", null, "spoke", null, null, null, null, null, null, "English words", "Tamil words", "ta"), T0.AddMinutes(8));
+        var vn = svc.Entries(f6.Id).Last().Entry; T.Equal("English words", vn.VoiceEn, "English voice text saved"); T.Equal("Tamil words", vn.VoiceOrig, "original voice text saved"); T.Equal("ta", vn.VoiceLang, "language saved");
+        var badLang = false; try { svc.AddEntry(b2, f6.Id, new(null, null, "Inactive", "Pending – Customer", null, "x", null, null, null, null, null, null, "a", "b", "xx"), T0); } catch (ClaimRefused) { badLang = true; }
+        T.True(badLang, "an unknown voice language is refused");
+        var srcRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var leaks = Directory.GetFiles(srcRoot, "*.cs").Where(f => !new[] { "Followups.cs", "FollowupDb.cs", "FollowupApi.cs", "Voice.cs" }.Contains(Path.GetFileName(f)) && File.ReadAllText(f).Contains("voice_en")).Select(Path.GetFileName).ToList();
+        T.Equal(0, leaks.Count, "the voice text is not read by any export or report: " + string.Join(",", leaks));
+
         var lead = new Session(users.List().First(x => x.Username == "lena").Id, "lena", "lena", Role.Lead, false);
         T.Null(svc.ConfirmedCategory(Imei(0)), "nothing confirmed yet");
         var denied = false; try { svc.ConfirmCategory(a, Imei(0), "B1", T0); } catch (ForbiddenException) { denied = true; }

@@ -170,7 +170,7 @@ def launch(data_dir, log):
     env.update({
         "ASPNETCORE_ENVIRONMENT": "Testing", "APM_IA_TEST_PORT": "5198",
         "Monitor__DataDirectory": str(data_dir), "Monitor__TnWorkerScript": "tests/fake_tn.py",
-        "APM_IA_TEST_ADMIN_PASSWORD": ADMIN_PASSWORD, "Monitor__RequireChromeWorkers": "false", "Monitor__ApmApiUrl": "http://127.0.0.1:5199/apm", "Monitor__CommandApiUrl": "http://127.0.0.1:5199/cmd",
+        "APM_IA_TEST_ADMIN_PASSWORD": ADMIN_PASSWORD, "Monitor__RequireChromeWorkers": "false", "Monitor__ApmApiUrl": "http://127.0.0.1:5199/apm", "APM_IA_FAKE_VOICE": "1", "Monitor__CommandApiUrl": "http://127.0.0.1:5199/cmd",
     })
     server = subprocess.Popen(["dotnet", str(ROOT / "bin" / "Release" / "net10.0" / "ApmIa.dll")],
                               cwd=ROOT, env=env, stdout=log, stderr=log)
@@ -318,6 +318,23 @@ def scenario(data_dir, restart):
     cmd_notes = [e for e in ents if (e["remarks"] or "").startswith("Command sent: Smoke read to ")]
     check("save a note", code == 200 and len(ents) - len(cmd_notes) == 1, (code, len(ents)))
     check("a command sent to a device with an open follow-up is noted there", bool(cmd_notes) == (dev in (b, IMEIS[0])) and all("SMOKEREAD" not in e["remarks"] for e in cmd_notes), cmd_notes)
+    # ---- voice note: record, upload in parts, text back, saved with the note ----
+    import base64
+    code, vb = call("/api/followup/voice", {"imei": dev, "lang": "ta"}, "POST")
+    check("support starts a voice note on a held device", code == 200 and vb["id"], (code, vb))
+    check("a 5 KB part is accepted", call(f"/api/followup/voice/{vb['id']}/chunk", {"index": 0, "data": base64.b64encode(b"A" * 5120).decode()}, "POST")[0] == 200)
+    check("a part out of order is refused (400)", call(f"/api/followup/voice/{vb['id']}/chunk", {"index": 5, "data": base64.b64encode(b"A").decode()}, "POST")[0] == 400)
+    code, vs = call(f"/api/followup/voice/{vb['id']}/finish", {"count": 1}, "POST")
+    wait_for("the voice note is written down", lambda: call(f"/api/followup/voice/{vb['id']}")[1]["state"] == "done", 20)
+    vs = call(f"/api/followup/voice/{vb['id']}")[1]
+    check("the English and original text come back", vs["english"].startswith("Customer says") and "(ta)" in vs["original"], vs)
+    code, _ = call(f"/api/followup/{view['open']['id']}/entry", {"remarks": vs["english"], "voiceEn": vs["english"], "voiceOrig": vs["original"], "voiceLang": "ta"}, "POST")
+    saved = [e for e in call(f"/api/followup/{dev}")[1]["entries"] if e.get("voiceLang") == "ta"]
+    check("the voice text is saved with the note", code == 200 and len(saved) == 1 and saved[0]["voiceOrig"] == vs["original"], saved)
+    SESSION["cookie"] = sup3
+    check("another support user cannot read or add to it (403)", call(f"/api/followup/voice/{vb['id']}")[0] == 403 and call("/api/followup/voice", {"imei": dev, "lang": "ta"}, "POST")[0] == 403)
+    check("support cannot install the voice engine (403)", call("/api/followup/voice/install", {}, "POST")[0] == 403 and call("/api/followup/voice/install")[0] == 403)
+    SESSION["cookie"] = sup2
     check("an invalid code is refused (400)", call(f"/api/followup/{view['open']['id']}/entry", {"callOutcome": "C9"}, "POST")[0] == 400)
     code, closed = call(f"/api/followup/{view['open']['id']}/close", {"finalStatus": "Solved \u2013 Device Live"}, "POST")
     check("close as live after the fresh check", code == 200, (code, closed))

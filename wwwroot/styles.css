@@ -398,3 +398,4 @@ body:not([data-role=Admin]):not([data-role=Lead]) .lead-only{display:none}
 .set-grid .field.wide{grid-column:1/-1}
 .kpis.kpis3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .raw{font-size:11px;word-break:break-all;color:var(--muted)}
+.voice-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.voice-row .bad,.sub.bad{color:var(--bad,#b3261e)}

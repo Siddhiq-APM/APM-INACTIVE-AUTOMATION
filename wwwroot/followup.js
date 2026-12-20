@@ -97,6 +97,7 @@
     }).join('') + '</ul>').join('');
     const entries = v.entries.map(e => '<tr><td>' + esc(when(e.at)) + '</td><td>' + esc(e.by) + '</td><td>' + esc([e.callOutcome, e.customerSaid].filter(Boolean).join(' / ')) + '</td><td>' + esc([e.deviceStatus, e.pendingStatus, e.finalStatus].filter(Boolean).join(' · ')) + '</td><td>' + ([e.subCategory, e.solution].filter(Boolean).length ? '<div class="sub">' + esc([e.subCategory, e.solution].filter(Boolean).join(' → ')) + '</div>' : '') + esc(e.remarks || '') + '</td><td>' + esc(e.nextFollowup || '') + '</td></tr>').join('');
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    queueMicrotask(() => { const l = $('v-lang'); if (l) l.value = localStorage.getItem('voiceLang') || 'ta'; });
     box.innerHTML = head + who +
       '<div class="card"><div class="card-head"><h2>Check now</h2></div><div class="card-body"><button class="button" data-fu="check" data-imei="' + esc(imei) + '">Check now</button> <span id="check-note" class="sub">Reads APM and TN right now and shows the category the device is in today.</span><div id="check-result"></div></div></div>' +
       '<div class="card"><div class="card-head"><h2>Checklist <span class="hpill ok" id="fu-percent">' + v.percent + '%</span></h2></div><div class="card-body">' +
@@ -112,6 +113,7 @@
       (v.open.category === 'B6' ? '<label>Letter <select name="letterStatus">' + opts(c.letterStatuses.map(x => ({ code: x, title: x })), '', '—') + '</select></label><label>Letter date <input name="letterDate" type="date" max="' + today + '"></label>' : '') +
       '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label>' +
       '<label class="wide">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>' +
+      '<div class="wide">' + voiceControls() + '</div>' +
       '<button class="button" type="submit">Save note</button></form></div></div>' +
       '<div class="card"><div class="card-head"><h2>Ask someone for help</h2></div><div class="card-body"><form id="escalate-form" class="inline-form">' +
       '<label>Who <select name="to">' + people.map(p => '<option value="' + p.id + '">' + esc(p.name + ' (' + p.role + ')') + '</option>').join('') + '</select></label> ' +
@@ -137,6 +139,65 @@
   // Who to call: everything APM and TN say about the owner and the dealer. Shown for the devices you hold (a lead or admin: any).
   const tel = v => { const n = String(v || '').replace(/[^\d+]/g, ''); return n.length >= 6 ? '<a href="tel:' + esc(n) + '">' + esc(v) + '</a>' : esc(v || ''); };
   const dl = rows => '<dl>' + rows.filter(r => r[1]).map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + (r[2] ? r[1] : esc(r[1])) + '</dd>').join('') + '</dl>';
+  // ---------- Voice notes ----------
+  let voiceDraft = null, rec = null;
+  const voiceControls = () => '<div class="voice-row"><label>Speak in <select id="v-lang"><option value="ta">Tamil</option><option value="hi">Hindi</option><option value="en">English</option></select></label> ' +
+    '<button type="button" class="button secondary" id="v-rec">● Record</button> <span id="v-status" class="sub"></span></div>';
+  const vstatus = (x, bad) => { const s = $('v-status'); if (s) { s.textContent = x; s.classList.toggle('bad', !!bad); } };
+  async function uploadVoice(blob, imei, lang) {
+    vstatus('Sending…');
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    const { id } = await api('/api/followup/voice', { imei, lang });
+    let i = 0;
+    for (let off = 0; off < buf.length; off += 5120, i++) {
+      let bin = ''; buf.subarray(off, off + 5120).forEach(b => { bin += String.fromCharCode(b); });
+      await api('/api/followup/voice/' + id + '/chunk', { index: i, data: btoa(bin) });
+    }
+    let st = await api('/api/followup/voice/' + id + '/finish', { count: i });
+    vstatus('Writing it down…');
+    while (st.state === 'queued' || st.state === 'working') { await new Promise(r => setTimeout(r, 2000)); st = await api('/api/followup/voice/' + id); }
+    if (st.state !== 'done') throw new Error(st.error || 'The recording could not be turned into text.');
+    return st;
+  }
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('#v-rec'); if (!b || !current) return;
+    if (rec) { rec.stop(); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) { vstatus('Allow the microphone, and open the page with https.', true); return; }
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { vstatus('Allow the microphone, and open the page with https.', true); return; }
+    const lang = $('v-lang').value; localStorage.setItem('voiceLang', lang);
+    const chunks = []; const mr = new MediaRecorder(stream, { audioBitsPerSecond: 16000 }); rec = mr;
+    const t0 = Date.now(); const tick = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); vstatus('Recording ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' (max 3:00)'); if (s >= 180) mr.stop(); }, 500);
+    mr.ondataavailable = ev => chunks.push(ev.data);
+    mr.onstop = async () => {
+      clearInterval(tick); stream.getTracks().forEach(t => t.stop()); rec = null; b.textContent = '● Record'; b.disabled = true;
+      try {
+        const st = await uploadVoice(new Blob(chunks, { type: mr.mimeType }), current.imei, lang);
+        voiceDraft = { en: st.english, orig: st.original, lang };
+        const box = document.querySelector('#entry-form textarea[name=remarks]');
+        if (box) box.value = ((box.value ? box.value + '\n' : '') + st.english).slice(0, 1000);
+        vstatus('Done. Check the text, fix it if needed, then save the note.');
+      } catch (x) { vstatus(x.message, true); } finally { b.disabled = false; }
+    };
+    mr.start(); b.textContent = '■ Stop';
+  });
+  document.addEventListener('change', e => { if (e.target.id === 'v-lang') localStorage.setItem('voiceLang', e.target.value); });
+  async function renderVoiceCard() {
+    const box = $('voice-card'); if (!box) return;
+    let d; try { d = await api('/api/followup/voice/install'); } catch (x) { box.innerHTML = ''; return; }
+    const gb = (d.bytes / 1073741824).toFixed(2);
+    const busy = d.state.startsWith('downloading');
+    box.innerHTML = '<div class="card"><div class="card-head"><h2>Voice notes</h2><span class="hpill ' + (d.state === 'ready' ? 'ok' : d.state.startsWith('failed') ? 'bad' : 'idle') + '">' + esc(d.state === 'absent' ? 'Not installed' : d.state) + '</span></div><div class="card-body">' +
+      '<p class="sub">Staff can record a note in Tamil, Hindi or English. It is turned into English text on this PC, with the original saved beside it. Nothing leaves this PC. Installing downloads ' + gb + ' GB (' + d.parts.map(p => esc(p.name)).join(', ') + ') and checks each file.</p>' +
+      (d.state === 'ready' ? '' : '<div class="actions"><button class="button" data-voice-install ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Installing…' : 'Install voice notes (' + gb + ' GB)') + '</button></div>') + '</div></div>';
+    if (busy) setTimeout(renderVoiceCard, 2000);
+  }
+  document.addEventListener('click', async e => {
+    if (!e.target.closest('[data-voice-install]')) return;
+    try { await api('/api/followup/voice/install', {}); } catch (x) { toast(x.message, true); }
+    renderVoiceCard();
+  });
+  window.renderVoiceCard = renderVoiceCard;
+
   // ---------- Commands list (Settings > Commands) ----------
   document.addEventListener('submit', async e => {
     if (e.target.getAttribute('id') !== 'cmd-form') return;
@@ -264,7 +325,7 @@
     try {
       if (f.id === 'claim-form') { const r = await api('/api/followup/claim', { category: d.category, count: +d.count }); toast('Took ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'assign-form') { if (!d.fromRow && !d.toRow && !+d.count) { toast('Fill in how many, or a From row.', true); return; } if (d.toRow && !d.fromRow) { toast('Fill in the From row too.', true); return; } const r = await api('/api/followup/assign', d.fromRow || d.toRow ? { assigneeId: +d.assignee, category: d.category, count: 0, fromRow: +d.fromRow, toRow: +(d.toRow || d.fromRow) } : { assigneeId: +d.assignee, category: d.category, count: +d.count }); toast('Assigned ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
-      else if (f.id === 'entry-form') { await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), subCategory: blank(d.subCategory), solution: blank(d.solution), actionBucket: blank(d.actionBucket), letterStatus: blank(d.letterStatus), letterDate: blank(d.letterDate), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup) }); toast('Note saved.'); renderFollowup(current.imei); }
+      else if (f.id === 'entry-form') { await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), subCategory: blank(d.subCategory), solution: blank(d.solution), actionBucket: blank(d.actionBucket), letterStatus: blank(d.letterStatus), letterDate: blank(d.letterDate), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup), voiceEn: voiceDraft && voiceDraft.en, voiceOrig: voiceDraft && voiceDraft.orig, voiceLang: voiceDraft && voiceDraft.lang }); voiceDraft = null; toast('Note saved.'); renderFollowup(current.imei); }
       else if (f.dataset.answer) { await api('/api/followup/escalations/' + f.dataset.answer + '/answer', { result: d.result }); toast('Answer sent.'); renderMyWork(); }
       else if (f.id === 'escalate-form') { await api('/api/followup/escalate', { imei: current.imei, toUserId: +d.to, cause: d.cause, message: d.message }); toast('Sent.'); f.reset(); }
       else if (f.id === 'outside-form') { await api('/api/followup/' + current.v.open.id + '/outside', { who: d.who, answer: d.answer }); toast('Recorded.'); renderFollowup(current.imei); }

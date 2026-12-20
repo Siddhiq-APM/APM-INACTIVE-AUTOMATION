@@ -138,3 +138,6 @@ NEW IN VERSION 2.12.0
 
 NEW IN VERSION 2.13.0
   Send command: a team lead or admin keeps a list of commands in Settings > Commands (one word, no spaces; firmware commands use {file}, chosen by device type: IMEI starting 8618500 is Neoway, others Quicktel). Support, lead and admin send a command to one device from the follow-up page, or to a list of IMEIs (pasted, uploaded or ticked) from Send command, one device at a time. The device must be online on APM Connect. Every command ships switched off until a lead has tried it on one device. The command text, the APM login and the FTP login are never shown, logged or audited; only the label is.
+
+NEW IN VERSION 2.14.0
+  Voice notes: on the follow-up page a person records a note in Tamil, Hindi or English; it is written down as English on the monitoring PC (original text kept beside it) and put in the note box to check and save. An admin installs the voice engine once in Settings > Commands (about 1.55 GB, checked file by file). Nothing leaves the PC. The recording is deleted as soon as the text is made. Staff computers need a microphone and the page opened over https (or on the monitoring PC itself).
