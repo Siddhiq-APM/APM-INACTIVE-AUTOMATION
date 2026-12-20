@@ -40,6 +40,7 @@ MyReportTests.Run();
 FollowupDeviceTests.Run();
 FollowupMapTests.Run();
 CommandTests.Run();
+CommandSendTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

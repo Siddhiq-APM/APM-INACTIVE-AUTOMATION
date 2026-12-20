@@ -14,6 +14,8 @@ public static class FollowupApi
     public sealed record ConfirmBody(string? Category);
     public sealed record CommandBody(int? Id, string? Label, string? Text, int? Who, bool? TakesFile, bool? Active);
     public sealed record ActiveBody(bool On);
+    public sealed record SendBody(string? Imei, int CommandId);
+    public sealed record ListBody(int CommandId, string[]? Imeis, string? Text, int ConfirmCount);
     public sealed record LeaveBody(string? Reason, DateTimeOffset RemindAt);
     public sealed record EscalateBody(string? Imei, long ToUserId, string? Cause, string? Message);
     public sealed record AnswerBody(string? Result);
@@ -172,6 +174,17 @@ public static class FollowupApi
         app.MapPost("/api/followup/commands", (HttpContext c, CommandBody b) => AuthApi.Run(c, () => Ok(commands.Save(Me(c), new(b.Id ?? 0, b.Label ?? "", b.Text ?? "", b.Who ?? 0, b.TakesFile ?? false, b.Active ?? false)))));
         app.MapPost("/api/followup/commands/{id:int}/delete", (HttpContext c, int id) => AuthApi.Run(c, () => { commands.Delete(Me(c), id); return Ok(new { deleted = true }); }));
         app.MapPost("/api/followup/commands/{id:int}/active", (HttpContext c, int id, ActiveBody b) => AuthApi.Run(c, () => { commands.SetActive(Me(c), id, b.On); return Ok(new { id, active = b.On }); }));
+        var cmdSvc = app.Services.GetRequiredService<CommandService>();
+        app.MapPost("/api/followup/command/send", async (HttpContext c, SendBody b, CancellationToken ct) => await AuthApi.RunAsync(c, async () => { var r = await cmdSvc.SendOneAsync(Me(c), b.Imei ?? "", b.CommandId, now(), ct); return Ok(new { sent = r.Sent, message = r.Message }); }));
+        static IReadOnlyList<string> Imeis(ListBody b) { var l = b.Imeis is { Length: > 0 } ? [.. b.Imeis.Where(x => Imports.IsImei(x)).Distinct()] : ImeiList.Parse(b.Text).Valid; return l; }
+        app.MapPost("/api/followup/command/preview", (HttpContext c, ListBody b) => AuthApi.Run(c, () =>
+        {
+            var parsed = b.Imeis is { Length: > 0 } ? (Valid: Imeis(b).ToList(), Bad: new List<string>()) : ImeiList.Parse(b.Text);
+            return Ok(new { rows = cmdSvc.Preview(Me(c), b.CommandId, parsed.Valid, now()), bad = parsed.Bad });
+        }));
+        app.MapPost("/api/followup/command/batch", (HttpContext c, ListBody b) => AuthApi.Run(c, () => Ok(cmdSvc.StartBatch(Me(c), b.CommandId, Imeis(b), b.ConfirmCount, now()))));
+        app.MapGet("/api/followup/command/batch/{id:int}", (HttpContext c, int id) => AuthApi.Run(c, () => Ok(cmdSvc.Batch(Me(c), id))));
+        app.MapPost("/api/followup/command/batch/{id:int}/stop", (HttpContext c, int id) => AuthApi.Run(c, () => { cmdSvc.StopBatch(Me(c), id); return Ok(cmdSvc.Batch(Me(c), id)); }));
         app.MapGet("/api/followup/pulse", (HttpContext c) => AuthApi.Run(c, () => Ok(new { monitoring = store.Read().Running, myOpen = svc.OpenOf(Me(c).UserId).Count, alerts = alerts.For(Me(c).UserId, true).Count })));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));
