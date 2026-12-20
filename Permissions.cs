@@ -16,9 +16,9 @@ public static class Permissions
         ("POST", "/api/auth/setup", Access.Public), ("POST", "/api/auth/login", Access.Public),
         // everyone logged in: live data and logs, read-only
         ("POST", "/api/auth/logout", Access.Support), ("POST", "/api/auth/password", Access.Support), ("GET", "/api/me", Access.Support),
-        ("GET", "/api/status", Access.Support), ("GET", "/api/attention", Access.Support), ("GET", "/api/categories", Access.Support),
-        ("GET", "/api/followup/contact/{imei}", Access.Support), ("GET", "/api/devices", Access.Support), ("GET", "/api/devices/{imei}", Access.Support),
-        ("GET", "/api/events", Access.Support), ("GET", "/api/events/{id}", Access.Support), ("GET", "/api/issues", Access.Support),
+        ("GET", "/api/status", Access.Lead), ("GET", "/api/attention", Access.Lead), ("GET", "/api/categories", Access.Lead),
+        ("GET", "/api/followup/contact/{imei}", Access.Support), ("GET", "/api/devices", Access.Lead), ("GET", "/api/devices/{imei}", Access.Lead),
+        ("GET", "/api/events", Access.Lead), ("GET", "/api/events/{id}", Access.Lead), ("GET", "/api/issues", Access.Lead),
         // follow-up work: everyone claims for themselves and hands over their own; assigning is for leads
         ("POST", "/api/followup/claim", Access.Support), ("POST", "/api/followup/handover", Access.Support), ("GET", "/api/followup/mine", Access.Support),
         ("GET", "/api/followup/pool", Access.Support), ("GET", "/api/followup/people", Access.Support), ("GET", "/api/followup/alerts", Access.Support),

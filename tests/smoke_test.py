@@ -381,7 +381,8 @@ def main():
         check("must-change blocks data (428)", call("/api/devices")[0] == 428)
         code, _ = call("/api/auth/password", {"current": made["oneTimePassword"], "next": "Smoke-Support-Pass-77"})
         check("support changes the password", code == 200, code)
-        check("support reads devices", call("/api/devices")[0] == 200)
+        check("support cannot read the device list, status or events (403)", all(call(u)[0] == 403 for u in ("/api/devices", "/api/status", "/api/events", "/api/attention", "/api/categories", "/api/issues")))
+        check("support cannot download reports (403)", call("/api/reports/summary.xlsx")[0] == 403)
         check("support cannot change settings (403)", call("/api/settings", {}, "POST")[0] == 403)
         check("support cannot list users (403)", call("/api/users")[0] == 403)
         check("users are not managed through the relay (403 with the relay header)", call("/api/users", headers={"X-ApmIa-Remote": "1"})[0] == 403)
@@ -393,7 +394,7 @@ def main():
         check("support cannot open raw APM details (403)", call("/api/devices/" + IMEIS[0] + "/apm")[0] == 403)
         check("an unlisted route is refused (403)", call("/api/zzz")[0] == 403)
         call("/api/auth/logout", {}, "POST")
-        check("after logout the old cookie is dead (401)", call("/api/devices")[0] == 401)
+        check("after logout the old cookie is dead (401)", call("/api/followup/mine")[0] == 401)
         SESSION["cookie"] = saved
         check("Host: evil -> 403", call("/api/health", headers={"Host": "evil"})[0] == 403)
 

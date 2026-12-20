@@ -34,14 +34,14 @@ static class PermissionTests
         Is(Access.Public, "GET", "/api/health"); Is(Access.Public, "POST", "/api/auth/login"); Is(Access.Public, "GET", "/index.html");
         Is(Access.Public, "GET", "/app.js");
         foreach (var p in new[] { "/api/status", "/api/attention", "/api/categories", "/api/devices", "/api/devices/861329084271502", "/api/events", "/api/events/abc-1", "/api/issues" })
-            Is(Access.Support, "GET", p);
+            Is(Access.Lead, "GET", p); // Support works from the follow-up routes only (20 Dec 2026)
         foreach (var p in new[] { "/api/reports/summary.xlsx", "/api/reports/categories.xlsx", "/api/reports/logs.zip" }) Is(Access.Lead, "GET", p);
         foreach (var (m, p) in new[] { ("POST", "/api/settings"), ("GET", "/api/settings"), ("GET", "/api/credentials"), ("POST", "/api/credentials"), ("POST", "/api/monitor/start"),
                      ("POST", "/api/monitor/stop"), ("POST", "/api/data/clear"), ("GET", "/api/diagnostics.zip"), ("POST", "/api/devices/import"), ("DELETE", "/api/devices/861329084271502"),
                      ("GET", "/api/devices/861329084271502/apm"), ("POST", "/api/relay"), ("GET", "/api/storage"), ("POST", "/api/tn-list/read"), ("POST", "/api/app/exit") })
             Is(Access.Admin, m, p);
-        Is(Access.Support, "HEAD", "/api/status");                       // HEAD follows GET
-        Is(Access.Support, "GET", "/API/Status/");                       // case and a trailing slash do not slip past
+        Is(Access.Lead, "HEAD", "/api/status");                       // HEAD follows GET
+        Is(Access.Lead, "GET", "/API/Status/");                       // case and a trailing slash do not slip past
         Is(Access.Denied, "GET", "/api/zzz");                            // unlisted_route_is_denied (to everyone)
         Is(Access.Denied, "PUT", "/api/status");                         // a method the route does not have
         Is(Access.Denied, "DELETE", "/api/events");
@@ -86,7 +86,10 @@ static class PermissionTests
         T.Equal(401, await Call("GET", "/api/status", "not-a-token"), "a bad token is 401");
         T.Equal(200, await Call("GET", "/api/health", null), "health needs no session");
         T.Equal(200, await Call("GET", "/", null), "pages need no session");
-        T.Equal(200, await Call("GET", "/api/devices", tSup), "support reads devices");
+        T.Equal(403, await Call("GET", "/api/devices", tSup), "support cannot read the device list");
+        T.Equal(403, await Call("GET", "/api/status", tSup), "support cannot read the monitor status");
+        T.Equal(403, await Call("GET", "/api/events", tSup), "support cannot read events");
+        T.Equal(200, await Call("GET", "/api/devices", tLead), "lead reads devices");
         T.Equal(403, await Call("POST", "/api/settings", tSup), "support cannot change settings");
         T.Equal(403, await Call("GET", "/api/reports/summary.xlsx", tSup), "support cannot download reports");
         T.Equal(403, await Call("POST", "/api/monitor/start", tLead), "lead cannot start the monitor");
