@@ -46,7 +46,7 @@
     const now = Date.now();
     const rows = mine.map(m => {
       const held = m.holdUntil && new Date(m.holdUntil).getTime() > now;
-      return '<tr><td>' + imeiCell(m.imei) + '</td><td>' + chip(m.category) + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
+      return '<tr><td>' + imeiCell(m.imei) + '</td><td>' + chip(m.category) + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + esc(m.data.deviceType) + '</td><td>' + num(m.data.mainVolts, 1) + '</td><td>' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
         '<td><button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
     }).join('');
     const al = alerts.map(a => '<li><b>' + esc(a.subject) + '</b> <span class="sub">' + esc(when(a.at)) + '</span> ' +
@@ -66,7 +66,7 @@
         '<label>How many <input name="count" type="number" min="1" max="500" value="50"></label> <span class="sub">or rows</span> ' +
         '<label>From <input name="fromRow" type="number" min="1" class="narrow"></label> <label>To <input name="toRow" type="number" min="1" class="narrow"></label> <button class="button secondary" type="submit">Assign</button>' +
         '<span class="sub">Rows follow the category list, oldest first (row 1 = oldest). If you fill in rows, "how many" is ignored.</span></form>' : '') + '</div></div>' +
-      '<div class="card"><div class="card-head"><h2>My devices</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th></th><th></th></tr></thead><tbody>' +
+      '<div class="card"><div class="card-head"><h2>My devices</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th>Type</th><th>Main V</th><th>Battery V</th><th>CSQ</th><th>GPS</th><th>Firmware</th><th>APM last data</th><th></th><th></th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="5" class="sub">Nothing yet. Take devices above.</td></tr>') + '</tbody></table></div></div>';
   }
 
@@ -78,7 +78,7 @@
     const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
     const people = await api('/api/followup/people'), causes = (await api('/api/followup/escalations')).causes;
     const act = activityCard(await api('/api/followup/history/' + encodeURIComponent(imei)));
-    const who = await contactCard(imei);
+    const who = (await contactCard(imei)) + (await deviceCard(imei));
     current = { imei, v };
     const o = v.open;
     const head = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + '</p></div>' +
@@ -133,6 +133,30 @@
   // Who to call: everything APM and TN say about the owner and the dealer. Shown for the devices you hold (a lead or admin: any).
   const tel = v => { const n = String(v || '').replace(/[^\d+]/g, ''); return n.length >= 6 ? '<a href="tel:' + esc(n) + '">' + esc(v) + '</a>' : esc(v || ''); };
   const dl = rows => '<dl>' + rows.filter(r => r[1]).map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + (r[2] ? r[1] : esc(r[1])) + '</dd>').join('') + '</dl>';
+  // ---------- Device data and raw packets ----------
+  const num = (x, d) => (x === null || x === undefined) ? '–' : (typeof x === 'number' ? x.toFixed(d === undefined ? 0 : d) : x);
+  const fwCell = d => d.firmware ? esc(d.firmware) + (d.firmwareOlder ? ' <span class="hpill bad" title="Standard for ' + esc(d.deviceType) + ' is ' + esc(d.firmwareStandard) + '">Older, FOTA required</span>' : '') : '–';
+  const gpsText = d => d.gpsFixed === null || d.gpsFixed === undefined ? '–' : (d.gpsFixed ? 'Fixed' : 'No fix') + (d.sats !== null && d.sats !== undefined ? ', ' + d.sats + ' sats' : '');
+  async function deviceCard(imei) {
+    const wrap = body => '<div class="card" id="devcard"><div class="card-head"><h2>Device data</h2></div><div class="card-body">' + body + '</div></div>';
+    let d; try { d = await api('/api/followup/device/' + encodeURIComponent(imei)); } catch (x) { return wrap('<p class="sub">' + esc(x.message) + '</p>'); }
+    return wrap(dl([['Type', d.deviceType], ['Main power', d.mainVolts === null ? '' : num(d.mainVolts, 1) + ' V' + (d.mainOk === false ? ' (low)' : '')], ['Battery', d.batteryVolts === null ? '' : num(d.batteryVolts, 1) + ' V'], ['Signal (CSQ)', d.csq === null ? '' : String(d.csq)],
+      ['GPS', gpsText(d) === '–' ? '' : gpsText(d)], ['Ignition', d.ignition === null ? '' : d.ignition ? 'On' : 'Off'], ['Last packet', when(d.packetAt)], ['APM last data', when(d.apmLastData)], ['TN last data', when(d.tnLastData)]]) +
+      '<p>Firmware: ' + fwCell(d) + '</p><p><button class="button secondary" data-fu-raw="' + esc(imei) + '">Show raw data</button></p><div id="raw-box"></div>');
+  }
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-fu-raw]'); if (!b) return;
+    const box = $('raw-box'); if (!box) return;
+    if (box.dataset.open) { box.innerHTML = ''; box.dataset.open = ''; b.textContent = 'Show raw data'; return; }
+    b.disabled = true; box.textContent = 'Reading from APM…';
+    try {
+      const r = await api('/api/followup/device/' + encodeURIComponent(b.dataset.fuRaw) + '/raw?minutes=120');
+      box.dataset.open = '1'; b.textContent = 'Hide raw data';
+      box.innerHTML = '<p class="sub">Newest ' + r.packets.length + ' of ' + r.total + ' packets in the last 2 hours.</p>' + (r.packets.length ? '<div class="table-wrap"><table class="compact packets"><thead><tr><th>Time</th><th>Type</th><th>Main V</th><th>Battery V</th><th>CSQ</th><th>GPS</th><th>Raw</th></tr></thead><tbody>' +
+        r.packets.map(p => '<tr><td>' + esc(when(p.at)) + '</td><td>' + esc(p.type) + '</td><td>' + num(p.mainVolts, 1) + '</td><td>' + num(p.batteryVolts, 1) + '</td><td>' + num(p.csq) + '</td><td>' + (p.gpsFixed === null ? '–' : p.gpsFixed ? 'Fixed' : 'No fix') + '</td><td><code class="raw">' + esc(p.raw) + '</code></td></tr>').join('') + '</tbody></table></div>' : '<p class="sub">APM holds no packets for this device in that time.</p>');
+    } catch (x) { box.textContent = x.message; } finally { b.disabled = false; }
+  });
+
   async function contactCard(imei) {
     const wrap = body => '<div class="card"><div class="card-head"><h2>Customer and dealer</h2></div><div class="card-body">' + body + '</div></div>';
     let d; try { d = await api('/api/followup/contact/' + encodeURIComponent(imei)); } catch (x) { return wrap('<p class="sub">' + esc(x.message) + '</p>'); }

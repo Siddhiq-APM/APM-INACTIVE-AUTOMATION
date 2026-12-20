@@ -259,6 +259,15 @@ def scenario(data_dir, restart):
     check("nor check it (403)", call(f"/api/followup/{dev}/check", {}, "POST")[0] == 403)
     SESSION["cookie"] = sup2
     view = call(f"/api/followup/{dev}")[1]
+    code, dd = call(f"/api/followup/device/{dev}")
+    check("support reads the data of a held device", code == 200 and dd["deviceType"] in ("Neoway", "Quicktel") and "firmwareOlder" in dd, (code, dd))
+    code, rw = call(f"/api/followup/device/{dev}/raw?minutes=120")
+    check("support reads raw packets of a held device", code == 200 and isinstance(rw["packets"], list), (code, rw))
+    mine_rows = call("/api/followup/mine")[1]
+    check("My work rows carry the device data", mine_rows and "mainVolts" in mine_rows[0]["data"], mine_rows)
+    SESSION["cookie"] = sup3
+    check("another support user cannot read its data or raw packets (403)", call(f"/api/followup/device/{dev}")[0] == 403 and call(f"/api/followup/device/{dev}/raw")[0] == 403)
+    SESSION["cookie"] = sup2
     check("follow-up shows A2 steps at 0 percent", view["open"]["category"] == "A2" and view["percent"] == 0 and len(view["steps"]) >= 3, view)
     code, refused = call(f"/api/followup/{view['open']['id']}/close", {"finalStatus": "Solved \u2013 Device Live"}, "POST")
     check("closing as live without a fresh check is refused (400)", code == 400, (code, refused))

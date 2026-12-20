@@ -129,3 +129,6 @@ NEW IN VERSION 2.9.2
 
 NEW IN VERSION 2.10.0
   Support staff now see only their follow-up pages: My work, Tracker, Team, Follow-up report and the SOP guide. The monitor, device lists, events, reports and settings are for Lead and Admin only, and the server refuses them for Support. Support pages load faster because they ask only for three small numbers. New Follow-up report page: each person sees their own notes, devices followed up, calls by outcome, by day and by category; Lead and Admin see everyone or pick one person.
+
+NEW IN VERSION 2.11.0
+  Device data on My work and on the follow-up page: type (Neoway or Quicktel, told by the IMEI: 8618500... is Neoway, all others Quicktel), main power, battery, signal, GPS, firmware and last data. Firmware older than the standard (Neoway 1.6.3, Quicktel 1.6.2) shows "Older, FOTA required". A Show raw data button on the follow-up page lists the newest 50 packets APM holds for the device. Only for devices the person holds.

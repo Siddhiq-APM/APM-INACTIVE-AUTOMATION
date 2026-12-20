@@ -37,6 +37,15 @@ public static class AuthApi
         catch (Microsoft.Data.Sqlite.SqliteException) { return Send(c, new Outcome(503, new { error = AuthGuard.DatabaseDown })); }
     }
 
+    /// <summary>Run for routes that wait on something (APM, the engine). Same refusals as Run.</summary>
+    internal static async Task<IResult> RunAsync(HttpContext c, Func<Task<Outcome>> f)
+    {
+        try { return Send(c, await f()); }
+        catch (ForbiddenException e) { return Send(c, new Outcome(403, new { error = e.Message })); }
+        catch (ClaimRefused e) { return Send(c, new Outcome(400, new { error = e.Message })); }
+        catch (Microsoft.Data.Sqlite.SqliteException) { return Send(c, new Outcome(503, new { error = AuthGuard.DatabaseDown })); }
+    }
+
     static Session? Who(HttpContext c) => c.Items["session"] as Session;
 
     public static void Map(WebApplication app)

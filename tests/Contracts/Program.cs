@@ -37,6 +37,7 @@ RangeTests.Run();
 ContactTests.Run();
 DeviceTypeTests.Run();
 MyReportTests.Run();
+FollowupDeviceTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

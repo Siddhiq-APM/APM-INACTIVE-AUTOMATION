@@ -1,0 +1,63 @@
+using System.Text.RegularExpressions;
+
+namespace ApmIa;
+
+/// <summary>What a person working a device needs to see: power, battery, signal, GPS, firmware, last data. Held devices only (Lead and Admin: any).
+/// Read from the state already on this PC; no new APM call.</summary>
+public sealed class FollowupDeviceService(StateStore store, AssignmentService assignments, Audit audit, IApmEvidenceSource apm)
+{
+    /// <summary>"V1.6.4" and "1.6.4" are the same version.</summary>
+    public static string? Clean(string? fw) { var t = (fw ?? "").Trim(); if (t.Length > 0 && (t[0] is 'V' or 'v')) t = t[1..]; return t.Length == 0 ? null : t; }
+
+    /// <summary>True only when both read as dotted numbers and the first is lower; an unreadable version is never called older.</summary>
+    public static bool IsOlder(string? fw, string? standard)
+    {
+        static int[]? P(string? s) { var m = Regex.Match(Clean(s) ?? "", @"^\d+(\.\d+)*"); return m.Success ? m.Value.Split('.').Select(int.Parse).ToArray() : null; }
+        var a = P(fw); var b = P(standard); if (a is null || b is null) return false;
+        for (var i = 0; i < Math.Max(a.Length, b.Length); i++) { var x = i < a.Length ? a[i] : 0; var y = i < b.Length ? b[i] : 0; if (x != y) return x < y; }
+        return false;
+    }
+
+    AppState Allowed(Session by, string imei)
+    {
+        if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");
+        var s = store.Read();
+        if (s.Devices.All(d => d.Imei != imei)) throw new ClaimRefused("Device not found.");
+        if (by.Role is not (Role.Lead or Role.Admin) && assignments.OpenFor(imei)?.AssigneeId != by.UserId)
+            throw new ForbiddenException("Device data is shown for the devices you hold. Claim this device first.");
+        return s;
+    }
+
+    /// <summary>The newest packets APM holds for a device, as APM wrote them. Read on demand, never kept; the audit row names the device only.</summary>
+    public async Task<object> RawAsync(Session by, string imei, int minutes, DateTimeOffset now, CancellationToken ct)
+    {
+        Allowed(by, imei); minutes = Math.Clamp(minutes, 5, 1440);
+        var r = await apm.GetAsync(imei, now.AddMinutes(-minutes), now, true, ct);
+        if (!r.Ok) throw new ClaimRefused("APM did not answer. Try again in a moment.");
+        audit.Write(by.UserId, "raw.view", imei, null, now);
+        var packets = r.Logs.OrderByDescending(l => l.LogAt).Take(50).Select(l =>
+        {
+            var p = Ais140.ToPacket(l.LogAt, l.Data); var v = p.Pvt;
+            return new { at = l.LogAt, type = p.PacketType ?? "other", raw = l.Data, mainVolts = v?.MainVoltage, batteryVolts = v?.BatteryVoltage, csq = v?.Gsm, gpsFixed = v?.GpsFix };
+        }).ToList();
+        return new { imei, minutes, total = r.Logs.Count, packets };
+    }
+
+    public object Data(Session by, string imei, DateTimeOffset now) => Snapshot(Allowed(by, imei), imei);
+
+    /// <summary>The same numbers without the access check, for a list whose rows the caller already owns.</summary>
+    public static object Snapshot(AppState s, string imei)
+    {
+        var i = s.Latest(imei); var st = s.Status.GetValueOrDefault(imei);
+        var kind = DeviceType.Of(imei);
+        var standard = kind == DeviceKind.Neoway ? s.Settings.FirmwareNeoway : s.Settings.FirmwareQuicktel;
+        var fw = Clean(i?.Firmware);
+        return new
+        {
+            imei, deviceType = kind.ToString(), packetAt = i?.At, mainVolts = i?.MainVolts, mainOk = i?.MainVolts is { } v ? v >= s.Settings.CatMainVoltsBelow : (bool?)null,
+            batteryVolts = i?.BatteryVolts, csq = i?.Csq, gpsFixed = i?.GpsFix, sats = i?.Sats, ignition = i?.Ignition, speed = i?.Speed, sim = i?.Sim,
+            firmware = fw, firmwareStandard = standard, firmwareOlder = IsOlder(fw, standard),
+            apmLastData = st?.Apm.LastDataAt, tnLastData = st?.Tn.LastDataAt,
+        };
+    }
+}
