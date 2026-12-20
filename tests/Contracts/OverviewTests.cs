@@ -43,11 +43,20 @@ static class OverviewTests
         T.Equal(6, ov.Ages.Single(x => x.Label == "1 to 3 days").Count, "age band by how long the category has been open");
         T.Equal(6, ov.TotalDevices, "total devices");
 
+        T.Equal(0, new OverviewService(db, store, assign).Get(now.AddDays(1)).Categories.Single(c => c.Code == "B4").ClosedToday, "closed yesterday is not closed today");
+        await store.UpdateAsync(s => { s.Categories.Remove(d0); return 0; }, false, default); // the held device recovers by itself
+        var after = new OverviewService(db, store, assign).Get(now.AddMinutes(2)).Categories.Single(c => c.Code == "B4");
+        T.Equal(0, after.Held, "a held device that left the category is not counted as held");
+        T.Equal(0, after.InProgress, "nor as in progress");
+        T.Equal(5, after.Devices, "devices drop by one");
+        await store.UpdateAsync(s => { s.Categories[d0] = new() { ["B4"] = new("B4", T0, "") }; return 0; }, false, default);
+
         var tr = new TrackerService(db, store, users);
         var all = tr.Get(lead, new TrackerQuery(), now.AddMinutes(2));
         T.Equal(6, all.Total, "tracker: a lead sees every device");
         T.Equal(1, tr.Get(lead, new TrackerQuery { Owner = a.UserId }, now).Total, "filter by owner");
         T.Equal(4, tr.Get(lead, new TrackerQuery { Status = "not taken" }, now).Total, "filter by status: not taken");
+        T.Equal(1, tr.Get(lead, new TrackerQuery { Page = int.MaxValue, PageSize = 4 }, now).Rows.Count == 0 ? 1 : 0, "a huge page number gives an empty page, not page 1");
         T.Equal(1, tr.Get(lead, new TrackerQuery { Status = "watching" }, now).Total, "a device closed live is watching");
         T.Equal(1, tr.Get(lead, new TrackerQuery { Status = "in progress" }, now).Total, "in progress");
         T.Equal(3, tr.Get(lead, new TrackerQuery { Q = "South" }, now).Total, "search finds the dealer");

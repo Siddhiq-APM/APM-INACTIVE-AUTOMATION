@@ -17,9 +17,11 @@ public sealed class OverviewService(FollowupDb db, StateStore store, AssignmentS
         var held = new Dictionary<string, int>(); var progress = new Dictionary<string, int>(); var closed = new Dictionary<string, int>(); var live = new Dictionary<string, int>();
         using (var c = db.Open())
         {
-            Fill(c, "SELECT category, COUNT(*) FROM assignments WHERE released_at IS NULL GROUP BY category", held);
-            Fill(c, "SELECT category, COUNT(*) FROM followups WHERE closed_at IS NULL GROUP BY category", progress);
-            using var q = c.CreateCommand(); q.CommandText = "SELECT category, closed_at, final_status FROM followups WHERE closed_at IS NOT NULL ORDER BY id DESC LIMIT 5000";
+            var mainOf = main.ToDictionary(x => x.Imei, x => x.Main!);
+            Count(c, "SELECT imei FROM assignments WHERE released_at IS NULL", mainOf, held);   // by the device's category now, not the one it was taken under
+            Count(c, "SELECT imei FROM followups WHERE closed_at IS NULL", mainOf, progress);
+            using var q = c.CreateCommand(); q.CommandText = "SELECT category, closed_at, final_status FROM followups WHERE closed_at >= $from";
+            q.Parameters.AddWithValue("$from", FollowupDb.Stamp(new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(5.5))));
             using var r = q.ExecuteReader();
             while (r.Read())
             {
@@ -36,10 +38,10 @@ public sealed class OverviewService(FollowupDb db, StateStore store, AssignmentS
         return new(main.Count, rows.Sum(x => x.Held), rows.Sum(x => x.InProgress), rows.Sum(x => x.Free), rows.Sum(x => x.ClosedToday), rows.Sum(x => x.MadeLive), rows, ages);
     }
 
-    static void Fill(Microsoft.Data.Sqlite.SqliteConnection c, string sql, Dictionary<string, int> into)
+    static void Count(Microsoft.Data.Sqlite.SqliteConnection c, string sql, Dictionary<string, string> mainOf, Dictionary<string, int> into)
     {
         using var q = c.CreateCommand(); q.CommandText = sql; using var r = q.ExecuteReader();
-        while (r.Read()) into[r.GetString(0)] = (int)r.GetInt64(1);
+        while (r.Read()) if (mainOf.TryGetValue(r.GetString(0), out var k)) into[k] = into.GetValueOrDefault(k) + 1;
     }
 }
 
@@ -52,7 +54,8 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
 {
     public TrackerPage Get(Session viewer, TrackerQuery q, DateTimeOffset now) => Page(All(viewer, q, now), q);
 
-    public string DealerOf(string imei) => store.Read().Devices.FirstOrDefault(d => d.Imei == imei)?.Franchisee ?? "";
+    /// <summary>The device's dealer text, or null when the device is no longer known.</summary>
+    public string? DealerOf(string imei) => store.Read().Devices.FirstOrDefault(d => d.Imei == imei)?.Franchisee;
 
     /// <summary>Every row, for the dealers page (callers decide who may see it).</summary>
     public IReadOnlyList<TrackerRow> Everything(DateTimeOffset now) => Build(true, 0, new TrackerQuery(), now);
@@ -91,7 +94,8 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
     static TrackerPage Page(IReadOnlyList<TrackerRow> all, TrackerQuery q)
     {
         var size = Math.Clamp(q.PageSize, 1, 200); var page = Math.Max(1, q.Page);
-        return new(all.Count, page, size, all.Skip((page - 1) * size).Take(size).ToList());
+        var skip = (long)(page - 1) * size;
+        return new(all.Count, page, size, skip >= all.Count ? [] : all.Skip((int)skip).Take(size).ToList());
     }
 
     static void Read(Microsoft.Data.Sqlite.SqliteConnection c, string sql, Action<Microsoft.Data.Sqlite.SqliteDataReader> each)
