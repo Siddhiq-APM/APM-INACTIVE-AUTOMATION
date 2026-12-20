@@ -132,3 +132,6 @@ NEW IN VERSION 2.10.0
 
 NEW IN VERSION 2.11.0
   Device data on My work and on the follow-up page: type (Neoway or Quicktel, told by the IMEI: 8618500... is Neoway, all others Quicktel), main power, battery, signal, GPS, firmware and last data. Firmware older than the standard (Neoway 1.6.3, Quicktel 1.6.2) shows "Older, FOTA required". A Show raw data button on the follow-up page lists the newest 50 packets APM holds for the device. Only for devices the person holds.
+
+NEW IN VERSION 2.12.0
+  Customer and call categories C (C.1 to C.11) and Z (Z.1 to Z.3) can be chosen as the sub-category of any device; the call outcome and what the customer said are filled in from it when left blank. Notes have an Action (call, SMS commands, FOTA, escalate, field service, letter) and, for B6 devices, a letter status and date. A team lead or admin can confirm the category of a device. My work shows the last note, a Never called flag and a filter (never called, call-back due, older firmware, low main power).

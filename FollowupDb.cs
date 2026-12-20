@@ -80,6 +80,12 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         """
         CREATE TABLE tn_contacts(imei TEXT PRIMARY KEY, owner TEXT NOT NULL, address TEXT NOT NULL, mobile TEXT NOT NULL, read_at TEXT NOT NULL);
         """,
+        """
+        ALTER TABLE followup_entries ADD COLUMN action_bucket TEXT;
+        ALTER TABLE followup_entries ADD COLUMN letter_status TEXT;
+        ALTER TABLE followup_entries ADD COLUMN letter_date TEXT;
+        CREATE TABLE category_confirm(imei TEXT PRIMARY KEY, category TEXT NOT NULL, by_user INTEGER NOT NULL REFERENCES users(id), at TEXT NOT NULL);
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

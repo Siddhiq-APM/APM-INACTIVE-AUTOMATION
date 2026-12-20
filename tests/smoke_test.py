@@ -264,6 +264,7 @@ def scenario(data_dir, restart):
     code, rw = call(f"/api/followup/device/{dev}/raw?minutes=120")
     check("support reads raw packets of a held device", code == 200 and isinstance(rw["packets"], list), (code, rw))
     mine_rows = call("/api/followup/mine")[1]
+    check("My work rows carry the note summary", mine_rows and mine_rows[0]["notes"] == 0 and mine_rows[0]["outcome"] is None, mine_rows)
     check("My work rows carry the device data", mine_rows and "mainVolts" in mine_rows[0]["data"], mine_rows)
     SESSION["cookie"] = sup3
     check("another support user cannot read its data or raw packets (403)", call(f"/api/followup/device/{dev}")[0] == 403 and call(f"/api/followup/device/{dev}/raw")[0] == 403)

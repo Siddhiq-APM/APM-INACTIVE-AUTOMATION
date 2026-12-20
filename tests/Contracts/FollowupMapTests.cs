@@ -34,7 +34,7 @@ static class FollowupMapTests
         var opts = Options.Create(new MonitorOptions { DataDirectory = dir });
         var db = new FollowupDb(opts, new TestEnv(dir)); db.Migrate();
         await using var store = new StateStore(opts, new TestEnv(dir)); await store.InitializeAsync(default);
-        await store.UpdateAsync(s => { for (var i = 0; i < 3; i++) { s.Devices.Add(new Device(Imei(i), "V", T0)); s.Categories[Imei(i)] = new() { ["B4"] = new("B4", T0.AddMinutes(i), "") }; } return 0; }, false, default);
+        await store.UpdateAsync(s => { for (var i = 0; i < 3; i++) { s.Devices.Add(new Device(Imei(i), "V", T0)); s.Categories[Imei(i)] = new() { ["B4"] = new("B4", T0.AddMinutes(i), "") }; } s.Devices.Add(new Device(Imei(9), "V", T0)); s.Categories[Imei(9)] = new() { ["B6"] = new("B6", T0, "") }; return 0; }, false, default);
         var users = new UserService(db); var alerts = new AlertService(db); var assign = new AssignmentService(db, store, alerts);
         var sop = new SopService(db); sop.EnsureSeed(); var svc = new FollowupService(db, assign, sop, alerts, store);
         var u = users.Create("sam", "sam", Role.Support, "Alpha-Bravo-1234"); var a = new Session(u.Id, "sam", "sam", Role.Support, false);
@@ -55,5 +55,31 @@ static class FollowupMapTests
         var badSol = false; try { svc.AddEntry(a, f.Id, new(null, null, "Inactive", "Pending – Customer", null, "x", null, null, "Internal battery replaced"), T0); } catch (ClaimRefused) { badSol = true; }
         T.True(badSol, "and another category's solution");
         svc.AddEntry(a, f.Id, new(null, null, "Inactive", "Pending – Customer", null, "x", null, null, "Call back scheduled"), T0.AddMinutes(5));
+
+        // ---- action bucket, letter status (B6 only), confirmed category ----
+        FollowupEntry B(string? bucket, string? letter = null, DateOnly? letterDate = null) => new(null, null, "Inactive", "Pending – Customer", null, "x", null, null, null, bucket, letter, letterDate);
+        var badBucket = false; try { svc.AddEntry(a, f.Id, B("Send flowers"), T0); } catch (ClaimRefused) { badBucket = true; }
+        T.True(badBucket, "an action bucket outside the list is refused");
+        svc.AddEntry(a, f.Id, B("SMS Commands"), T0.AddMinutes(6));
+        var noLetter = false; try { svc.AddEntry(a, f.Id, B(null, "prepared"), T0); } catch (ClaimRefused) { noLetter = true; }
+        T.True(noLetter, "a letter status is only for a B6 device");
+        var u2 = users.Create("sue", "sue", Role.Support, "Alpha-Bravo-1234"); var b2 = new Session(u2.Id, "sue", "sue", Role.Support, false);
+        assign.AssignDevice(new Session(users.Create("lena", "lena", Role.Lead, "Alpha-Bravo-1234").Id, "lena", "lena", Role.Lead, false), Imei(9), b2.UserId, T0);
+        var f6 = svc.Open(b2, Imei(9), T0); T.Equal("B6", f6.Category, "a B6 device");
+        var badLetter = false; try { svc.AddEntry(b2, f6.Id, B(null, "posted"), T0); } catch (ClaimRefused) { badLetter = true; }
+        T.True(badLetter, "an unknown letter status is refused");
+        var future = false; try { svc.AddEntry(b2, f6.Id, B(null, "sent", new DateOnly(2027, 1, 5)), T0); } catch (ClaimRefused) { future = true; }
+        T.True(future, "a letter cannot be sent in the future");
+        svc.AddEntry(b2, f6.Id, B("Letter to Person", "sent", new DateOnly(2026, 12, 21)), T0.AddMinutes(7));
+        var ents = svc.Entries(f6.Id); T.Equal("Letter to Person", ents[0].Entry.ActionBucket, "bucket saved"); T.Equal("sent", ents[0].Entry.LetterStatus, "letter status saved"); T.Equal(new DateOnly(2026, 12, 21), ents[0].Entry.LetterDate, "letter date saved");
+
+        var lead = new Session(users.List().First(x => x.Username == "lena").Id, "lena", "lena", Role.Lead, false);
+        T.Null(svc.ConfirmedCategory(Imei(0)), "nothing confirmed yet");
+        var denied = false; try { svc.ConfirmCategory(a, Imei(0), "B1", T0); } catch (ForbiddenException) { denied = true; }
+        T.True(denied, "support cannot confirm a category");
+        var weird = false; try { svc.ConfirmCategory(lead, Imei(0), "C", T0); } catch (ClaimRefused) { weird = true; }
+        T.True(weird, "only A1 to B6 can be confirmed");
+        svc.ConfirmCategory(lead, Imei(0), "B1", T0); T.Equal("B1", svc.ConfirmedCategory(Imei(0)), "a lead confirms");
+        svc.ConfirmCategory(lead, Imei(0), "B2", T0.AddMinutes(1)); T.Equal("B2", svc.ConfirmedCategory(Imei(0)), "a later confirmation replaces it");
     }
 }

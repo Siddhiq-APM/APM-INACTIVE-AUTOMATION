@@ -10,7 +10,8 @@ public static class FollowupApi
     public sealed record SettingsBody(int? ClaimLimit, int? WatchDays);
     public sealed record SopBody(List<SopStepBody>? Steps, string? Note);
     public sealed record TickBody(string? Step, bool Done, string? Note, string? Choice);
-    public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup, string? SubCategory = null, string? Solution = null);
+    public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup, string? SubCategory = null, string? Solution = null, string? ActionBucket = null, string? LetterStatus = null, string? LetterDate = null);
+    public sealed record ConfirmBody(string? Category);
     public sealed record LeaveBody(string? Reason, DateTimeOffset RemindAt);
     public sealed record EscalateBody(string? Imei, long ToUserId, string? Cause, string? Message);
     public sealed record AnswerBody(string? Result);
@@ -36,7 +37,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/assign", (HttpContext c, AssignBody b) => AuthApi.Run(c, () => Ok(Show(b.FromRow > 0 || b.ToRow > 0 ? svc.AssignRows(Me(c), b.AssigneeId, b.Category ?? "", b.FromRow, b.ToRow, now()) : svc.Assign(Me(c), b.AssigneeId, b.Category ?? "", b.Count, now())))));
         app.MapPost("/api/followup/assign-device", (HttpContext c, AssignDeviceBody b) => AuthApi.Run(c, () => { svc.AssignDevice(Me(c), b.Imei ?? "", b.AssigneeId, now()); return Ok(new { assigned = true }); }));
         app.MapPost("/api/followup/handover", (HttpContext c, HandOverBody b) => AuthApi.Run(c, () => { svc.HandOver(Me(c), b.Imei ?? "", b.ToUserId, b.Reason ?? "", now()); return Ok(new { handedOver = true }); }));
-        app.MapGet("/api/followup/mine", (HttpContext c) => AuthApi.Run(c, () => Ok(svc.OpenOf(Me(c).UserId).Select(a => new { imei = a.Imei, category = a.Category, since = a.AssignedAt, mode = a.Mode, holdUntil = a.HoldUntil, data = FollowupDeviceService.Snapshot(store.Read(), a.Imei) }))));
+        app.MapGet("/api/followup/mine", (HttpContext c) => AuthApi.Run(c, () => { var sum = followups.NoteSummary(Me(c).UserId); return Ok(svc.OpenOf(Me(c).UserId).Select(a => new { notes = sum.TryGetValue(a.Imei, out var ns) ? ns.Notes : 0, outcome = sum.TryGetValue(a.Imei, out var no) ? no.Outcome : null, said = sum.TryGetValue(a.Imei, out var nd) ? nd.Said : null, bucket = sum.TryGetValue(a.Imei, out var nb) ? nb.Bucket : null, next = sum.TryGetValue(a.Imei, out var nx) ? nx.Next : null, imei = a.Imei, category = a.Category, since = a.AssignedAt, mode = a.Mode, holdUntil = a.HoldUntil, data = FollowupDeviceService.Snapshot(store.Read(), a.Imei) })); }));
         // How many devices wait in each category's pile, so a person can choose where to start.
         app.MapGet("/api/followup/pool", (HttpContext c) => AuthApi.Run(c, () => Ok(Categories.All.Select(k => new { code = k.Code, title = k.Title, free = svc.Unassigned(k.Code, int.MaxValue).Count }))));
         // Names to pick from when handing over or assigning. No hashes, no more than the page needs.
@@ -57,12 +58,12 @@ public static class FollowupApi
         }));
         app.MapGet("/api/followup/codes", (HttpContext c) => AuthApi.Run(c, () => Ok(new
         {
-            actions = FollowupLists.Actions.ToDictionary(k => k.Key, k => new { action = k.Value.Action, rule = k.Value.Rule }), subCategories = FollowupLists.Subs, solutions = FollowupLists.Solutions, callOutcomes = FollowupCodes.CallOutcomes.Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Select(x => new { code = x.Code, title = x.Title }),
+            actions = FollowupLists.Actions.ToDictionary(k => k.Key, k => new { action = k.Value.Action, rule = k.Value.Rule }), actionBuckets = FollowupService.ActionBuckets, letterStatuses = FollowupService.LetterStatuses, subCategories = FollowupLists.Subs, solutions = FollowupLists.Solutions, callOutcomes = FollowupCodes.CallOutcomes.Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Select(x => new { code = x.Code, title = x.Title }),
             deviceStatus = FollowupCodes.DeviceStatus, pendingStatus = FollowupCodes.PendingStatus, finalStatus = FollowupCodes.FinalStatus,
             categories = Categories.All.Select(x => new { code = x.Code, title = x.Title }),
         })));
         static DateOnly? Day(string? s) => string.IsNullOrWhiteSpace(s) ? null : DateOnly.TryParseExact(s, "yyyy-MM-dd", out var d) ? d : throw new ClaimRefused("Dates look like 2026-12-31.");
-        static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, subCategory = e.Entry.SubCategory, solution = e.Entry.Solution, nextFollowup = e.Entry.NextFollowup };
+        static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, subCategory = e.Entry.SubCategory, solution = e.Entry.Solution, actionBucket = e.Entry.ActionBucket, letterStatus = e.Entry.LetterStatus, letterDate = e.Entry.LetterDate, nextFollowup = e.Entry.NextFollowup };
         // Everyone may read a device's follow-up and its history; only the owner (or a lead or admin) changes it.
         app.MapGet("/api/followup/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
@@ -71,7 +72,7 @@ public static class FollowupApi
             return Ok(new
             {
                 open = v.Open is null ? null : new { id = v.Open.Id, category = v.Open.Category, categories = v.Open.Categories, sopVersion = v.Open.SopVersion, openedAt = v.Open.OpenedAt, assigneeId = v.Open.AssigneeId },
-                percent = v.Percent, steps = v.Steps,
+                percent = v.Percent, steps = v.Steps, confirmedCategory = followups.ConfirmedCategory(imei),
                 entries = v.Open is null ? [] : followups.Entries(v.Open.Id).Select(Entry),
                 history = v.History.Select(h => new { id = h.Id, openedAt = h.OpenedAt, closedAt = h.ClosedAt, finalStatus = h.FinalStatus, category = h.Category, nextFollowup = h.NextFollowup }),
             });
@@ -90,8 +91,9 @@ public static class FollowupApi
             var f = followups.Open(Me(c), imei, now()); return Ok(new { id = f.Id, category = f.Category });
         }));
         app.MapPost("/api/followup/{id:long}/tick", (HttpContext c, long id, TickBody b) => AuthApi.Run(c, () => { followups.Tick(Me(c), id, b.Step ?? "", b.Done, b.Note, b.Choice, now()); return Ok(new { ticked = true }); }));
+        app.MapPost("/api/followup/{imei}/confirm-category", (HttpContext c, string imei, ConfirmBody b) => AuthApi.Run(c, () => { followups.ConfirmCategory(Me(c), imei, b.Category ?? "", now()); return Ok(new { confirmed = b.Category }); }));
         app.MapPost("/api/followup/{id:long}/entry", (HttpContext c, long id, EntryBody b) => AuthApi.Run(c, () =>
-            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup), b.SubCategory, b.Solution), now()) })));
+            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup), b.SubCategory, b.Solution, b.ActionBucket, b.LetterStatus, Day(b.LetterDate)), now()) })));
         // The fresh check is looked up on the server (never trusted from the page); until it exists a live close is refused.
         app.MapPost("/api/followup/{imei}/check", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
