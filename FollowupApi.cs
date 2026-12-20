@@ -12,6 +12,8 @@ public static class FollowupApi
     public sealed record TickBody(string? Step, bool Done, string? Note, string? Choice);
     public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup, string? SubCategory = null, string? Solution = null, string? ActionBucket = null, string? LetterStatus = null, string? LetterDate = null);
     public sealed record ConfirmBody(string? Category);
+    public sealed record CommandBody(int? Id, string? Label, string? Text, int? Who, bool? TakesFile, bool? Active);
+    public sealed record ActiveBody(bool On);
     public sealed record LeaveBody(string? Reason, DateTimeOffset RemindAt);
     public sealed record EscalateBody(string? Imei, long ToUserId, string? Cause, string? Message);
     public sealed record AnswerBody(string? Result);
@@ -163,6 +165,13 @@ public static class FollowupApi
         // Support's only poll: three numbers for the top bar, nothing about any device (20 Dec 2026).
         app.MapGet("/api/followup/device/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<FollowupDeviceService>().Data(Me(c), imei, now()))));
         app.MapGet("/api/followup/device/{imei}/raw", async (HttpContext c, string imei, CancellationToken ct) => await AuthApi.RunAsync(c, async () => Ok(await c.RequestServices.GetRequiredService<FollowupDeviceService>().RawAsync(Me(c), imei, int.TryParse(c.Request.Query["minutes"], out var m) ? m : 120, now(), ct))));
+        var commands = app.Services.GetRequiredService<CommandStore>();
+        // Support sees the label only: the command text stays with the people who manage the list.
+        app.MapGet("/api/followup/commands", (HttpContext c) => AuthApi.Run(c, () => Ok(commands.List(Me(c).Role, true).Select(x => new { id = x.Id, label = x.Label, takesFile = x.TakesFile }))));
+        app.MapGet("/api/followup/commands/all", (HttpContext c) => AuthApi.Run(c, () => Ok(commands.List(Me(c).Role))));
+        app.MapPost("/api/followup/commands", (HttpContext c, CommandBody b) => AuthApi.Run(c, () => Ok(commands.Save(Me(c), new(b.Id ?? 0, b.Label ?? "", b.Text ?? "", b.Who ?? 0, b.TakesFile ?? false, b.Active ?? false)))));
+        app.MapPost("/api/followup/commands/{id:int}/delete", (HttpContext c, int id) => AuthApi.Run(c, () => { commands.Delete(Me(c), id); return Ok(new { deleted = true }); }));
+        app.MapPost("/api/followup/commands/{id:int}/active", (HttpContext c, int id, ActiveBody b) => AuthApi.Run(c, () => { commands.SetActive(Me(c), id, b.On); return Ok(new { id, active = b.On }); }));
         app.MapGet("/api/followup/pulse", (HttpContext c) => AuthApi.Run(c, () => Ok(new { monitoring = store.Read().Running, myOpen = svc.OpenOf(Me(c).UserId).Count, alerts = alerts.For(Me(c).UserId, true).Count })));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));

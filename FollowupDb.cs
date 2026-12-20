@@ -86,6 +86,17 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         ALTER TABLE followup_entries ADD COLUMN letter_date TEXT;
         CREATE TABLE category_confirm(imei TEXT PRIMARY KEY, category TEXT NOT NULL, by_user INTEGER NOT NULL REFERENCES users(id), at TEXT NOT NULL);
         """,
+        """
+        CREATE TABLE allowed_commands(id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL UNIQUE, text TEXT NOT NULL, who INTEGER NOT NULL, takes_file INTEGER NOT NULL, active INTEGER NOT NULL);
+        CREATE TABLE command_batches(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, command_id INTEGER NOT NULL, at TEXT NOT NULL, total INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, results TEXT NOT NULL DEFAULT '[]');
+        CREATE TABLE command_log(id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL, user_id INTEGER NOT NULL, batch_id INTEGER, command_id INTEGER, label TEXT NOT NULL, at TEXT NOT NULL, outcome TEXT NOT NULL);
+        CREATE INDEX command_log_imei ON command_log(imei, at);
+        -- Reads from the SMS command reference, spaces removed. They ship switched off until one live test on a named device.
+        INSERT INTO allowed_commands(label, text, who, takes_file, active) VALUES
+          ('Get vehicle status', 'GETVSTATUS', 0, 0, 0), ('Get vehicle detail', 'GETVDETAIL', 0, 0, 0), ('Get vehicle info', 'GETVINFO', 0, 0, 0),
+          ('Get server detail', 'GETSERVERDETAIL', 0, 0, 0), ('Get location', 'GETLOCATION', 0, 0, 0), ('Get operator', 'GETOPERATOR', 0, 0, 0),
+          ('Set firmware (FOTA)', 'SETFOTA{fota},{file}', 1, 1, 0);
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

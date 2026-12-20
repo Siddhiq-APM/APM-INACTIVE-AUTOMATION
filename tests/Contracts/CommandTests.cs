@@ -1,0 +1,55 @@
+using ApmIa;
+using Microsoft.Extensions.Options;
+
+/// <summary>The managed command list: no-spaces rule, who may save what, labels only in lists and audit.</summary>
+static class CommandTests
+{
+    public static void Run()
+    {
+        T.True(CommandText.Check("GETVSTATUS") is null, "a plain command is fine");
+        foreach (var bad in new[] { "GET VSTATUS", "GET\tVSTATUS", "GET\u00A0VSTATUS", "GET\u200BVSTATUS", "GET\nVSTATUS", "GET\r\nX", "", " ", new string('A', 161) })
+            T.True(CommandText.Check(bad) is not null, "refused: " + bad.Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t").Replace("\u00A0", "NBSP").Replace("\u200B", "ZWSP"));
+        T.Equal("Command cannot contain spaces.", CommandText.Check("A B"), "the message the Settings page shows");
+        T.True(CommandText.Check(new string('A', 160)) is null, "160 characters is the limit");
+        T.True(CommandText.Check("SETFOTAx,{file}", true) is null, "one {file} mark");
+        T.True(CommandText.Check("SETFOTAx", true) is not null, "a firmware command needs the mark");
+        T.True(CommandText.Check("SETFOTA{file}{file}", true) is not null, "and not two");
+        T.True(CommandText.Check("GETX{file}", false) is not null, "a mark outside a firmware command");
+
+        PasswordHasher.Iterations = 1_000;
+        var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".artifacts", "cmd-" + Guid.NewGuid().ToString("N")));
+        var opts = Options.Create(new MonitorOptions { DataDirectory = dir });
+        var db = new FollowupDb(opts, new TestEnv(dir)); db.Migrate();
+        var users = new UserService(db); var audit = new Audit(db); var store = new CommandStore(db, audit);
+        Session S(string n, Role r) => new(users.Create(n, n, r, "Alpha-Bravo-1234").Id, n, n, r, false);
+        var sup = S("sue", Role.Support); var lead = S("lena", Role.Lead); var admin = S("adam", Role.Admin);
+
+        T.True(store.List(Role.Admin).All(c => !c.Active && !c.Text.Any(char.IsWhiteSpace)), "the seed ships switched off and without spaces");
+        T.False(store.List(Role.Admin).Any(c => new[] { "MRESET", "SETMRESET", "VRESET", "SETDEFAULT", "SETMOTA", "SETDFTP" }.Any(x => c.Text.Contains(x))), "no dangerous command is seeded");
+        T.True(store.List(Role.Support).All(c => c.Who == 0), "Support sees only Support commands");
+
+        var denied = false; try { store.Save(sup, new(0, "X", "XCMD", 0, false, true)); } catch (ForbiddenException) { denied = true; }
+        T.True(denied, "support cannot manage commands");
+        var a = store.Save(lead, new(0, "My read", "MYREAD", 0, false, true)); T.True(a.Id > 0, "a lead adds a command");
+        T.True(store.List(Role.Support, true).Any(c => c.Label == "My read"), "an active Support command shows for Support");
+        var dup = false; try { store.Save(lead, new(0, "My read", "OTHER", 0, false, true)); } catch (ClaimRefused) { dup = true; }
+        T.True(dup, "the same label twice is refused");
+        var spaced = false; try { store.Save(lead, new(0, "Spaced", "A B", 0, false, true)); } catch (ClaimRefused e) { spaced = e.Message.Contains("spaces"); }
+        T.True(spaced, "text with a space is refused with the spaces message");
+        var adminOnly = false; try { store.Save(lead, new(0, "Secret", "SECRETCMD", 2, false, true)); } catch (ForbiddenException) { adminOnly = true; }
+        T.True(adminOnly, "a lead cannot save an admin-only command");
+        var ad = store.Save(admin, new(0, "Secret", "SECRETCMD", 2, false, true));
+        T.False(store.List(Role.Lead).Any(c => c.Id == ad.Id), "a lead does not see admin-only commands");
+        var del = false; try { store.Delete(lead, ad.Id); } catch (ForbiddenException) { del = true; }
+        T.True(del, "a lead cannot delete an admin-only command");
+        store.Save(lead, a with { Text = "MYREAD2" }); T.Equal("MYREAD2", store.Get(a.Id)!.Text, "edit by id");
+        store.SetActive(lead, a.Id, false); T.False(store.List(Role.Support, true).Any(c => c.Id == a.Id), "switched off hides it");
+        store.Delete(lead, a.Id); T.True(store.Get(a.Id) is null, "deleted");
+
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "SELECT COUNT(*) FROM audit WHERE action LIKE 'command.%' AND (detail LIKE '%MYREAD%' OR detail LIKE '%SECRETCMD%')";
+        T.Equal(0L, (long)q.ExecuteScalar()!, "no command text in the audit");
+        q.CommandText = "SELECT COUNT(*) FROM audit WHERE action LIKE 'command.%' AND detail = 'My read'";
+        T.True((long)q.ExecuteScalar()! >= 3, "the label is in the audit for add, edit, switch and delete");
+    }
+}
