@@ -29,7 +29,7 @@ builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
 builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>().AddSingleton<AuthFlow>().AddSingleton<AlertService>().AddSingleton<AssignmentService>().AddSingleton<SopService>().AddSingleton<FollowupService>().AddHostedService<ReminderService>().AddSingleton<StoppedService>().AddSingleton<EscalationService>().AddSingleton<WatchService>().AddSingleton<DealerService>().AddSingleton<OverviewService>().AddSingleton<TrackerService>().AddSingleton<TeamService>().AddSingleton<FreshCheckService>(sp => new(sp.GetRequiredService<IApmEvidenceSource>(), sp.GetRequiredService<IReadingSink>(), sp.GetRequiredService<TnQueue>(), sp.GetRequiredService<StateStore>(), sp.GetRequiredService<JournalStore>())).AddSingleton(new ShellKey(dataDir)).AddHostedService<FollowupBackup>(); // accounts (follow-up spec 2026-12-19)
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
-builder.Services.AddSingleton(new ApmDetails(dataDir));
+builder.Services.AddSingleton(new ApmDetails(dataDir)).AddSingleton<ContactStore>().AddSingleton<ContactService>();
 builder.Services.AddSingleton(new RelayConfig(dataDir))
     .AddSingleton(sp => new RelayAgentService(sp.GetRequiredService<RelayConfig>(), issues, new Uri($"http://127.0.0.1:{listenPort}/")))
     .AddHostedService(sp => sp.GetRequiredService<RelayAgentService>());

@@ -191,9 +191,11 @@ iteration count (use the current .NET/OWASP recommendation), polling intervals w
 
 ## Open items
 - **Checklist text:** the step lists are not in the handover PDF. Phase 3 needs the SOP document or the v5.1 workbook.
-- **Contacts:** callers need a customer or dealer phone number. The app deliberately stores none today. My call for v1: the follow-up
-  form records who was called and what was said, but numbers come from the team's existing tools. Importing contacts is a separate,
-  approved step.
+- **Contacts (decided 20 Dec 2026, version 2.8.0):** the user asked that every follow-up device shows who to call. A "Customer and
+  dealer" card on the follow-up page shows what APM holds (details file per IMEI) and what TN's Vehicle List holds (owner, address, mobile,
+  kept in followup.db table tn_contacts). Lead/Admin see any device, Support only devices they hold; each view is audited without the
+  values; nothing goes into exports, reports, lists, state.json or the diagnostics ZIP; remote users get it only through a signed-in
+  session (sign-in over the relay needs wss://). The older "none stored" rule above no longer applies to this card.
 - **HTTPS certificate** for the relay (user supplies a domain or certificate).
 - **Order against the TN comparison work (1.5.0):** both are large; this design does not depend on that work.
 - The handover's preview passwords are treated as exposed and must not be reused for real accounts.

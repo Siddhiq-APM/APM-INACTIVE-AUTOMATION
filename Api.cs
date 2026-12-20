@@ -236,7 +236,7 @@ public static partial class Api
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
             var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.Live.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
-            if (removed) { details.Delete(imei); try { assignments.ReleaseMissing(DateTimeOffset.UtcNow); } catch (Microsoft.Data.Sqlite.SqliteException) { } } // a removed device cannot stay assigned
+            if (removed) { details.Delete(imei); try { app.Services.GetRequiredService<ContactStore>().Delete(imei); } catch (Microsoft.Data.Sqlite.SqliteException) { } try { assignments.ReleaseMissing(DateTimeOffset.UtcNow); } catch (Microsoft.Data.Sqlite.SqliteException) { } } // a removed device cannot stay assigned
             return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
         });
 
@@ -557,6 +557,7 @@ public static partial class Api
             await app.Services.GetRequiredService<WatchdogService>().CloseWorkersAsync(ct);
             var backup = await store.UpdateAsync(s => DataReset.Clear(store.DirectoryPath, s, DateTimeOffset.UtcNow), true, ct);
             details.Forget();
+            try { app.Services.GetRequiredService<ContactStore>().Clear(); } catch (Microsoft.Data.Sqlite.SqliteException) { }
             IssueLog.Current?.Write("server", "info", "All device data cleared by the operator", "Backup: " + backup);
             return Results.Ok(new { backup });
         });

@@ -7,13 +7,13 @@
 <div id="info1" style="display:none"><button class="close" onclick="info1.style.display='none'">x</button><pre id="infotext"></pre></div>
 <script>
 // Invented data only. Behaves like TN's page: rows come 1,000 at a time after a delay, in an order that can change.
-const F = window.F = { total: 25, size: 10, shuffle: false, skip: 0, hide: 0, gap: 1, searches: [], refreshed: ['17/12/2026 13:16:12'], popup: {}, stale: false, alert: {}, hang: {}, located: [] };
+const F = window.F = { bare: false, total: 25, size: 10, shuffle: false, skip: 0, hide: 0, gap: 1, searches: [], refreshed: ['17/12/2026 13:16:12'], popup: {}, stale: false, alert: {}, hang: {}, located: [] };
 const imei = i => String(860000000000000 + i * F.gap), tables = {};
 let reads = 0;
 function openTable(kind) {
   const report = kind === 'report', id = report ? 'faultyrpt' : 'datatable';
   const heads = report ? ['Sl no','Vehicle Number','IMEI','Complaint Date','Last Data received on','Data not received for past','Vehicle Class','Status','RTO','Model','Franchisee Name']
-    : ['#','Vehicle','Chaissis No','IMEI','Owner','Owner Address','Owner Mobile','RTO','State','Vehicle Class','VLT Model','Manufacturer','Status','Franchisee'];
+    : ['#','Vehicle','Chaissis No','IMEI'].concat(F.bare ? ['Notes','Zone','Code'] : ['Owner','Owner Address','Owner Mobile']).concat(['RTO','State','Vehicle Class','VLT Model','Manufacturer','Status','Franchisee']);
   content.innerHTML = (report ? '<select id="filtercomptype"><option>All</option></select><span>Last Refreshed : ' + F.refreshed[Math.min(reads++, F.refreshed.length - 1)] + '</span>' : '') +
     '<div id="' + id + '_wrapper"><table id="' + id + '"><thead><tr>' + heads.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody></tbody></table></div>' +
     (report ? '' : '<button style="position:fixed;bottom:10px" onclick="locate()">Locate</button>');

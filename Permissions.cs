@@ -17,7 +17,7 @@ public static class Permissions
         // everyone logged in: live data and logs, read-only
         ("POST", "/api/auth/logout", Access.Support), ("POST", "/api/auth/password", Access.Support), ("GET", "/api/me", Access.Support),
         ("GET", "/api/status", Access.Support), ("GET", "/api/attention", Access.Support), ("GET", "/api/categories", Access.Support),
-        ("GET", "/api/devices", Access.Support), ("GET", "/api/devices/{imei}", Access.Support),
+        ("GET", "/api/followup/contact/{imei}", Access.Support), ("GET", "/api/devices", Access.Support), ("GET", "/api/devices/{imei}", Access.Support),
         ("GET", "/api/events", Access.Support), ("GET", "/api/events/{id}", Access.Support), ("GET", "/api/issues", Access.Support),
         // follow-up work: everyone claims for themselves and hands over their own; assigning is for leads
         ("POST", "/api/followup/claim", Access.Support), ("POST", "/api/followup/handover", Access.Support), ("GET", "/api/followup/mine", Access.Support),

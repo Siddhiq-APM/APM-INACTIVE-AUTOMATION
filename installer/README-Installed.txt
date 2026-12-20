@@ -111,3 +111,9 @@ NEW IN VERSION 2.7.3
 
 NEW IN VERSION 2.7.4
   Devices: when "Use TN's device list" is on and nothing has been read yet, the page says it is waiting for TN's list (first read about 45 minutes) and shows what to do.
+
+NEW IN VERSION 2.8.0
+  Follow-up: a "Customer and dealer" card on every device page, so the team knows who to call. It shows everything APM holds (owner, owner mobile, dealer, sub-distributor, distributor, plate, chassis, SIMs and every other field) next to what TN holds (owner, mobile, address, dealer), and warns when the two differ. Mobile numbers are tap-to-call links.
+  Who sees it: a lead or admin for any device, a support person only for devices they hold. Every view is recorded (who, which device, when; never the numbers). It is not in the Excel tracker, reports, Overview, Dealers or the diagnostics ZIP.
+  TN: reading TN's list now also keeps owner, address and mobile (on this PC, in followup.db). If TN has no such columns the read still works. The first read after installing takes the usual 45 minutes.
+  With the remote viewer on HTTPS, signed-in follow-up users see the card through it too; the raw APM page and Settings stay on this PC.

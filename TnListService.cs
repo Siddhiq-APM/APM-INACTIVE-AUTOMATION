@@ -4,7 +4,7 @@ public sealed record TnListResult(bool Ok, int Read, int Total, int Added, int G
 
 /// <summary>Reads TN's own Vehicle List on one idle Chrome: at Start when the last complete read is over 24 h old, then
 /// daily, and on the "Read TN list now" button. Only while "Use TN's device list" is on.</summary>
-public sealed class TnListService(StateStore store, MonitorService monitor, TnScheduler scheduler, ITnRunner runner, TnQueue queue,
+public sealed class TnListService(StateStore store, MonitorService monitor, TnScheduler scheduler, ITnRunner runner, TnQueue queue, ContactStore contacts,
     ILogger<TnListService> log) : BackgroundService
 {
     readonly SemaphoreSlim one = new(1, 1);
@@ -24,6 +24,7 @@ public sealed class TnListService(StateStore store, MonitorService monitor, TnSc
             var now = DateTimeOffset.UtcNow;
             var known = store.Read().Devices.Select(d => d.Imei).ToHashSet();
             var (added, gone, back) = await store.UpdateAsync(s => TnList.Apply(s, table, now), true, ct);
+            if (table.Ok) { try { contacts.SaveAll(table.Rows, now); } catch (Microsoft.Data.Sqlite.SqliteException e) { log.LogWarning("Customer details were not saved ({Code})", e.SqliteErrorCode); } }
             // New devices are checked first, like a device whose APM status just changed.
             foreach (var r in table.Rows.Where(r => !known.Contains(r.Imei))) queue.Request(r.Imei, TnPriority.ApmChanged, now);
             Last = new(table.Ok && table.Complete, table.Rows.Count, table.Total, added, gone, back,

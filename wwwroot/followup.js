@@ -78,12 +78,13 @@
     const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
     const people = await api('/api/followup/people'), causes = (await api('/api/followup/escalations')).causes;
     const act = activityCard(await api('/api/followup/history/' + encodeURIComponent(imei)));
+    const who = await contactCard(imei);
     current = { imei, v };
     const o = v.open;
     const head = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + '</p></div>' +
       '<div><button class="button secondary" data-fu="back">← My work</button></div></div>';
     if (!o) {
-      box.innerHTML = head + '<div class="card"><div class="card-body"><button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">The device must be with you (or you are a lead or admin).</span></div></div>' + historyCard(v.history) + act;
+      box.innerHTML = head + '<div class="card"><div class="card-body"><button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">The device must be with you (or you are a lead or admin).</span></div></div>' + who + historyCard(v.history) + act;
       return;
     }
     const groups = {}; v.steps.forEach(s => (groups[s.category] = groups[s.category] || []).push(s));
@@ -94,7 +95,7 @@
     }).join('') + '</ul>').join('');
     const entries = v.entries.map(e => '<tr><td>' + esc(when(e.at)) + '</td><td>' + esc(e.by) + '</td><td>' + esc([e.callOutcome, e.customerSaid].filter(Boolean).join(' / ')) + '</td><td>' + esc([e.deviceStatus, e.pendingStatus, e.finalStatus].filter(Boolean).join(' · ')) + '</td><td>' + ([e.subCategory, e.solution].filter(Boolean).length ? '<div class="sub">' + esc([e.subCategory, e.solution].filter(Boolean).join(' → ')) + '</div>' : '') + esc(e.remarks || '') + '</td><td>' + esc(e.nextFollowup || '') + '</td></tr>').join('');
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-    box.innerHTML = head +
+    box.innerHTML = head + who +
       '<div class="card"><div class="card-head"><h2>Check now</h2></div><div class="card-body"><button class="button" data-fu="check" data-imei="' + esc(imei) + '">Check now</button> <span id="check-note" class="sub">Reads APM and TN right now and shows the category the device is in today.</span><div id="check-result"></div></div></div>' +
       '<div class="card"><div class="card-head"><h2>Checklist <span class="hpill ok" id="fu-percent">' + v.percent + '%</span></h2></div><div class="card-body">' +
       '<div class="meter"><div class="meter-fill" id="fu-meter" data-w="' + v.percent + '"></div></div>' + steps + '</div></div>' +
@@ -129,6 +130,25 @@
     if (autoChecked !== imei) { autoChecked = imei; runCheck(imei).catch(() => {}); } // opening a device starts its fresh APM + TN check (rule 6)
   }
   let autoChecked = null;
+  // Who to call: everything APM and TN say about the owner and the dealer. Shown for the devices you hold (a lead or admin: any).
+  const tel = v => { const n = String(v || '').replace(/[^\d+]/g, ''); return n.length >= 6 ? '<a href="tel:' + esc(n) + '">' + esc(v) + '</a>' : esc(v || ''); };
+  const dl = rows => '<dl>' + rows.filter(r => r[1]).map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + (r[2] ? r[1] : esc(r[1])) + '</dd>').join('') + '</dl>';
+  async function contactCard(imei) {
+    const wrap = body => '<div class="card"><div class="card-head"><h2>Customer and dealer</h2></div><div class="card-body">' + body + '</div></div>';
+    let d; try { d = await api('/api/followup/contact/' + encodeURIComponent(imei)); } catch (x) { return wrap('<p class="sub">' + esc(x.message) + '</p>'); }
+    const a = d.apm, t = d.tn, diff = d.differs || [];
+    const block = (title, sub, rows) => '<div class="sblock"><div class="sblock-head"><b>' + esc(title) + '</b><span class="sub">' + esc(sub) + '</span></div>' + (rows.some(r => r[1]) ? dl(rows) : '<p class="sub">' + (sub.startsWith('read ') ? 'Nothing on record for this device.' : 'Not read yet.') + '</p>') + '</div>';
+    const apmBlock = block('From APM', a ? 'read ' + when(a.readAt) : 'read on the next APM check', a ? [['Owner', a.owner], ['Owner mobile', tel(a.ownerMobile), 1], ['Dealer', a.dealer], ['Sub-distributor', a.subDistributor], ['Distributor', a.distributor],
+      ['Plate', a.plate], ['Chassis', a.chassis], ['Device', a.make], ['RTO', a.rto], ['Purchased', a.purchased], ['Added to APM', a.addedToApm], ['Serial', a.serial]] : []);
+    const tnBlock = block('From TN', t.readAt ? 'read ' + when(t.readAt) : 'read with the TN list', [['Owner', t.owner], ['Owner mobile', tel(t.mobile), 1], ['Address', t.address], ['Dealer (franchisee)', t.dealer], ['Vehicle', t.vehicle],
+      ['Chassis', t.chassis], ['RTO', t.rto], ['Class', t.vehicleClass], ['TN status', t.status]]);
+    const sims = a && a.sims.length ? '<h4 class="apm-h">SIMs in the device</h4><div class="table-wrap"><table class="compact"><thead><tr><th>Slot</th><th>Operator</th><th>Number</th><th>ICCID</th></tr></thead><tbody>' +
+      a.sims.map(r => '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) + '</td><td>' + esc(r[3]) + '</td></tr>').join('') + '</tbody></table></div>' : '';
+    const all = a && a.all.length ? '<details class="apm-all"><summary>Every APM field (' + a.all.length + ')</summary><div class="table-wrap"><table class="compact"><tbody>' +
+      a.all.map(r => '<tr><td class="mono">' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>').join('') + '</tbody></table></div></details>' : '';
+    return wrap((diff.length ? '<p class="hpill warn">APM and TN give different ' + esc(diff.join(', ')) + '. Check which is right when you call.</p>' : '') + '<div class="sblocks">' + apmBlock + tnBlock + '</div>' + sims + all +
+      '<p class="sub">Shown to you for this device only. Opening this is recorded. Do not copy it outside the call.</p>');
+  }
   const activityCard = rows => '<div class="card"><div class="card-head"><h2>Everything done on this device</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>' +
     (rows.map(r => '<tr><td>' + esc(when(r.at)) + '</td><td>' + esc(r.by || 'system') + '</td><td>' + esc(r.action.replace(/^[a-z]+\./, '')) + '</td><td>' + esc(r.detail || '') + '</td></tr>').join('') || '<tr><td colspan="4" class="sub">Nothing yet.</td></tr>') + '</tbody></table></div></div>';
   const historyCard = h => '<div class="card"><div class="card-head"><h2>Earlier follow-ups</h2></div><div class="card-body">' + (h.length ?

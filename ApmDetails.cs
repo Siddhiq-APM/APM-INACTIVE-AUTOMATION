@@ -3,8 +3,8 @@ using System.Text.Json;
 
 namespace ApmIa;
 
-/// <summary>APM's full answer for each device, one file per IMEI in data/apm-details. Holds the owner's name and mobile:
-/// shown on this PC only, never in the remote view, the reports or the diagnostics ZIP.</summary>
+/// <summary>APM's full answer for each device, one file per IMEI in data/apm-details. Holds the owner's name and mobile. The raw answer is
+/// shown on this PC only; the follow-up "Customer and dealer" card (ContactService) shows it to the team. Never in reports or the diagnostics ZIP.</summary>
 public sealed class ApmDetails(string dataDir)
 {
     public sealed record Saved(DateTimeOffset At, JsonElement Device);

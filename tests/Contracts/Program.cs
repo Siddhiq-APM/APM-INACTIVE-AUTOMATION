@@ -34,6 +34,7 @@ FinishTests.Run();
 OverviewTests.Run();
 ParityTests.Run();
 RangeTests.Run();
+ContactTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();

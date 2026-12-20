@@ -3,7 +3,8 @@
 vehicles  = VTU Tagging > Vehicle List, every device registered on TN.
 report    = Reports > Faulty VLT Report - Manufacturer, devices TN says are not sending data.
 refreshed = only the report's "Last Refreshed" time.
-Logs go to stderr; exactly one JSON line goes to stdout. Owner name, address and mobile are never read.
+Logs go to stderr; exactly one JSON line goes to stdout. The vehicles table also gives owner, address and mobile when TN has
+those columns: the server keeps them in followup.db for the follow-up team and nowhere else. They are never logged here.
 """
 import asyncio
 import json
@@ -16,6 +17,8 @@ from tn_state import page_state, session_dialog
 
 ROWS = 1000   # the most TN lists on one page
 ROUNDS = 2    # a second full read only if the first was short of the total
+# Optional columns of the vehicles table: a heading that contains one of these words. A table without them still reads fine.
+OPTIONAL = {"owner": ["owner"], "address": ["address"], "mobile": ["mobile", "phone", "contact"]}
 REFRESHED_RE = re.compile(r"Last Refreshed\s*:\s*(\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2})")
 # what -> menu, link, table, {field: heading}
 TABLES = {
@@ -29,7 +32,7 @@ TABLES = {
 }
 
 # Loads one page of a table through the page's own DataTable and returns only the wanted columns.
-READ_PAGE = """async ({id, fields, rows, pageNo, search}) => {
+READ_PAGE = """async ({id, fields, rows, pageNo, search, optional}) => {
   const d = window.jQuery('#' + id).DataTable();
   const drawn = new Promise((ok, no) => { d.one('draw', ok); setTimeout(() => no(new Error('TN did not list the page in 60 s')), 60000); });
   if (search !== null) d.search(search);
@@ -42,10 +45,11 @@ READ_PAGE = """async ({id, fields, rows, pageNo, search}) => {
   const clean = t => (t || '').replace(/\\s+/g, ' ').trim();
   const heads = [...document.querySelectorAll('#' + id + ' thead th')].map(h => clean(h.textContent).toLowerCase());
   const at = Object.entries(fields).map(([f, h]) => [f, heads.indexOf(h)]);
-  const lost = at.filter(x => x[1] < 0).map(x => x[0]);
+  for (const [f, words] of Object.entries(optional || {})) at.push([f, heads.findIndex(h => words.some(w => h.includes(w)))]);
+  const lost = at.filter(x => x[1] < 0 && !(optional && x[0] in optional)).map(x => x[0]);
   if (lost.length) throw new Error('TN changed its table: no column for ' + lost.join(', '));
   return { total: info.recordsTotal, length: info.length, pages: info.pages, page: info.page,
-           rows: body().map(r => Object.fromEntries(at.map(([f, i]) => [f, clean(r.cells[i].textContent)]))) };
+           rows: body().map(r => Object.fromEntries(at.map(([f, i]) => [f, i < 0 ? '' : clean(r.cells[i].textContent)]))) };
 }"""
 
 
@@ -70,7 +74,7 @@ async def open_table(page, what):
 async def read_page(page, what, page_no=None, search=None):
     """page_no None: set 1,000 rows and read the first page, of the devices matching `search` if given."""
     _, _, table, fields = TABLES[what]
-    return await page.evaluate(READ_PAGE, {"id": table, "fields": fields, "rows": ROWS if page_no is None else 0, "pageNo": page_no, "search": search})
+    return await page.evaluate(READ_PAGE, {"id": table, "fields": fields, "rows": ROWS if page_no is None else 0, "pageNo": page_no, "search": search, "optional": OPTIONAL if what == "vehicles" else None})
 
 
 async def read_by_prefix(page, what="vehicles"):

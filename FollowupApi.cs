@@ -76,6 +76,8 @@ public static class FollowupApi
                 history = v.History.Select(h => new { id = h.Id, openedAt = h.OpenedAt, closedAt = h.ClosedAt, finalStatus = h.FinalStatus, category = h.Category, nextFollowup = h.NextFollowup }),
             });
         }));
+        // Who to call: APM's and TN's details of the device's owner and dealer. The service decides who may see which device and audits each view.
+        app.MapGet("/api/followup/contact/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<ContactService>().Card(Me(c), imei, now()))));
         app.MapGet("/api/followup/history/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
             if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");

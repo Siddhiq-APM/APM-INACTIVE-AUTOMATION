@@ -36,8 +36,10 @@ async def main():
         # ---- reading the tables
         t = await tn_list.read_table(await portal(size=100), "vehicles")
         assert t["ok"] and t["total"] == 25 and len(t["rows"]) == 25, t
-        assert set(t["rows"][0]) == {"imei", "vehicle", "chassis", "rto", "class", "status", "franchisee"}
-        assert "SECRET" not in str(t), "owner data never leaves the browser"
+        assert set(t["rows"][0]) == {"imei", "vehicle", "chassis", "rto", "class", "status", "franchisee", "owner", "address", "mobile"}
+        assert (t["rows"][0]["owner"], t["rows"][0]["address"], t["rows"][0]["mobile"]) == ("SECRET OWNER", "SECRET ADDRESS", "0000000000"), "the vehicle list gives the customer details"
+        t = await tn_list.read_table(await portal(size=100, bare=True), "vehicles")
+        assert t["ok"] and len(t["rows"]) == 25 and t["rows"][0]["owner"] == "" and t["rows"][0]["mobile"] == "", "a table without those columns still reads"
         t = await tn_list.read_table(await portal(shuffle=True, gap=10 ** 11), "vehicles")
         assert len({r["imei"] for r in t["rows"]}) == len(t["rows"]) == 25 and t["ok"], "rows that move cannot hide a device"
         assert t["rounds"] == 1, "searching by IMEI prefix needs no second read"

@@ -1,7 +1,8 @@
 namespace ApmIa;
 
-/// <summary>One device of TN's Vehicle List. Owner, address and mobile are not here: the helper never reads them.</summary>
-public sealed record TnTableRow(string Imei, string Vehicle, string Chassis, string Rto, string Class, string Status, string Franchisee);
+/// <summary>One device of TN's Vehicle List. Owner, address and mobile go only to the ContactStore (followup.db), never into state.json.</summary>
+public sealed record TnTableRow(string Imei, string Vehicle, string Chassis, string Rto, string Class, string Status, string Franchisee,
+    string Owner = "", string Address = "", string Mobile = "");
 
 /// <summary>What tn_list.py read. Complete only when it holds as many different IMEIs as TN says it has.</summary>
 public sealed record TnTable(bool Ok, bool NotAuthenticated, string? Error, int Total, string? RefreshedText, IReadOnlyList<TnTableRow> Rows)
