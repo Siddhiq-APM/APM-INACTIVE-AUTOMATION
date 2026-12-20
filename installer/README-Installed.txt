@@ -126,3 +126,6 @@ NEW IN VERSION 2.9.1
 
 NEW IN VERSION 2.9.2
   New category A3 "Live on TN, APM not live": a device TN shows live while APM shows unknown, inactive or no data is no longer B4. It needs the standard SMS command to check that the device points to APM (IP and Port). B4 is now only for devices live on neither server, and never for a device that is live on APM or TN.
+
+NEW IN VERSION 2.10.0
+  Support staff now see only their follow-up pages: My work, Tracker, Team, Follow-up report and the SOP guide. The monitor, device lists, events, reports and settings are for Lead and Admin only, and the server refuses them for Support. Support pages load faster because they ask only for three small numbers. New Follow-up report page: each person sees their own notes, devices followed up, calls by outcome, by day and by category; Lead and Admin see everyone or pick one person.

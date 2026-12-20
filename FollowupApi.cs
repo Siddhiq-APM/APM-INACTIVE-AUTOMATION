@@ -115,6 +115,11 @@ public static class FollowupApi
             var today = JournalStore.IstDay(now()); var q = c.Request.Query;
             return Ok(c.RequestServices.GetRequiredService<TeamService>().Performance(Me(c), D(q["from"], today.AddDays(-6)), D(q["to"], today), q["category"], now()));
         }));
+        app.MapGet("/api/followup/my-report", (HttpContext c) => AuthApi.Run(c, () =>
+        {
+            var today = JournalStore.IstDay(now()); var q = c.Request.Query;
+            return Ok(c.RequestServices.GetRequiredService<MyReports>().Build(Me(c), D(q["from"], today), D(q["to"], today), long.TryParse(q["person"], out var p) ? p : null));
+        }));
         app.MapGet("/api/followup/meeting", (HttpContext c) => AuthApi.Run(c, () =>
             Ok(new { text = c.RequestServices.GetRequiredService<TeamService>().MeetingText(Me(c), D(c.Request.Query["day"], JournalStore.IstDay(now())), now()) })));
         app.MapGet("/api/followup/dealers", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<DealerService>().List(now()))));
@@ -153,6 +158,8 @@ public static class FollowupApi
         app.MapPost("/api/followup/{id:long}/outside", (HttpContext c, long id, OutsideBody b) => AuthApi.Run(c, () => { c.RequestServices.GetRequiredService<EscalationService>().RecordOutside(Me(c), id, b.Who ?? "", b.Answer ?? "", now()); return Ok(new { recorded = true }); }));
         app.MapPost("/api/followup/{id:long}/leave", (HttpContext c, long id, LeaveBody b) => AuthApi.Run(c, () => { var p = followups.Leave(Me(c), id, b.Reason ?? "", b.RemindAt, now()); return Ok(new { left = true, remindAt = p.RemindAt }); }));
         app.MapPost("/api/followup/{id:long}/close", (HttpContext c, long id, CloseBody b) => AuthApi.Run(c, () => { var by = Me(c); var imei = followups.ImeiOf(id) ?? throw new ClaimRefused("No such follow-up."); followups.Close(by, id, b.FinalStatus ?? "", Day(b.NextFollowup), c.RequestServices.GetRequiredService<FreshCheckService>().Latest(imei), now()); return Ok(new { closed = true }); }));
+        // Support's only poll: three numbers for the top bar, nothing about any device (20 Dec 2026).
+        app.MapGet("/api/followup/pulse", (HttpContext c) => AuthApi.Run(c, () => Ok(new { monitoring = store.Read().Running, myOpen = svc.OpenOf(Me(c).UserId).Count, alerts = alerts.For(Me(c).UserId, true).Count })));
         app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));
     }

@@ -393,6 +393,25 @@
   window.renderGuide = renderGuide;
   window.renderOverview = renderOverview;
   window.renderTracker = renderTracker;
+  // ---------- Follow-up report (own for Support; everyone, or one person, for Lead and Admin) ----------
+  const rq = { from: '', to: '', person: '' };
+  async function renderFuReport() {
+    const box = startBox();
+    const qs = Object.entries(rq).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+    const [r, people] = await Promise.all([api('/api/followup/my-report?' + qs), privileged() ? api('/api/followup/people') : Promise.resolve([])]);
+    const tbl = (h, rows) => '<div class="table-wrap"><table class="compact"><thead><tr>' + h.map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>' + (rows || '<tr><td colspan="' + h.length + '" class="sub">Nothing in this window.</td></tr>') + '</tbody></table></div>';
+    const kpi = (n, l) => '<div class="kpi"><strong>' + n + '</strong><span>' + l + '</span></div>';
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Follow-up report</h1><p class="sub">' + (privileged() ? 'Everyone, or pick one person.' : 'Your own follow-up work.') + ' Default: today.</p></div></div>' +
+      '<div class="card"><div class="card-body fu-filters"><label class="sub">From <input type="date" data-rq="from" value="' + esc(rq.from || r.from) + '"></label><label class="sub">To <input type="date" data-rq="to" value="' + esc(rq.to || r.to) + '"></label>' +
+      (privileged() ? '<select data-rq="person"><option value="">Everyone</option>' + people.map(p => '<option value="' + p.id + '"' + (String(rq.person) === String(p.id) ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' : '') + '</div></div>' +
+      '<div class="kpis kpis3">' + kpi(r.notes, 'notes written') + kpi(r.devices, 'devices followed up') + kpi(r.closed, 'closed') + '</div>' +
+      '<div class="fu-grid"><div class="card"><div class="card-head"><h2>By day</h2></div>' + tbl(['Day', 'Notes', 'Devices'], r.byDay.map(x => '<tr><td>' + esc(x.day) + '</td><td>' + x.notes + '</td><td>' + x.devices + '</td></tr>').join('')) + '</div>' +
+      '<div class="card"><div class="card-head"><h2>By category</h2></div>' + tbl(['Category', 'Notes', 'Devices'], r.byCategory.map(x => '<tr><td>' + chip(x.category) + '</td><td>' + x.notes + '</td><td>' + x.devices + '</td></tr>').join('')) + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>Call outcomes</h2></div>' + tbl(['Outcome', 'Notes'], r.byOutcome.map(x => '<tr><td>' + esc(x.code === 'none' ? 'No call recorded' : x.code) + '</td><td>' + x.count + '</td></tr>').join('')) + '</div>' +
+      (privileged() ? '<div class="card"><div class="card-head"><h2>By person</h2></div>' + tbl(['Person', 'Notes', 'Devices'], r.people.map(x => '<tr><td>' + esc(x.name) + '</td><td>' + x.notes + '</td><td>' + x.devices + '</td></tr>').join('')) + '</div>' : '');
+  }
+  document.addEventListener('change', e => { const t = e.target; if (t.dataset && t.dataset.rq !== undefined) { rq[t.dataset.rq] = t.value; renderFuReport(); } });
+  window.renderFuReport = renderFuReport;
   window.renderTeam = renderTeam;
   window.renderMyWork = renderMyWork;
   window.renderFollowup = () => renderFollowup();

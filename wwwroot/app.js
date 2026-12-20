@@ -299,7 +299,15 @@ function loginAlert() {
 }
 // Re-rendering must not fight the user: skip while a control on the page has focus or text is selected.
 const busy = () => document.activeElement?.matches?.('#content select, #content input, #content textarea') || String(getSelection?.() || '').length > 0;
+// Support gets three numbers and nothing else: no device lists, no status, no events (they are refused for Support anyway).
+function renderPulse(p) {
+  const box = $('healthbar'); if (!box) return;
+  document.body.classList.add('remote');
+  box.innerHTML = hp(p.monitoring ? 'ok' : 'bad', p.monitoring ? '● Monitoring' : '■ Stopped') + hp('ok', 'My open: ' + p.myOpen) +
+    (p.alerts ? hp('warn', '🔔 ' + p.alerts + ' new') : '') + '<span class="hnote">Times in IST</span>';
+}
 async function poll(first) {
+  if (window.ME && window.ME.role === 'Support') { try { renderPulse(await api('/api/followup/pulse')); } catch (x) { renderHealth(true); } return; }
   try {
     status = await api('/api/status');
     if (window.ME && window.ME.role !== 'Admin') status.remote = true; // view only for everyone but the admin; the server refuses the rest anyway
@@ -561,11 +569,11 @@ async function saveSettings() {
 }
 
 // ---------- Navigation and actions ----------
-const titles = { monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', sop: 'Checklist' };
+const titles = { fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', sop: 'Checklist' };
 function setView(v) {
   view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page');
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === (v === 'followup' ? 'mywork' : v)));
-  ({ monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), sop: () => window.renderSop() })[v]();
+  ({ fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), sop: () => window.renderSop() })[v]();
   if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {
@@ -648,4 +656,4 @@ document.addEventListener('change', e => {
 let qTimer;
 document.addEventListener('input', e => { if (e.target.id === 'dev-q') { clearTimeout(qTimer); qTimer = setTimeout(() => { devQ = e.target.value.trim(); devPage = 1; loadDevices(); }, 250); } });
 
-poll(true).then(() => setView('monitor'));
+poll(true).then(() => setView(window.ME && window.ME.role === 'Support' ? 'mywork' : 'monitor'));

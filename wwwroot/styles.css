@@ -396,3 +396,4 @@ body:not([data-role=Admin]):not([data-role=Lead]) .lead-only{display:none}
 .fu-todo li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 0}
 .fu-page td.num{color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
 .set-grid .field.wide{grid-column:1/-1}
+.kpis.kpis3{grid-template-columns:repeat(3,minmax(0,1fr))}
