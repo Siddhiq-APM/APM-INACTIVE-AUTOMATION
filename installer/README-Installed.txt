@@ -108,3 +108,6 @@ NEW IN VERSION 2.7.2
 
 NEW IN VERSION 2.7.3
   Tracker: a Row column (place in the category list, oldest first). Use these numbers in "Assign by rows" on My work.
+
+NEW IN VERSION 2.7.4
+  Devices: when "Use TN's device list" is on and nothing has been read yet, the page says it is waiting for TN's list (first read about 45 minutes) and shows what to do.
