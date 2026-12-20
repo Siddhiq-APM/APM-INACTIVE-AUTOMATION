@@ -127,18 +127,12 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Pr
     -Description 'APM Inactive Automation remote viewer relay (read-only pages on port 50201).' | Out-Null
 Start-ScheduledTask -TaskName $TaskName
 
-# Confirm it answers on the port.
+# Confirm it answers on the port: a plain TCP connect works for http and https alike (no certificate or TLS-version trouble in this check).
 $ok = $false
-for ($i = 0; $i -lt 20 -and -not $ok; $i++) {
+for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
     Start-Sleep -Seconds 1
-    try {
-        if ($HostIp) {
-            [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true } # this check is to itself; the certificate is its own
-            Invoke-WebRequest -UseBasicParsing -Uri "https://127.0.0.1:$Port/relay-certificate.cer" -TimeoutSec 3 | Out-Null
-        } else { Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/" -TimeoutSec 3 | Out-Null }
-        $ok = $true
-    }
-    catch { if ($_.Exception.Response) { $ok = $true } } # 503 "monitoring PC is offline" still means it runs
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    try { $tcp.Connect('127.0.0.1', $Port); $ok = $tcp.Connected } catch { } finally { $tcp.Close() }
 }
 if ($ok) {
     Write-Host "APM IA relay installed and running on port $Port. It starts with Windows and restarts if it stops." -ForegroundColor Green
