@@ -69,18 +69,20 @@ public static class FollowupApi
             deviceStatus = FollowupCodes.DeviceStatus, pendingStatus = FollowupCodes.PendingStatus, finalStatus = FollowupCodes.FinalStatus,
             categories = Categories.All.Select(x => new { code = x.Code, title = x.Title }),
         })));
+        // Notes, voice text and command results are for the person who holds the device (a lead or admin may read any).
+        bool MayRead(HttpContext c, string imei) => Me(c).Role is Role.Lead or Role.Admin || svc.OpenFor(imei)?.AssigneeId == Me(c).UserId;
         static DateOnly? Day(string? s) => string.IsNullOrWhiteSpace(s) ? null : DateOnly.TryParseExact(s, "yyyy-MM-dd", out var d) ? d : throw new ClaimRefused("Dates look like 2026-12-31.");
         static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, subCategory = e.Entry.SubCategory, solution = e.Entry.Solution, actionBucket = e.Entry.ActionBucket, letterStatus = e.Entry.LetterStatus, letterDate = e.Entry.LetterDate, voiceEn = e.Entry.VoiceEn, voiceOrig = e.Entry.VoiceOrig, voiceLang = e.Entry.VoiceLang, nextFollowup = e.Entry.NextFollowup };
         // Everyone may read a device's follow-up and its history; only the owner (or a lead or admin) changes it.
         app.MapGet("/api/followup/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
             if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");
-            var v = followups.Get(imei);
+            var v = followups.Get(imei); var mine = MayRead(c, imei);
             return Ok(new
             {
                 open = v.Open is null ? null : new { id = v.Open.Id, category = v.Open.Category, categories = v.Open.Categories, sopVersion = v.Open.SopVersion, openedAt = v.Open.OpenedAt, assigneeId = v.Open.AssigneeId },
                 percent = v.Percent, steps = v.Steps, confirmedCategory = followups.ConfirmedCategory(imei),
-                entries = v.Open is null ? [] : followups.Entries(v.Open.Id).Select(Entry),
+                entries = v.Open is null || !mine ? [] : followups.Entries(v.Open.Id).Select(Entry),
                 history = v.History.Select(h => new { id = h.Id, openedAt = h.OpenedAt, closedAt = h.ClosedAt, finalStatus = h.FinalStatus, category = h.Category, nextFollowup = h.NextFollowup }),
             });
         }));
@@ -89,9 +91,10 @@ public static class FollowupApi
         app.MapGet("/api/followup/history/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
             if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");
+            if (!MayRead(c, imei)) return Ok(Array.Empty<object>());
             return Ok(followups.History(imei).Select(h => new { at = h.At, by = h.ByName, action = h.Action, detail = h.Detail }));
         }));
-        app.MapGet("/api/followup/{id:long}/entries", (HttpContext c, long id) => AuthApi.Run(c, () => Ok(followups.Entries(id).Select(Entry))));
+        app.MapGet("/api/followup/{id:long}/entries", (HttpContext c, long id) => AuthApi.Run(c, () => { if (followups.ImeiOf(id) is not { } im || !MayRead(c, im)) throw new ForbiddenException("Notes are shown for the devices you hold."); return Ok(followups.Entries(id).Select(Entry)); }));
         app.MapPost("/api/followup/{imei}/open", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
             if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");

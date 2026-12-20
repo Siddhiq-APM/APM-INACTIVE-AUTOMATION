@@ -11,9 +11,9 @@ static class CommandSendTests
 
     sealed class FakeApi : IApmCommandApi
     {
-        public List<(string Imei, string Command)> Sent = []; public bool Ok = true; public bool Echo = true;
-        public Task<CommandReply> SendAsync(string imei, string command, CancellationToken ct)
-        { Sent.Add((imei, command)); return Task.FromResult(new CommandReply(Ok, Ok ? 200 : 500, Echo ? "device said: " + command : "ok")); }
+        public List<(string Imei, string Command)> Sent = []; public bool Ok = true; public bool Echo = true; public int DelayMs;
+        public async Task<CommandReply> SendAsync(string imei, string command, CancellationToken ct)
+        { Sent.Add((imei, command)); if (DelayMs > 0) await Task.Delay(DelayMs); return new CommandReply(Ok, Ok ? 200 : 500, Echo ? "device said: " + command : "ok"); }
     }
     sealed class FakeOnline : IApmEvidenceSource
     {
@@ -100,6 +100,18 @@ static class CommandSendTests
             using var n = c.CreateCommand(); n.CommandText = "SELECT COUNT(*) FROM followup_entries WHERE remarks LIKE 'Command sent: Read status to " + imeis[1] + "%'";
             T.True((long)n.ExecuteScalar()! >= 1, "the follow-up has a Command sent entry");
         }
+
+        // ---- two at once to one device: only one goes out; an abort after it started still leaves a record ----
+        api.Sent.Clear(); api.DelayMs = 200;
+        var both = await Task.WhenAll(Refused(() => svc.SendOneAsync(sup, imeis[7], read.Id, now, default)), Refused(() => svc.SendOneAsync(sup, imeis[7], read.Id, now, default)));
+        T.Equal(1, both.Count(x => x is null), "exactly one of two simultaneous sends goes out"); T.Equal(1, api.Sent.Count, "APM received it once");
+        api.Sent.Clear(); using (var abort = new CancellationTokenSource())
+        {
+            var pending = svc.SendOneAsync(sup, imeis[8], read.Id, now, abort.Token); await Task.Delay(50); abort.Cancel();
+            T.True((await pending).Sent, "a send that has started is finished even if the page goes away");
+        }
+        using (var c = db.Open()) { using var q = c.CreateCommand(); q.CommandText = "SELECT COUNT(*) FROM command_log WHERE imei = $i"; q.Parameters.AddWithValue("$i", imeis[8]); T.Equal(1L, (long)q.ExecuteScalar()!, "and it is in the log"); }
+        api.DelayMs = 0;
 
         // ---- preview ----
         now = T0.AddHours(2); foreach (var i in imeis) await store.UpdateAsync(s => { s.Status[i] = s.Status[i] with { Apm = s.Status[i].Apm with { LastDataAt = now.AddMinutes(-1) } }; return 0; }, false, default);

@@ -69,13 +69,13 @@
         '<label>From <input name="fromRow" type="number" min="1" class="narrow"></label> <label>To <input name="toRow" type="number" min="1" class="narrow"></label> <button class="button secondary" type="submit">Assign</button>' +
         '<span class="sub">Rows follow the category list, oldest first (row 1 = oldest). If you fill in rows, "how many" is ignored.</span></form>' : '') + '</div></div>' +
       '<div class="card"><div class="card-head"><h2>My devices</h2><select id="mw-filter"><option value="">All</option><option value="never">Never called</option><option value="callback">Call-back due</option><option value="fota">Older firmware</option><option value="power">Low main power</option></select></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th>Last note</th><th>Type</th><th>Main V</th><th>Battery V</th><th>CSQ</th><th>GPS</th><th>Firmware</th><th>APM last data</th><th></th><th></th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="5" class="sub">Nothing yet. Take devices above.</td></tr>') + '</tbody></table></div></div>';
+      (rows || '<tr><td colspan="13" class="sub">Nothing yet. Take devices above.</td></tr>') + '</tbody></table></div></div>';
   }
 
   // ---------- Follow-up ----------
   async function renderFollowup(imei) {
     imei = imei || (current && current.imei); if (!imei) return setView('mywork');
-    checkRun++;
+    checkRun++; voiceDraft = null;
     const box = startBox();
     const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
     const people = await api('/api/followup/people'), causes = (await api('/api/followup/escalations')).causes;
@@ -164,15 +164,16 @@
     if (rec) { rec.stop(); return; }
     if (!navigator.mediaDevices || !window.MediaRecorder) { vstatus('Allow the microphone, and open the page with https.', true); return; }
     let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { vstatus('Allow the microphone, and open the page with https.', true); return; }
-    const lang = $('v-lang').value; localStorage.setItem('voiceLang', lang);
+    const lang = $('v-lang').value, recImei = current.imei; localStorage.setItem('voiceLang', lang);
     const chunks = []; const mr = new MediaRecorder(stream, { audioBitsPerSecond: 16000 }); rec = mr;
     const t0 = Date.now(); const tick = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); vstatus('Recording ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' (max 3:00)'); if (s >= 180) mr.stop(); }, 500);
     mr.ondataavailable = ev => chunks.push(ev.data);
     mr.onstop = async () => {
       clearInterval(tick); stream.getTracks().forEach(t => t.stop()); rec = null; b.textContent = '● Record'; b.disabled = true;
       try {
-        const st = await uploadVoice(new Blob(chunks, { type: mr.mimeType }), current.imei, lang);
-        voiceDraft = { en: st.english, orig: st.original, lang };
+        const st = await uploadVoice(new Blob(chunks, { type: mr.mimeType }), recImei, lang);
+        if (!current || current.imei !== recImei) return; // the person moved to another device: the text is not theirs to keep there
+        voiceDraft = { imei: recImei, en: st.english, orig: st.original, lang };
         const box = document.querySelector('#entry-form textarea[name=remarks]');
         if (box) box.value = ((box.value ? box.value + '\n' : '') + st.english).slice(0, 1000);
         vstatus('Done. Check the text, fix it if needed, then save the note.');
@@ -214,6 +215,7 @@
       try { await api('/api/followup/commands/' + del.dataset.cmdDel + '/delete', {}); toast('Command deleted.'); window.renderSettings && window.renderSettings(); } catch (x) { toast(x.message, true); }
     }
   });
+  document.addEventListener('click', e => { if (e.target.id === 'cmd-reset') { const f = $('cmd-form'); f.querySelector('input[type=hidden]').value = '0'; } });
   document.addEventListener('change', async e => {
     const on = e.target.closest('[data-cmd-on]'); if (!on) return;
     try { await api('/api/followup/commands/' + on.dataset.cmdOn + '/active', { on: on.checked }); } catch (x) { on.checked = !on.checked; toast(x.message, true); }
@@ -325,7 +327,7 @@
     try {
       if (f.id === 'claim-form') { const r = await api('/api/followup/claim', { category: d.category, count: +d.count }); toast('Took ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'assign-form') { if (!d.fromRow && !d.toRow && !+d.count) { toast('Fill in how many, or a From row.', true); return; } if (d.toRow && !d.fromRow) { toast('Fill in the From row too.', true); return; } const r = await api('/api/followup/assign', d.fromRow || d.toRow ? { assigneeId: +d.assignee, category: d.category, count: 0, fromRow: +d.fromRow, toRow: +(d.toRow || d.fromRow) } : { assigneeId: +d.assignee, category: d.category, count: +d.count }); toast('Assigned ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
-      else if (f.id === 'entry-form') { await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), subCategory: blank(d.subCategory), solution: blank(d.solution), actionBucket: blank(d.actionBucket), letterStatus: blank(d.letterStatus), letterDate: blank(d.letterDate), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup), voiceEn: voiceDraft && voiceDraft.en, voiceOrig: voiceDraft && voiceDraft.orig, voiceLang: voiceDraft && voiceDraft.lang }); voiceDraft = null; toast('Note saved.'); renderFollowup(current.imei); }
+      else if (f.id === 'entry-form') { const ok = !!(voiceDraft && voiceDraft.imei === current.imei); await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), subCategory: blank(d.subCategory), solution: blank(d.solution), actionBucket: blank(d.actionBucket), letterStatus: blank(d.letterStatus), letterDate: blank(d.letterDate), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup), voiceEn: ok && voiceDraft.en, voiceOrig: ok && voiceDraft.orig, voiceLang: ok && voiceDraft.lang }); voiceDraft = null; toast('Note saved.'); renderFollowup(current.imei); }
       else if (f.dataset.answer) { await api('/api/followup/escalations/' + f.dataset.answer + '/answer', { result: d.result }); toast('Answer sent.'); renderMyWork(); }
       else if (f.id === 'escalate-form') { await api('/api/followup/escalate', { imei: current.imei, toUserId: +d.to, cause: d.cause, message: d.message }); toast('Sent.'); f.reset(); }
       else if (f.id === 'outside-form') { await api('/api/followup/' + current.v.open.id + '/outside', { who: d.who, answer: d.answer }); toast('Recorded.'); renderFollowup(current.imei); }

@@ -16,6 +16,7 @@ public sealed class ProcessRunner : IProcessRunner
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start the program.");
         try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (InvalidOperationException) { }
+        using var kill = ct.Register(() => { try { p.Kill(true); } catch (InvalidOperationException) { } });
         var err = p.StandardError.ReadToEndAsync(ct); var outp = await p.StandardOutput.ReadToEndAsync(ct); await err; await p.WaitForExitAsync(ct);
         return (p.ExitCode, outp);
     }

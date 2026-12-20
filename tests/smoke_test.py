@@ -322,7 +322,7 @@ def scenario(data_dir, restart):
     import base64
     code, vb = call("/api/followup/voice", {"imei": dev, "lang": "ta"}, "POST")
     check("support starts a voice note on a held device", code == 200 and vb["id"], (code, vb))
-    check("a 5 KB part is accepted", call(f"/api/followup/voice/{vb['id']}/chunk", {"index": 0, "data": base64.b64encode(b"A" * 5120).decode()}, "POST")[0] == 200)
+    check("a 5 KB part is accepted", call(f"/api/followup/voice/{vb['id']}/chunk", {"index": 0, "data": base64.b64encode(b"\x1a\x45\xdf\xa3" + b"A" * 5116).decode()}, "POST")[0] == 200)
     check("a part out of order is refused (400)", call(f"/api/followup/voice/{vb['id']}/chunk", {"index": 5, "data": base64.b64encode(b"A").decode()}, "POST")[0] == 400)
     code, vs = call(f"/api/followup/voice/{vb['id']}/finish", {"count": 1}, "POST")
     wait_for("the voice note is written down", lambda: call(f"/api/followup/voice/{vb['id']}")[1]["state"] == "done", 20)
@@ -333,6 +333,10 @@ def scenario(data_dir, restart):
     check("the voice text is saved with the note", code == 200 and len(saved) == 1 and saved[0]["voiceOrig"] == vs["original"], saved)
     SESSION["cookie"] = sup3
     check("another support user cannot read or add to it (403)", call(f"/api/followup/voice/{vb['id']}")[0] == 403 and call("/api/followup/voice", {"imei": dev, "lang": "ta"}, "POST")[0] == 403)
+    fid = view["open"]["id"]
+    check("another support user cannot read the notes of a follow-up it does not hold", call(f"/api/followup/{fid}/entries")[0] == 403)
+    other_view = call(f"/api/followup/{dev}")[1]
+    check("nor see its entries or history on the follow-up page", other_view["entries"] == [] and call(f"/api/followup/history/{dev}")[1] == [], other_view["entries"])
     check("support cannot install the voice engine (403)", call("/api/followup/voice/install", {}, "POST")[0] == 403 and call("/api/followup/voice/install")[0] == 403)
     SESSION["cookie"] = sup2
     check("an invalid code is refused (400)", call(f"/api/followup/{view['open']['id']}/entry", {"callOutcome": "C9"}, "POST")[0] == 400)

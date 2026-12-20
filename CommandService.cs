@@ -41,6 +41,7 @@ public sealed class ApmCommandApi(HttpClient http, CredentialVault vault, Micros
                 }
             }
             catch (JsonException) { msg = body.Length > 0 && body.Length < 300 && ok ? body : null; }
+            msg = msg?.Replace(c.Password, "***").Replace(c.Username, "***");
             return new(ok, status, msg ?? (ok ? "Accepted." : $"APM returned HTTP {status}."));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -115,14 +116,28 @@ public sealed class CommandService
         return r.Ok && r.LatestDataAt is { } at && now - at <= TimeSpan.FromMinutes(OnlineMinutes);
     }
 
+    // A send is reserved before any waiting, so two at once (double click, two tabs, a batch and a single) cannot both pass the one-a-minute and hourly rules.
+    readonly HashSet<string> inFlight = []; readonly Dictionary<long, int> inFlightBy = [];
+
     public async Task<SendResult> SendOneAsync(Session s, string imei, int commandId, DateTimeOffset now, CancellationToken ct, int? batchId = null)
     {
         var cmd = commands.Get(commandId);
-        if (Refusal(s, imei, cmd, now) is { } why) throw new ClaimRefused(why);
+        lock (gate)
+        {
+            if (inFlight.Contains(imei)) throw new ClaimRefused("A command is already being sent to this device.");
+            if (Refusal(s, imei, cmd, now, inFlightBy.GetValueOrDefault(s.UserId)) is { } why) throw new ClaimRefused(why);
+            inFlight.Add(imei); inFlightBy[s.UserId] = inFlightBy.GetValueOrDefault(s.UserId) + 1;
+        }
+        try { return await SendReserved(s, imei, cmd!, now, ct, batchId); }
+        finally { lock (gate) { inFlight.Remove(imei); if (--inFlightBy[s.UserId] <= 0) inFlightBy.Remove(s.UserId); } }
+    }
+
+    async Task<SendResult> SendReserved(Session s, string imei, AllowedCommand? cmd, DateTimeOffset now, CancellationToken ct, int? batchId)
+    {
         if (cmd is null) throw new ClaimRefused("That command is not available to you.");
         var (text, secret) = await BuildAsync(cmd, imei, ct);
         if (!await OnlineAsync(imei, now, ct)) throw new ClaimRefused(Offline);
-        var reply = await api.SendAsync(imei, text, ct);
+        var reply = await api.SendAsync(imei, text, CancellationToken.None); // once started it is finished and recorded, even if the page goes away (it has its own 15 s limit)
         var msg = Scrub(reply.Message, text, secret);
         var outcome = reply.Ok ? "sent: " + msg : "failed: " + msg;
         using (var c = db.Open()) using (var q = c.CreateCommand())
@@ -151,6 +166,7 @@ public sealed class CommandService
             {
                 var creds = await vault.ReadAsync(ct);
                 if (string.IsNullOrEmpty(st.FotaHost) || !creds.TryGetValue("fota-ftp", out var f)) throw new ClaimRefused("The firmware (FTP) login is not set. An admin sets it in Settings > Commands.");
+                if (f.Username.Contains(',') || f.Password.Contains(',')) throw new ClaimRefused("The FTP login cannot contain a comma.");
                 secret = f.Password;
                 text = text.Replace("{fota}", $"{st.FotaHost},{st.FotaPort},{f.Username},{f.Password}");
             }

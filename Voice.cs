@@ -60,6 +60,11 @@ public sealed class VoiceService
         if (!Languages.Contains(lang)) throw new ClaimRefused("Choose Tamil, Hindi or English.");
         if (!Imports.IsImei(imei) || !Held(assignments, s, imei)) throw new ForbiddenException("Voice notes are for the devices you hold.");
         Sweep();
+        using (var c0 = db.Open()) using (var q0 = c0.CreateCommand())
+        {
+            q0.CommandText = "SELECT COUNT(*) FROM voice_notes WHERE user_id = $u AND state IN ('uploading', 'queued', 'working')"; q0.Parameters.AddWithValue("$u", s.UserId);
+            if ((long)q0.ExecuteScalar()! >= 2) throw new ClaimRefused("You already have recordings being sent or written down. Wait for them to finish.");
+        }
         var id = Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(Folder(id));
         using var c = db.Open(); using var q = c.CreateCommand();
@@ -72,6 +77,7 @@ public sealed class VoiceService
     public void Chunk(Session s, string id, int index, byte[] data)
     {
         var r = Mine(s, id);
+        if (!Held(assignments, s, r.Imei)) throw new ForbiddenException("Voice notes are for the devices you hold.");
         if (r.State != "uploading") throw new ClaimRefused("This recording is no longer being uploaded.");
         if (data.Length is 0 or > ChunkMax) throw new ClaimRefused($"Each part must be 1 byte to {ChunkMax / 1024} KB.");
         if (index != r.Chunks) throw new ClaimRefused("A part is missing or out of order. Record it again.");
@@ -84,13 +90,22 @@ public sealed class VoiceService
     public void Finish(Session s, string id, int chunkCount)
     {
         var r = Mine(s, id);
+        if (!Held(assignments, s, r.Imei)) throw new ForbiddenException("Voice notes are for the devices you hold.");
         if (r.State != "uploading") throw new ClaimRefused("This recording is no longer being uploaded.");
         if (chunkCount != r.Chunks || chunkCount == 0) throw new ClaimRefused("Some parts did not arrive. Record it again.");
         var file = Path.Combine(dir, id + ".audio");
         using (var o = File.Create(file)) for (var i = 0; i < chunkCount; i++) { var p = Path.Combine(Folder(id), i.ToString("D4") + ".part"); if (!File.Exists(p)) { o.Close(); File.Delete(file); throw new ClaimRefused("Some parts did not arrive. Record it again."); } o.Write(File.ReadAllBytes(p)); }
         Directory.Delete(Folder(id), true);
+        if (!LooksLikeAudio(file)) { File.Delete(file); Set(id, "failed", null, null, "That is not a recording the page made. Record it again."); throw new ClaimRefused("That is not a recording the page made. Record it again."); }
         using (var c = db.Open()) using (var q = c.CreateCommand()) { q.CommandText = "UPDATE voice_notes SET state = 'queued' WHERE id = $i"; q.Parameters.AddWithValue("$i", id); q.ExecuteNonQuery(); }
         Pump();
+    }
+
+    /// <summary>Only what a browser's recorder produces: WebM/Matroska, Ogg, MP4/M4A or WAV. Anything else (a playlist, a script) never reaches the converter.</summary>
+    public static bool LooksLikeAudio(string file)
+    {
+        var h = new byte[12]; using var f = File.OpenRead(file); if (f.Read(h) < 12) return false;
+        return h[0] == 0x1A && h[1] == 0x45 && h[2] == 0xDF && h[3] == 0xA3 || h[0] == 'O' && h[1] == 'g' && h[2] == 'g' && h[3] == 'S' || h[4] == 'f' && h[5] == 't' && h[6] == 'y' && h[7] == 'p' || h[0] == 'R' && h[1] == 'I' && h[2] == 'F' && h[3] == 'F';
     }
 
     void Pump()
@@ -111,7 +126,7 @@ public sealed class VoiceService
             if (id is null) { lock (gate) { pumping = false; } return; }
             Set(id, "working", null, null, null);
             var file = Path.Combine(dir, id + ".audio");
-            try { var t = await engine.TranscribeAsync(file, lang!, CancellationToken.None); Set(id, "done", t.English, t.Original, null); }
+            try { using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(10)); var t = await engine.TranscribeAsync(file, lang!, limit.Token); Set(id, "done", t.English, t.Original, null); }
             catch (Exception e) { Set(id, "failed", null, null, e is ClaimRefused ? e.Message : "The voice engine could not read this recording."); }
             finally { try { File.Delete(file); } catch (IOException) { } }
         }
