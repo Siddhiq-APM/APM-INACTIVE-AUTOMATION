@@ -40,7 +40,7 @@ static class ParityTests
         T.True(bad1, "a sub-category of another category is refused");
         var bad2 = false; try { svc.AddEntry(a, f.Id, new(null, null, null, null, null, null, null, null, "Letter to Person issued"), now); } catch (ClaimRefused) { bad2 = true; }
         T.True(bad2, "a solution of another category is refused");
-        T.True(FollowupLists.Subs.Keys.OrderBy(k => k).SequenceEqual(Categories.All.Select(k => k.Code).OrderBy(k => k)), "lists exist for every category");
+        T.True(FollowupLists.Subs.Keys.OrderBy(k => k).SequenceEqual(Categories.All.Select(k => k.Code).Concat(["C", "Z"]).OrderBy(k => k)), "lists exist for every category, and for C and Z");
 
         // ---- team: date window, category filter, daily summary, made live by person and category ----
         var team = new TeamService(db, assign, svc, new EscalationService(db, alerts, svc), users);

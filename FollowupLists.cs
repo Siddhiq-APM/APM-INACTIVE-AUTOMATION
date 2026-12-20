@@ -14,6 +14,9 @@ public static class FollowupLists
         ["B4"] = ["B4.a No packets on APM Connect – device never connected", "B4.b SIM inactive / not activated / expired", "B4.c Device not installed / removed from vehicle", "B4.d Backend listener / TCP connection issue", "B4.e Dealer device not installed"],
         ["B5"] = ["B5.a Stopped after OTA / configuration command", "B5.b No CSQ / GPS evidence – forensic pending", "B5.c Device hang – reset needed", "B5.d Firmware update issue"],
         ["B6"] = ["B6.a Vehicle not in use / parked long term", "B6.b Vehicle sold – new owner not traceable", "B6.c Device removed from vehicle", "B6.d Customer not reachable – letter needed", "B6.e Vehicle under long service / accident"],
+        // Issue main categories from the call (workbook v5, "Issue Category & Subcat Master"): not worked out by the app, chosen by the person
+        ["C"] = ["C.1 Vehicle under service", "C.2 Vehicle sold", "C.3 Vehicle in trip", "C.4 Vehicle not in use", "C.5 Customer angry / refusing calls", "C.6 Wrong number", "C.7 Call back requested", "C.8 Call not answering", "C.9 Already live", "C.10 Device will check and update later", "C.11 Customer login ID not issued"],
+        ["Z"] = ["Z.1 Not yet diagnosed", "Z.2 Waiting for raw data / logs", "Z.3 Waiting for customer response"],
     };
 
     /// <summary>What kind of action the category needs, and the rule that puts a device in it.</summary>
@@ -41,5 +44,7 @@ public static class FollowupLists
         ["B4"] = ["Software team log check requested", "SIM status checked / activated", "SMS diagnostic command sent", "Customer / dealer asked about installation", "Monitoring – device online transition", "FOTA update after device online", "No action yet"],
         ["B5"] = ["Forensic review of last logs & raw data", "SMS reset command sent", "FOTA firmware update pushed", "Customer / dealer informed", "Escalated to Technical Solutions Head", "No action yet"],
         ["B6"] = ["No data > 15 days confirmed (server & DIMS)", "Customer / dealer contacted", "Vehicle & device condition recorded", "Letter to Person issued", "Device removal confirmed", "No action yet"],
+        ["C"] = ["Customer called", "Call back scheduled", "SMS sent to customer", "Dealer informed", "Alternate number collected", "Vehicle status updated", "Closed – vehicle sold", "Closed – already live", "TN portal login ID requested", "No action yet"],
+        ["Z"] = ["Raw data requested", "Logs requested from software team", "Customer call pending", "Assigned for diagnosis", "No action yet"],
     };
 }

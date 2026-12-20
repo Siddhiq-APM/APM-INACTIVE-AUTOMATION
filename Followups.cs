@@ -248,8 +248,13 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     {
         var f = Mine(by, followupId, now);
         Validate(entry, now);
-        if (entry.SubCategory is { Length: > 0 } sc && !(FollowupLists.Subs.TryGetValue(f.Category, out var subs) && subs.Contains(sc))) throw new ClaimRefused("That sub-category does not belong to " + f.Category + ".");
-        if (entry.Solution is { Length: > 0 } so && !(FollowupLists.Solutions.TryGetValue(f.Category, out var sols) && sols.Contains(so))) throw new ClaimRefused("That solution does not belong to " + f.Category + ".");
+        // the device's own category list, or the call lists C (customer / vehicle) and Z (not diagnosed yet)
+        static bool In(IReadOnlyDictionary<string, string[]> d, string cat, string v) => new[] { cat, "C", "Z" }.Any(k => d.TryGetValue(k, out var l) && l.Contains(v));
+        if (entry.SubCategory is { Length: > 0 } sc && !In(FollowupLists.Subs, f.Category, sc)) throw new ClaimRefused("That sub-category does not belong to " + f.Category + ".");
+        if (entry.Solution is { Length: > 0 } so && !In(FollowupLists.Solutions, f.Category, so)) throw new ClaimRefused("That solution does not belong to " + f.Category + ".");
+        var (mo, ms) = FollowupMap.FromSub(entry.SubCategory); // what the sub-category already says about the call; the person's own choice always wins
+        if (string.IsNullOrEmpty(entry.CallOutcome) && mo is not null || string.IsNullOrEmpty(entry.CustomerSaid) && ms is not null)
+            entry = entry with { CallOutcome = string.IsNullOrEmpty(entry.CallOutcome) ? mo : entry.CallOutcome, CustomerSaid = string.IsNullOrEmpty(entry.CustomerSaid) ? ms : entry.CustomerSaid };
         var id = Insert(f, by.UserId, entry, now);
         var said = string.Join(' ', new[] { entry.CallOutcome, entry.CustomerSaid, entry.DeviceStatus, entry.PendingStatus, entry.FinalStatus }.Where(x => !string.IsNullOrEmpty(x)));
         audit.Write(by.UserId, "followup.entry", f.Imei, ((said + " " + entry.Remarks).Trim() is { Length: > 300 } t ? t[..300] : (said + " " + entry.Remarks).Trim()) + (entry.NextFollowup is { } d ? $" (next {d:yyyy-MM-dd})" : ""), now);

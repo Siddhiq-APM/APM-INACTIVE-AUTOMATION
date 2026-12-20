@@ -308,7 +308,7 @@ def scenario(data_dir, restart):
     check("lead reads team performance", "madeLive" in pf and isinstance(pf["daily"], list), pf)
     check("lead gets the meeting text", "Follow-up report" in call("/api/followup/meeting")[1]["text"])
     cd = call("/api/followup/codes")[1]
-    check("codes carry sub-categories and solutions for every category", len(cd["subCategories"]) == 9 and len(cd["solutions"]) == 9)
+    check("codes carry sub-categories and solutions for every category", len(cd["subCategories"]) == 11 and len(cd["solutions"]) == 11)
     check("codes carry what to do per category", len(cd["actions"]) == 9)
     SESSION["cookie"] = sup3
     check("support sees one row on the team page", len(call("/api/followup/team")[1]["rows"]) == 1)
