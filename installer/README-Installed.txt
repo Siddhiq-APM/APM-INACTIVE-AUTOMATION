@@ -135,3 +135,6 @@ NEW IN VERSION 2.11.0
 
 NEW IN VERSION 2.12.0
   Customer and call categories C (C.1 to C.11) and Z (Z.1 to Z.3) can be chosen as the sub-category of any device; the call outcome and what the customer said are filled in from it when left blank. Notes have an Action (call, SMS commands, FOTA, escalate, field service, letter) and, for B6 devices, a letter status and date. A team lead or admin can confirm the category of a device. My work shows the last note, a Never called flag and a filter (never called, call-back due, older firmware, low main power).
+
+NEW IN VERSION 2.13.0
+  Send command: a team lead or admin keeps a list of commands in Settings > Commands (one word, no spaces; firmware commands use {file}, chosen by device type: IMEI starting 8618500 is Neoway, others Quicktel). Support, lead and admin send a command to one device from the follow-up page, or to a list of IMEIs (pasted, uploaded or ticked) from Send command, one device at a time. The device must be online on APM Connect. Every command ships switched off until a lead has tried it on one device. The command text, the APM login and the FTP login are never shown, logged or audited; only the label is.

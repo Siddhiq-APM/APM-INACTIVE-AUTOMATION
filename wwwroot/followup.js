@@ -139,7 +139,7 @@
   const dl = rows => '<dl>' + rows.filter(r => r[1]).map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + (r[2] ? r[1] : esc(r[1])) + '</dd>').join('') + '</dl>';
   // ---------- Commands list (Settings > Commands) ----------
   document.addEventListener('submit', async e => {
-    if (e.target.id !== 'cmd-form') return;
+    if (e.target.getAttribute('id') !== 'cmd-form') return;
     e.preventDefault(); const f = e.target;
     try {
       await api('/api/followup/commands', { id: +f.id.value, label: f.label.value, text: f.text.value, who: +f.who.value, takesFile: f.takesFile.checked, active: f.active.checked });
