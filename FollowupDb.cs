@@ -97,6 +97,13 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
           ('Get server detail', 'GETSERVERDETAIL', 0, 0, 0), ('Get location', 'GETLOCATION', 0, 0, 0), ('Get operator', 'GETOPERATOR', 0, 0, 0),
           ('Set firmware (FOTA)', 'SETFOTA{fota},{file}', 1, 1, 0);
         """,
+        """
+        CREATE TABLE voice_notes(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, imei TEXT NOT NULL, lang TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL,
+            chunks INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, text_en TEXT, text_orig TEXT, error TEXT);
+        ALTER TABLE followup_entries ADD COLUMN voice_en TEXT;
+        ALTER TABLE followup_entries ADD COLUMN voice_orig TEXT;
+        ALTER TABLE followup_entries ADD COLUMN voice_lang TEXT;
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

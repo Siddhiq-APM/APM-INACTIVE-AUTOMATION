@@ -41,6 +41,7 @@ FollowupDeviceTests.Run();
 FollowupMapTests.Run();
 CommandTests.Run();
 CommandSendTests.Run();
+VoiceTests.Run();
 IssueLogTests.Run();
 UsageTests.Run();
 TabRepairTests.Run();
