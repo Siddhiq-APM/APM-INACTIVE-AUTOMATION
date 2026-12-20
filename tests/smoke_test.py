@@ -31,9 +31,17 @@ TN_TABLE = ROOT / "tests" / ".artifacts" / "fake_tn.json"  # fake_tn.py reads th
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
+APM_COMMANDS = []
+
+
 class FakeApm(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.path == "/cmd":  # SendDeviceCommand: record the request, answer like APM
+            APM_COMMANDS.append(body)
+            data = json.dumps({"success": True, "message": "queued"}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+            return
         # The 17 Dec layout: one entry per asked IMEI.
         asked = body.get("imeis") or [body.get("imei")]
         APM_BATCHES.append(len(asked))
@@ -162,7 +170,7 @@ def launch(data_dir, log):
     env.update({
         "ASPNETCORE_ENVIRONMENT": "Testing", "APM_IA_TEST_PORT": "5198",
         "Monitor__DataDirectory": str(data_dir), "Monitor__TnWorkerScript": "tests/fake_tn.py",
-        "APM_IA_TEST_ADMIN_PASSWORD": ADMIN_PASSWORD, "Monitor__RequireChromeWorkers": "false", "Monitor__ApmApiUrl": "http://127.0.0.1:5199/apm",
+        "APM_IA_TEST_ADMIN_PASSWORD": ADMIN_PASSWORD, "Monitor__RequireChromeWorkers": "false", "Monitor__ApmApiUrl": "http://127.0.0.1:5199/apm", "Monitor__CommandApiUrl": "http://127.0.0.1:5199/cmd",
     })
     server = subprocess.Popen(["dotnet", str(ROOT / "bin" / "Release" / "net10.0" / "ApmIa.dll")],
                               cwd=ROOT, env=env, stdout=log, stderr=log)
@@ -269,6 +277,31 @@ def scenario(data_dir, restart):
     SESSION["cookie"] = sup3
     check("another support user cannot read its data or raw packets (403)", call(f"/api/followup/device/{dev}")[0] == 403 and call(f"/api/followup/device/{dev}/raw")[0] == 403)
     SESSION["cookie"] = sup2
+    # ---- commands: the list, one send, a bulk of two ----
+    SESSION["cookie"] = lead
+    code, made = call("/api/followup/commands", {"label": "Smoke read", "text": "SMOKEREAD", "who": 0, "takesFile": False, "active": True}, "POST")
+    check("a lead saves a command", code == 200 and made["id"] > 0, (code, made))
+    code, bad = call("/api/followup/commands", {"label": "Spaced", "text": "SMOKE READ", "who": 0, "takesFile": False, "active": True}, "POST")
+    check("a command with a space is refused (400)", code == 400 and "spaces" in bad["error"], (code, bad))
+    SESSION["cookie"] = sup3
+    code, sl = call("/api/followup/commands")
+    check("support sees the label but never the command text", code == 200 and any(c["label"] == "Smoke read" for c in sl) and "SMOKEREAD" not in json.dumps(sl), (code, sl))
+    check("support cannot read the full list or save one (403)", call("/api/followup/commands/all")[0] == 403 and call("/api/followup/commands", {"label": "x", "text": "X"}, "POST")[0] == 403)
+    check("support cannot send to a device it does not hold", call("/api/followup/command/send", {"imei": b, "commandId": made["id"]}, "POST")[0] == 400)
+    SESSION["cookie"] = lead
+    code, one = call("/api/followup/command/send", {"imei": b, "commandId": made["id"]}, "POST")
+    sent_one = APM_COMMANDS[-1] if APM_COMMANDS else {}
+    check("a lead sends one command", code == 200 and one["sent"] is True and sent_one.get("command") == "SMOKEREAD" and sent_one.get("imei") == b, (code, one, sent_one))
+    check("the APM login went to APM, not to the browser", sent_one.get("username") == "smoke" and sent_one.get("password") == "not-real" and "not-real" not in json.dumps(one), one)
+    code, pv = call("/api/followup/command/preview", {"commandId": made["id"], "text": f"{IMEIS[0]}\n{b}\n12345"}, "POST")
+    check("preview names who will get it and what was not an IMEI", code == 200 and [r["willSend"] for r in pv["rows"]] == [True, False] and pv["bad"] == ["12345"], (code, pv))
+    code, bat = call("/api/followup/command/batch", {"commandId": made["id"], "text": f"{IMEIS[0]}", "confirmCount": 2}, "POST")
+    check("a wrong confirm number is refused (400)", code == 400, (code, bat))
+    code, bat = call("/api/followup/command/batch", {"commandId": made["id"], "imeis": [IMEIS[0]], "confirmCount": 1}, "POST")
+    check("a batch starts", code == 200 and bat["id"] > 0, (code, bat))
+    wait_for("the batch finishes", lambda: call(f"/api/followup/command/batch/{bat['id']}")[1]["state"] == "done", 30)
+    check("the batch sent to the device once", [c["imei"] for c in APM_COMMANDS].count(IMEIS[0]) == 1, APM_COMMANDS)
+    SESSION["cookie"] = sup2
     check("follow-up shows A2 steps at 0 percent", view["open"]["category"] == "A2" and view["percent"] == 0 and len(view["steps"]) >= 3, view)
     code, refused = call(f"/api/followup/{view['open']['id']}/close", {"finalStatus": "Solved \u2013 Device Live"}, "POST")
     check("closing as live without a fresh check is refused (400)", code == 400, (code, refused))
@@ -281,7 +314,10 @@ def scenario(data_dir, restart):
     view = call(f"/api/followup/{dev}")[1]
     check("percent moves after a tick", view["percent"] > 0, view["percent"])
     code, _ = call(f"/api/followup/{view['open']['id']}/entry", {"callOutcome": "C1", "customerSaid": "V3", "remarks": "spoke to dealer"}, "POST")
-    check("save a note", code == 200 and len(call(f"/api/followup/{dev}")[1]["entries"]) == 1, code)
+    ents = call(f"/api/followup/{dev}")[1]["entries"]
+    cmd_notes = [e for e in ents if (e["remarks"] or "").startswith("Command sent: Smoke read to ")]
+    check("save a note", code == 200 and len(ents) - len(cmd_notes) == 1, (code, len(ents)))
+    check("a command sent to a device with an open follow-up is noted there", bool(cmd_notes) == (dev in (b, IMEIS[0])) and all("SMOKEREAD" not in e["remarks"] for e in cmd_notes), cmd_notes)
     check("an invalid code is refused (400)", call(f"/api/followup/{view['open']['id']}/entry", {"callOutcome": "C9"}, "POST")[0] == 400)
     code, closed = call(f"/api/followup/{view['open']['id']}/close", {"finalStatus": "Solved \u2013 Device Live"}, "POST")
     check("close as live after the fresh check", code == 200, (code, closed))

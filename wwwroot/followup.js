@@ -80,7 +80,7 @@
     const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
     const people = await api('/api/followup/people'), causes = (await api('/api/followup/escalations')).causes;
     const act = activityCard(await api('/api/followup/history/' + encodeURIComponent(imei)));
-    const who = (await contactCard(imei)) + (await deviceCard(imei));
+    const who = (await contactCard(imei)) + (await deviceCard(imei)) + (await commandBlock(imei));
     current = { imei, v };
     const o = v.open;
     const head = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + '</p></div>' +
@@ -469,6 +469,75 @@
   }
   document.addEventListener('change', e => { const t = e.target; if (t.dataset && t.dataset.rq !== undefined) { rq[t.dataset.rq] = t.value; renderFuReport(); } });
   window.renderFuReport = renderFuReport;
+
+  // ---------- Send command (single device block and the bulk page) ----------
+  const SENDNOTE = 'The device must be online on APM Connect, or the command is not sent.';
+  async function commandBlock(imei) {
+    let list; try { list = await api('/api/followup/commands'); } catch (x) { return ''; }
+    return '<div class="card"><div class="card-head"><h2>Send command</h2></div><div class="card-body">' + (list.length
+      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + '</select></label> <button class="button" type="submit">Send</button> <span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-out" class="sub"></p>'
+      : '<p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p>') + '</div></div>';
+  }
+  document.addEventListener('submit', async e => {
+    if (e.target.id !== 'cmd-one') return;
+    e.preventDefault(); const f = e.target, out = $('cmd-one-out'), label = f.cmd.options[f.cmd.selectedIndex].text;
+    if (!confirm('Send "' + label + '" to ' + f.dataset.imei + '?\n\nThe device must be online on APM Connect.')) return;
+    f.querySelector('button').disabled = true; out.textContent = 'Sending…';
+    try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: +f.cmd.value }); out.textContent = (r.sent ? 'Sent. ' : 'APM did not accept it. ') + (r.message || ''); }
+    catch (x) { out.textContent = x.message; } finally { f.querySelector('button').disabled = false; }
+  });
+
+  let cmdBatch = null, cmdTimer = 0;
+  async function renderSendCommand() {
+    const box = startBox(); let list = [];
+    try { list = await api('/api/followup/commands'); } catch (x) { box.innerHTML = '<p>' + esc(x.message) + '</p>'; return; }
+    const mine = await api('/api/followup/mine');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Send command</h1><p class="sub">' + SENDNOTE + ' Devices are sent one at a time.</p></div></div>' + (!list.length ? '<div class="card"><div class="card-body"><p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p></div></div>' :
+      '<div class="card"><div class="card-body"><form id="cmd-bulk" class="grid-form"><label>Command <select name="cmd">' + list.map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + '</select></label>' +
+      '<label class="wide">IMEIs <textarea name="text" rows="5" placeholder="Paste IMEIs, one per line or separated by commas"></textarea></label>' +
+      '<label>Or upload a .txt / .csv <input type="file" name="file" accept=".txt,.csv"></label>' +
+      (mine.length ? '<fieldset class="wide"><legend>Or tick devices from My work</legend>' + mine.map(m => '<label class="check"><input type="checkbox" name="pick" value="' + esc(m.imei) + '"> ' + esc(m.imei) + '</label>').join(' ') + '</fieldset>' : '') +
+      '<button class="button" type="submit">Check the list</button></form></div></div><div id="cmd-preview"></div><div id="cmd-progress"></div>');
+    const f = $('cmd-bulk'); if (!f) return;
+    f.file.addEventListener('change', async () => { const t = await f.file.files[0]?.text(); if (t) f.text.value = (f.text.value ? f.text.value + '\n' : '') + t; });
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const picks = [...f.querySelectorAll('input[name=pick]:checked')].map(x => x.value);
+      const text = (f.text.value + '\n' + picks.join('\n')).trim();
+      if (!text) { toast('Paste, upload or tick some IMEIs first.', true); return; }
+      try {
+        const body = { commandId: +f.cmd.value, text };
+        const p = await api('/api/followup/command/preview', body);
+        const will = p.rows.filter(r => r.willSend).length;
+        $('cmd-preview').innerHTML = '<div class="card"><div class="card-head"><h2>Check: ' + will + ' of ' + p.rows.length + ' will be sent</h2></div><div class="card-body">' + (p.bad.length ? '<p class="sub">Not an IMEI, left out: ' + esc(p.bad.join(', ')) + '</p>' : '') +
+          '<div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Result</th></tr></thead><tbody>' + p.rows.map(r => '<tr><td>' + imeiCell(r.imei) + '</td><td>' + (r.willSend ? '<span class="hpill ok">Will send</span>' : '<span class="hpill warn">' + esc(r.reason) + '</span>') + '</td></tr>').join('') + '</tbody></table></div>' +
+          (will ? '<form id="cmd-go" class="inline-form"><label>Type <b>SEND ' + will + '</b> to start <input name="confirm" autocomplete="off" required></label> <button class="button" type="submit">Start</button></form>' : '') + '</div></div>';
+        const go = $('cmd-go');
+        if (go) go.addEventListener('submit', async ev => {
+          ev.preventDefault();
+          if (go.confirm.value.trim() !== 'SEND ' + will) { toast('Type exactly SEND ' + will + '.', true); return; }
+          try { cmdBatch = await api('/api/followup/command/batch', { ...body, confirmCount: will }); go.querySelector('button').disabled = true; trackBatch(); } catch (x) { toast(x.message, true); }
+        });
+      } catch (x) { toast(x.message, true); }
+    });
+  }
+  function drawBatch() {
+    const b = cmdBatch, box = $('cmd-progress'); if (!b || !box) return;
+    box.innerHTML = '<div class="card"><div class="card-head"><h2>Progress: ' + esc(b.state) + ' · ' + b.sent + ' sent · ' + b.skipped + ' not sent</h2>' + (b.state === 'running' ? '<button class="button danger" data-cmd-stop="' + b.id + '">Stop</button>' : '') + '</div><div class="card-body"><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>State</th><th>Message</th></tr></thead><tbody>' +
+      b.rows.map(r => '<tr><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.state) + '</td><td>' + esc(r.message || '') + '</td></tr>').join('') + '</tbody></table></div></div></div>';
+  }
+  function trackBatch() {
+    clearInterval(cmdTimer); drawBatch();
+    cmdTimer = setInterval(async () => {
+      if (!$('cmd-progress')) { clearInterval(cmdTimer); return; }
+      try { cmdBatch = await api('/api/followup/command/batch/' + cmdBatch.id); drawBatch(); if (cmdBatch.state !== 'running') clearInterval(cmdTimer); } catch { clearInterval(cmdTimer); }
+    }, 2000);
+  }
+  document.addEventListener('click', async e => {
+    const s = e.target.closest('[data-cmd-stop]'); if (!s) return;
+    try { cmdBatch = await api('/api/followup/command/batch/' + s.dataset.cmdStop + '/stop', {}); drawBatch(); } catch (x) { toast(x.message, true); }
+  });
+  window.renderSendCommand = renderSendCommand;
   window.renderTeam = renderTeam;
   window.renderMyWork = renderMyWork;
   window.renderFollowup = () => renderFollowup();

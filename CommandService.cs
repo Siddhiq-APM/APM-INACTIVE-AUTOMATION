@@ -15,10 +15,8 @@ public sealed record BatchState(int Id, string State, int Total, int Sent, int S
 public interface IApmCommandApi { Task<CommandReply> SendAsync(string imei, string command, CancellationToken ct); }
 
 /// <summary>Posts one command to APM Connect. The APM login is read from the vault here and nowhere else; nothing from the request is ever returned.</summary>
-public sealed class ApmCommandApi(HttpClient http, CredentialVault vault) : IApmCommandApi
+public sealed class ApmCommandApi(HttpClient http, CredentialVault vault, Microsoft.Extensions.Options.IOptions<MonitorOptions> options) : IApmCommandApi
 {
-    public const string Url = "https://apmconnect.app/api/AdminAPI/SendDeviceCommand";
-
     public async Task<CommandReply> SendAsync(string imei, string command, CancellationToken ct)
     {
         try
@@ -27,7 +25,7 @@ public sealed class ApmCommandApi(HttpClient http, CredentialVault vault) : IApm
             if (!creds.TryGetValue("apmconnect", out var c) || string.IsNullOrEmpty(c.Username) || string.IsNullOrEmpty(c.Password))
                 return new(false, 0, "APM credentials not saved.");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(15));
-            using var req = new HttpRequestMessage(HttpMethod.Post, Url) { Content = new StringContent(JsonSerializer.Serialize(new { username = c.Username, password = c.Password, imei, command }), Encoding.UTF8, new MediaTypeHeaderValue("application/json")) };
+            using var req = new HttpRequestMessage(HttpMethod.Post, options.Value.CommandApiUrl) { Content = new StringContent(JsonSerializer.Serialize(new { username = c.Username, password = c.Password, imei, command }), Encoding.UTF8, new MediaTypeHeaderValue("application/json")) };
             using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             var buf = new byte[16384]; var n = await (await resp.Content.ReadAsStreamAsync(timeout.Token)).ReadAsync(buf, timeout.Token);
             var body = Encoding.UTF8.GetString(buf, 0, n); var status = (int)resp.StatusCode;
