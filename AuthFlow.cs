@@ -13,9 +13,9 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
     const string WrongLogin = "Wrong user name or password.";
 
     public static bool PasswordOk(string username, string? password) =>
-        password is { Length: >= 12 } && !password.Equals(username.Trim(), StringComparison.OrdinalIgnoreCase);
+        password is { Length: >= 6 } && !password.Equals(username.Trim(), StringComparison.OrdinalIgnoreCase);
     static Outcome Bad(string message, int status = 400) => new(status, new { error = message });
-    const string PolicyText = "Use at least 12 characters, and not the user name.";
+    const string PolicyText = "Use at least 6 characters, and not the user name.";
 
     public Outcome State() => new(200, new { setupNeeded = !users.AnyAdmin() });
 

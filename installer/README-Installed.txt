@@ -7,7 +7,7 @@ shown once; the person must choose their own password at their first sign-in. Ro
   Support    sees the live monitor, devices, events and logs (view only).
   Team lead  everything Support sees, plus report downloads.
   Admin      everything, including settings, credentials, users and the remote viewer.
-Passwords need at least 12 characters. Five wrong attempts lock an account for 15 minutes. Sessions end after 8 hours
+Passwords need at least 6 characters. Five wrong attempts lock an account for 15 minutes. Sessions end after 8 hours
 without use. There are no default accounts or passwords. If no one can sign in, the follow-up database is damaged or
 locked: monitoring is not affected, and the newest copy is in the "data\backups" folder (one copy a day, 14 kept).
 Remote sign-in works only through a relay with a certificate (a wss:// address); see the relay notes.
@@ -120,3 +120,6 @@ NEW IN VERSION 2.8.0
 
 NEW IN VERSION 2.9.0
   Remote viewer over HTTPS with no domain: Settings > Remote viewer has a new "Relay certificate fingerprint" box. A relay that makes its own certificate (new relay build, see relay\README.md) is trusted only if its fingerprint matches the one saved here, so sign-in and the Customer and dealer card can go through the relay without a domain or an outside certificate. Staff install the relay's certificate file once. Leave the box empty for a relay with a normal certificate.
+
+NEW IN VERSION 2.9.1
+  Passwords now need at least 6 characters (was 12), and still not the user name. Passwords already set keep working.

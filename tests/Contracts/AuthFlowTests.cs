@@ -26,6 +26,7 @@ static class AuthFlowTests
         // state and first-admin setup
         T.True(Prop<bool>(flow.State().Body, "setupNeeded"), "setup is needed on an empty database");
         T.Equal(400, flow.Setup("root", "Root", "short", false, T0).Status, "setup_password_policy: too short");
+        T.True(AuthFlow.PasswordOk("root", "abcdef") && !AuthFlow.PasswordOk("root", "abcde") && !AuthFlow.PasswordOk("abcdef", "ABCDEF"), "the minimum is 6 characters, and never the user name");
         T.Equal(400, flow.Setup("rootrootroot", "Root", "rootrootroot", false, T0).Status, "setup_password_policy: same as the user name");
         T.Equal(403, flow.Setup("root", "Root", Good, remote: true, T0).Status, "setup_refused_when_remote");
         var first = flow.Setup("root", "Root", Good, false, T0);

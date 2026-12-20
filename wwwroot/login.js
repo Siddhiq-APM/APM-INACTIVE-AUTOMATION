@@ -35,7 +35,7 @@
       r.data.mustChange ? changeForm(v.password) : enter();
     });
 
-  const setupForm = () => form('Create the first admin', 'No accounts exist yet. This account manages everyone else. Use a password of at least 12 characters.',
+  const setupForm = () => form('Create the first admin', 'No accounts exist yet. This account manages everyone else. Use a password of at least 6 characters.',
     [field('User name', 'username', 'text', 'username'), field('Your name', 'displayName', 'text', 'name'), field('Password', 'password', 'password', 'new-password'), field('Repeat password', 'again', 'password', 'new-password')], 'Create admin',
     async (v, fail) => {
       if (v.password !== v.again) return fail('The two passwords are not the same.');
@@ -43,7 +43,7 @@
       r.ok ? enter() : fail(r.data.error || 'Could not create the admin.');
     });
 
-  const changeForm = (current) => form('Choose a new password', 'You are using a one-time password. Pick your own: at least 12 characters, not your user name.',
+  const changeForm = (current) => form('Choose a new password', 'You are using a one-time password. Pick your own: at least 6 characters, not your user name.',
     [...(current ? [] : [field('Current password', 'current', 'password', 'current-password')]), field('New password', 'next', 'password', 'new-password'), field('Repeat new password', 'again', 'password', 'new-password')], 'Save password',
     async (v, fail) => {
       if (v.next !== v.again) return fail('The two passwords are not the same.');
