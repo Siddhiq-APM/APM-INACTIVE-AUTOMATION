@@ -88,8 +88,17 @@ public static partial class Api
         if (s.CatCsqBelow is < 1 or > 31) return "Category CSQ threshold must be 1-31.";
         if (s.CatSatsBelow is < 1 or > 40) return "Category satellite threshold must be 1-40.";
         if (s.CatMainVoltsBelow is < 1 or > 40) return "Category main power threshold must be 1-40 V.";
+        if (FotaFileError(s.FotaFileNeoway) is { } e1) return "Neoway firmware file: " + e1;
+        if (FotaFileError(s.FotaFileQuicktel) is { } e2) return "Quicktel firmware file: " + e2;
+        if (s.FotaHost.Length > 200 || s.FotaHost.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ',')) return "FOTA server address cannot contain spaces or commas.";
+        if (s.FotaPort is < 1 or > 65535) return "FOTA port must be 1-65535.";
         return null;
     }
+
+    /// <summary>A firmware file name for the device: empty (not set yet), or a plain name ending .bin.</summary>
+    public static string? FotaFileError(string name) =>
+        name.Length == 0 ? null : name.Length > 80 || !name.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) || name.Length == 4 || name.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch is '/' or '\\' or ',' or ':') || name.Contains("..")
+            ? "use a plain file name ending in .bin, with no spaces or folders." : null;
 
     // Findings for events recorded before findings existed, worked out once from their evidence file.
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Finding[]> OldFindings = new();
@@ -403,7 +412,7 @@ public static partial class Api
             (await vault.ReadAsync(ct)).ToDictionary(x => x.Key, x => x.Value.Username));
         app.MapPost("/api/credentials", async (CredentialRequest r, CredentialVault vault, WatchdogService watchdog, CancellationToken ct) =>
         {
-            if (r.PortalId is not ("tn-suraksha" or "apmconnect") ||
+            if (r.PortalId is not ("tn-suraksha" or "apmconnect" or "fota-ftp") ||
                 string.IsNullOrWhiteSpace(r.Username) || r.Username.Length > 200 ||
                 string.IsNullOrWhiteSpace(r.Password) || r.Password.Length > 500)
                 return Bad("Enter a username and password for a supported portal.");
@@ -411,7 +420,7 @@ public static partial class Api
             saved[r.PortalId] = new PortalCredential(r.Username.Trim(), r.Password);
             await vault.SaveAsync(saved, ct);
             if (r.PortalId == "apmconnect") monitor.ApmSessionError = null;
-            else watchdog.RestartLoginMonitor(); // the login monitor gets credentials only through its start environment
+            else if (r.PortalId == "tn-suraksha") watchdog.RestartLoginMonitor(); // the login monitor gets credentials only through its start environment
             return Results.Ok(new { saved = true, portalId = r.PortalId });
         });
 

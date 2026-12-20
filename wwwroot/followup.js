@@ -137,6 +137,27 @@
   // Who to call: everything APM and TN say about the owner and the dealer. Shown for the devices you hold (a lead or admin: any).
   const tel = v => { const n = String(v || '').replace(/[^\d+]/g, ''); return n.length >= 6 ? '<a href="tel:' + esc(n) + '">' + esc(v) + '</a>' : esc(v || ''); };
   const dl = rows => '<dl>' + rows.filter(r => r[1]).map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + (r[2] ? r[1] : esc(r[1])) + '</dd>').join('') + '</dl>';
+  // ---------- Commands list (Settings > Commands) ----------
+  document.addEventListener('submit', async e => {
+    if (e.target.id !== 'cmd-form') return;
+    e.preventDefault(); const f = e.target;
+    try {
+      await api('/api/followup/commands', { id: +f.id.value, label: f.label.value, text: f.text.value, who: +f.who.value, takesFile: f.takesFile.checked, active: f.active.checked });
+      toast('Command saved.'); window.renderSettings && window.renderSettings();
+    } catch (x) { toast(x.message, true); }
+  });
+  document.addEventListener('click', async e => {
+    const ed = e.target.closest('[data-cmd-edit]'), del = e.target.closest('[data-cmd-del]');
+    if (ed) { const f = $('cmd-form'); f.id.value = ed.dataset.cmdEdit; f.label.value = ed.dataset.label; f.text.value = ed.dataset.text; f.who.value = ed.dataset.who; f.takesFile.checked = ed.dataset.file === '1'; f.active.checked = ed.dataset.active === '1'; f.label.focus(); }
+    if (del && confirm('Delete the command "' + del.dataset.label + '"?')) {
+      try { await api('/api/followup/commands/' + del.dataset.cmdDel + '/delete', {}); toast('Command deleted.'); window.renderSettings && window.renderSettings(); } catch (x) { toast(x.message, true); }
+    }
+  });
+  document.addEventListener('change', async e => {
+    const on = e.target.closest('[data-cmd-on]'); if (!on) return;
+    try { await api('/api/followup/commands/' + on.dataset.cmdOn + '/active', { on: on.checked }); } catch (x) { on.checked = !on.checked; toast(x.message, true); }
+  });
+
   // ---------- Device data and raw packets ----------
   const num = (x, d) => (x === null || x === undefined) ? '–' : (typeof x === 'number' ? x.toFixed(d === undefined ? 0 : d) : x);
   const fwCell = d => d.firmware ? esc(d.firmware) + (d.firmwareOlder ? ' <span class="hpill bad" title="Standard for ' + esc(d.deviceType) + ' is ' + esc(d.firmwareStandard) + '">Older, FOTA required</span>' : '') : '–';

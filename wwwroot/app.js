@@ -506,8 +506,8 @@ async function renderSettings() {
   if (status?.remote) sTab = 'health'; // remote viewers only get the health log
   try {
     const remote = !!status?.remote;
-    const [s, cr, st, iss, rv] = await Promise.all([remote ? {} : api('/api/settings'), remote ? {} : api('/api/credentials'), remote ? { bytes: 0 } : api('/api/storage'),
-      sTab === 'health' ? api('/api/issues?limit=40') : [], sTab === 'remote' ? api('/api/relay') : {}]);
+    const [s, cr, st, iss, rv, cmds] = await Promise.all([remote ? {} : api('/api/settings'), remote ? {} : api('/api/credentials'), remote ? { bytes: 0 } : api('/api/storage'),
+      sTab === 'health' ? api('/api/issues?limit=40') : [], sTab === 'remote' ? api('/api/relay') : {}, sTab === 'commands' ? api('/api/followup/commands/all') : []]);
     settingsCache = s; credsCache = cr;
     const num = (id, label, v, min, max, help) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="number" step="any" min="' + min + '" max="' + max + '" value="' + v + '">' + (help ? '<small class="sub">' + help + '</small>' : '') + '</div>';
     const cred = (id, name) => '<div class="cred-row"><strong>' + name + '</strong><input id="u-' + id + '" autocomplete="off" placeholder="' + esc(cr[id] ? 'Saved: ' + mask(cr[id]) + ' (type to change)' : 'Username') + '" aria-label="' + name + ' username">' +
@@ -546,10 +546,22 @@ async function renderSettings() {
         '<p class="sub">With a fingerprint saved, this PC trusts the relay only if its certificate matches it exactly. Leave it empty for a relay with a normal certificate.</p>' +
         '<label class="check"><input id="rv-login" type="checkbox"' + (rv.remoteLogin ? ' checked' : '') + '> Allow sign-in through the relay <span class="sub">(only with a wss:// address; passwords never travel over plain ws://)</span></label>' +
         '<div class="actions"><button class="button" data-action="save-relay">Save and connect</button>' + (rv.keySet ? '<button class="button secondary" data-action="relay-off">Turn off</button>' : '') + '</div></div></div>',
+      commands: '<div class="card"><div class="card-head"><h2>Commands people may send</h2></div><div class="card-body"><p class="sub">Sent through APM Connect to a device that is online there. A command is one word: no spaces. Support sees only the label. Commands start switched off.</p>' +
+        '<div class="table-wrap"><table class="compact"><thead><tr><th>Label</th><th>Command</th><th>Who</th><th>Firmware</th><th>On</th><th></th></tr></thead><tbody>' +
+        cmds.map(c => '<tr><td>' + esc(c.label) + '</td><td><code>' + esc(c.text) + '</code></td><td>' + ['Support', 'Lead', 'Admin'][c.who] + '</td><td>' + (c.takesFile ? 'yes' : '') + '</td><td><input type="checkbox" data-cmd-on="' + c.id + '"' + (c.active ? ' checked' : '') + ' aria-label="Switch ' + esc(c.label) + '"></td>' +
+          '<td><button class="button secondary" data-cmd-edit="' + c.id + '" data-label="' + esc(c.label) + '" data-text="' + esc(c.text) + '" data-who="' + c.who + '" data-file="' + (c.takesFile ? 1 : 0) + '" data-active="' + (c.active ? 1 : 0) + '">Edit</button> <button class="button danger" data-cmd-del="' + c.id + '" data-label="' + esc(c.label) + '">Delete</button></td></tr>').join('') + '</tbody></table></div>' +
+        '<form id="cmd-form" class="grid-form"><input type="hidden" name="id" value="0"><label>Label <input name="label" maxlength="60" required></label><label>Command <input name="text" maxlength="160" required autocomplete="off" spellcheck="false"></label>' +
+        '<label>Who may send <select name="who"><option value="0">Support, Lead, Admin</option><option value="1">Lead, Admin</option><option value="2">Admin only</option></select></label>' +
+        '<label class="check"><input name="takesFile" type="checkbox"> Firmware command (put {file} where the file name goes)</label><label class="check"><input name="active" type="checkbox"> Switched on</label>' +
+        '<button class="button" type="submit">Save command</button> <button class="button secondary" type="reset" id="cmd-reset">New</button></form></div></div>' +
+        '<div class="card"><div class="card-head"><h2>Firmware files (FOTA)</h2></div><div class="card-body"><p class="sub">The file name used in a firmware command depends on the device type: Neoway IMEIs start 8618500, all others are Quicktel. The FTP login is saved here, encrypted, and never shown.</p>' +
+        '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div>' +
+        '<div class="field"><label for="f-host">FTP server address</label><input id="f-host" value="' + esc(s.fotaHost || '') + '"></div><div class="field"><label for="f-port">FTP port</label><input id="f-port" type="number" min="1" max="65535" value="' + (s.fotaPort || 21) + '"></div></div>' +
+        '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>',
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
     };
     $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (remote ? 'HEALTH' : 'SETTINGS') + '</div><h1>' + (remote ? 'Health log' : 'Settings &amp; connection') + '</h1></div><div class="seg">' +
-      (remote ? '' : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
+      (remote ? '' : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('commands', 'Commands') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
   } catch (x) { $('content').innerHTML = '<p>' + esc(x.message) + '</p>'; }
 }
 function tnListNote(t) {
@@ -619,6 +631,7 @@ document.addEventListener('click', async e => {
     else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
+    else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
     else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value, remoteLogin: $('rv-login').checked, certSha256: $('rv-pin').value.trim() }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
     else if (a === 'relay-off') { if (!confirm('Turn off the remote viewer? The remote page will show "offline".')) return; await api('/api/relay', { off: true }); toast('Remote viewer turned off.'); renderSettings(); }
     else if (a === 'save-cred') {

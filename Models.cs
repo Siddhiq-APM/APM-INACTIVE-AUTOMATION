@@ -26,7 +26,7 @@ public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffH
     int ApmIntervalSeconds = 300, int TnMinRecheckSeconds = 300, int ConfirmDelaySeconds = 120,
     int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true, int WorkerCount = 10,
     int CatOfflineDays = 10, double CatBatteryHours = 6, int CatFlapCount = 2, int CatCsqBelow = 12, int CatSatsBelow = 7, double CatMainVoltsBelow = 10,
-    bool UseTnList = false, string FirmwareNeoway = "1.6.3", string FirmwareQuicktel = "1.6.2", string FotaFileNeoway = "", string FotaFileQuicktel = "");
+    bool UseTnList = false, string FirmwareNeoway = "1.6.3", string FirmwareQuicktel = "1.6.2", string FotaFileNeoway = "", string FotaFileQuicktel = "", string FotaHost = "", int FotaPort = 21);
 /// <summary>Chrome TN workers: ports 9323.. one per slot. Arrays are sized for Max; only the first Count are used.</summary>
 public static class Workers
 {
