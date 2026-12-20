@@ -123,3 +123,6 @@ NEW IN VERSION 2.9.0
 
 NEW IN VERSION 2.9.1
   Passwords now need at least 6 characters (was 12), and still not the user name. Passwords already set keep working.
+
+NEW IN VERSION 2.9.2
+  New category A3 "Live on TN, APM not live": a device TN shows live while APM shows unknown, inactive or no data is no longer B4. It needs the standard SMS command to check that the device points to APM (IP and Port). B4 is now only for devices live on neither server, and never for a device that is live on APM or TN.

@@ -21,12 +21,12 @@ public static class Categories
 {
     public static readonly (string Code, string Title)[] All =
     [
-        ("A1", "APM live, TN not live"), ("A2", "Intermittent flapping"), ("B1", "Main power disconnected"),
+        ("A1", "APM live, TN not live"), ("A2", "Intermittent flapping"), ("A3", "Live on TN, APM not live"), ("B1", "Main power disconnected"),
         ("B2", "Internal battery not charging"), ("B3", "Weak signal / low GPS"), ("B4", "No data / logs on APM"),
         ("B5", "Sudden unexplained stoppage"), ("B6", "Long-term offline"),
     ];
     /// <summary>The one category a device is followed up under, by the handover order.</summary>
-    static readonly string[] MainOrder = ["A1", "A2", "B4", "B1", "B2", "B3", "B6", "B5"];
+    static readonly string[] MainOrder = ["A1", "A2", "A3", "B4", "B1", "B2", "B3", "B6", "B5"];
     public static string? MainCategory(IEnumerable<string> codes) { var set = codes.ToHashSet(); return MainOrder.FirstOrDefault(set.Contains); }
 
     public static string Title(string code) => All.FirstOrDefault(c => c.Code == code).Title ?? code;
@@ -40,6 +40,7 @@ public static class Categories
     public static string Rule(string code, MonitorSettings s) => code switch
     {
         "A1" => "APM live and TN not live (or TN does not list the IMEI)",
+        "A3" => "live on TN but APM shows no live data (unknown or inactive): check by SMS that the device points to APM",
         "A2" => $"went offline {s.CatFlapCount} or more times in the last 24 h",
         "B1" => $"main power below {V(s.CatMainVoltsBelow)} in a packet within 6 h of APM's last data (any packet once APM stopped)",
         "B2" => $"main power on but internal battery at or below {V(BatteryNotChargingVolts)} and not charging for {s.CatBatteryHours.ToString("0.##", CultureInfo.InvariantCulture)} h",
@@ -61,6 +62,9 @@ public static class Categories
         if (apmLive && tnOff) // an IMEI TN does not list is not live on TN either
             c["A1"] = $"APM live (last data {Ist(st.Apm.LastDataAt ?? now)}); " + (notOnTn ? "TN does not list this IMEI (not registered on TN)"
                 : $"TN last data {(st.Tn.LastDataAt is { } t ? Ist(t) : "never")}");
+        // TN has it live: not an inactive device. If APM is not seeing it, the device may not point at APM (IP/port): check by SMS.
+        if (tnLive && !apmLive && st.Apm.LastCheckedAt is not null)
+            c["A3"] = $"TN live (last data {(st.Tn.LastDataAt is { } tl ? Ist(tl) : "now")}); APM " + (st.Apm.LastDataAt is { } al ? $"last data {Ist(al)}" : "has no data for it") + ": send the SMS command to check the device points to APM";
         if (offlineEvents24h >= s.CatFlapCount)
             c["A2"] = $"Went offline {offlineEvents24h} times in the last 24 h";
 
@@ -79,7 +83,7 @@ public static class Categories
             if (weak.Count > 0) c["B3"] = string.Join(", ", weak) + $" in last packet ({Ist(i.At)})";
         }
         // B4: no packets to read. APM can still show a last-data time (sometimes a bare date) with no packets behind it.
-        if (st.Apm.LastCheckedAt is not null && (i is null || !hasPackets))
+        if (st.Apm.LastCheckedAt is not null && !apmLive && !tnLive && (i is null || !hasPackets)) // live on either server: not "no data" (APM live = A-side fine, TN live = A3)
             c["B4"] = st.Apm.LastDataAt is { } ld
                 ? now - ld < TimeSpan.FromDays(3) ? $"APM Connect shows last data {Ist(ld)} but its logs hold no readable position packet yet"
                     : $"APM Connect shows last data {Ist(ld)} but has no packets or logs for it"

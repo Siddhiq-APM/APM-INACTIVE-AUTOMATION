@@ -235,7 +235,7 @@ def scenario(data_dir, restart):
     wait_for("A/Tn/Active event", lambda: events(A, "Tn", "Active"))
     wait_for("A/Apm/Active event", lambda: events(A, "Apm", "Active"))
 
-    # follow-up end to end: a support user takes a B4 device, checks it now, works the checklist, writes a note and closes it live
+    # follow-up end to end: a support user takes a flapping (A2) device, checks it now, works the checklist, writes a note and closes it live
     admin_cookie = SESSION["cookie"]
 
     def new_user(name, role):
@@ -248,18 +248,18 @@ def scenario(data_dir, restart):
         return cookie
     sup2, sup3, lead = new_user("smoke-sup2", "Support"), new_user("smoke-sup3", "Support"), new_user("smoke-lead", "Lead")
     SESSION["cookie"] = sup2
-    wait_for("a B4 device is waiting in the pool", lambda: next((p for p in call("/api/followup/pool")[1] if p["code"] == "B4" and p["free"] >= 1), None), 240)
-    code, claim = call("/api/followup/claim", {"category": "B4", "count": 1}, "POST")
-    check("support takes one B4 device", code == 200 and claim["count"] == 1, (code, claim))
+    wait_for("a A2 device is waiting in the pool", lambda: next((p for p in call("/api/followup/pool")[1] if p["code"] == "A2" and p["free"] >= 1), None), 240)
+    code, claim = call("/api/followup/claim", {"category": "A2", "count": 1}, "POST")
+    check("support takes one A2 device", code == 200 and claim["count"] == 1, (code, claim))
     dev = claim["imeis"][0]
     code, opened = call(f"/api/followup/{dev}/open", {}, "POST")
-    check("support opens its follow-up", code == 200 and opened["category"] == "B4", (code, opened))
+    check("support opens its follow-up", code == 200 and opened["category"] == "A2", (code, opened))
     SESSION["cookie"] = sup3
     check("another support user cannot open it (403)", call(f"/api/followup/{dev}/open", {}, "POST")[0] == 403)
     check("nor check it (403)", call(f"/api/followup/{dev}/check", {}, "POST")[0] == 403)
     SESSION["cookie"] = sup2
     view = call(f"/api/followup/{dev}")[1]
-    check("follow-up shows B4 steps at 0 percent", view["open"]["category"] == "B4" and view["percent"] == 0 and len(view["steps"]) >= 3, view)
+    check("follow-up shows A2 steps at 0 percent", view["open"]["category"] == "A2" and view["percent"] == 0 and len(view["steps"]) >= 3, view)
     code, refused = call(f"/api/followup/{view['open']['id']}/close", {"finalStatus": "Solved \u2013 Device Live"}, "POST")
     check("closing as live without a fresh check is refused (400)", code == 400, (code, refused))
     check_id = call(f"/api/followup/{dev}/check", {}, "POST")[1]["checkId"]
@@ -288,7 +288,7 @@ def scenario(data_dir, restart):
     check("lead reads the team page", len(call("/api/followup/team")[1]["rows"]) >= 4)
     check("lead downloads the follow-up report", fetch_bytes("/api/followup/report.xlsx")[:2] == b"PK")
     ov = call("/api/followup/overview")[1]
-    check("lead reads the overview (8 categories, devices counted)", len(ov["categories"]) == 8 and ov["totalDevices"] >= 1, ov)
+    check("lead reads the overview (9 categories, devices counted)", len(ov["categories"]) == 9 and ov["totalDevices"] >= 1, ov)
     tk = call("/api/followup/tracker?size=5")[1]
     check("lead reads the tracker", tk["total"] >= 1 and len(tk["rows"]) <= 5 and "imei" in tk["rows"][0], tk)
     check("tracker filter by a category with no devices is empty", call("/api/followup/tracker?category=A2&status=watching")[1]["total"] == 0)
@@ -299,8 +299,8 @@ def scenario(data_dir, restart):
     check("lead reads team performance", "madeLive" in pf and isinstance(pf["daily"], list), pf)
     check("lead gets the meeting text", "Follow-up report" in call("/api/followup/meeting")[1]["text"])
     cd = call("/api/followup/codes")[1]
-    check("codes carry sub-categories and solutions for every category", len(cd["subCategories"]) == 8 and len(cd["solutions"]) == 8)
-    check("codes carry what to do per category", len(cd["actions"]) == 8)
+    check("codes carry sub-categories and solutions for every category", len(cd["subCategories"]) == 9 and len(cd["solutions"]) == 9)
+    check("codes carry what to do per category", len(cd["actions"]) == 9)
     SESSION["cookie"] = sup3
     check("support sees one row on the team page", len(call("/api/followup/team")[1]["rows"]) == 1)
     check("support cannot download the follow-up report (403)", call("/api/followup/report.xlsx")[0] == 403)
@@ -385,9 +385,9 @@ def main():
         check("support cannot change settings (403)", call("/api/settings", {}, "POST")[0] == 403)
         check("support cannot list users (403)", call("/api/users")[0] == 403)
         check("users are not managed through the relay (403 with the relay header)", call("/api/users", headers={"X-ApmIa-Remote": "1"})[0] == 403)
-        code, claim = call("/api/followup/claim", {"category": "B4", "count": 1}, "POST")
+        code, claim = call("/api/followup/claim", {"category": "A2", "count": 1}, "POST")
         check("support can claim (nothing categorised yet gives an empty batch)", code == 200 and claim["count"] == 0, (code, claim))
-        check("support cannot assign (403)", call("/api/followup/assign", {"assigneeId": 1, "category": "B4", "count": 1}, "POST")[0] == 403)
+        check("support cannot assign (403)", call("/api/followup/assign", {"assigneeId": 1, "category": "A2", "count": 1}, "POST")[0] == 403)
         check("support sees the pool", call("/api/followup/pool")[0] == 200)
         check("support reads own alerts", call("/api/followup/alerts")[0] == 200)
         check("support cannot open raw APM details (403)", call("/api/devices/" + IMEIS[0] + "/apm")[0] == 403)

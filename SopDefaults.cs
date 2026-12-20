@@ -14,6 +14,9 @@ static class SopDefaults
         T("A1", "A1.4", 4, "Check raw data against the AIS-140 protocol: valid NIC packet and GPS fixed."),
         T("A1", "A1.5", 5, "All checks OK but still not live on TN: escalate to the Technical Solutions Head.", true),
 
+        T("A3", "A3.1", 1, "Confirm the device is live on TN and has no live data on APM Connect."),
+        T("A3", "A3.2", 2, "Send the standard SMS command to check the device's IP and Port (done in APM DIMS).", true),
+        T("A3", "A3.3", 3, "If it does not point to APM, set the APM IP and Port by SMS, then monitor until APM shows data."),
         T("A2", "A2.1", 1, "Check the firmware version for known modem or socket stability bugs."),
         T("A2", "A2.2", 2, "Look at CSQ and internal battery just before each offline event."),
         T("A2", "A2.3", 3, "Read the raw packets around the disconnects and reconnects for resets, power drops or network rejections."),

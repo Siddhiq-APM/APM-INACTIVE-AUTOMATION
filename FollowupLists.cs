@@ -6,6 +6,7 @@ public static class FollowupLists
     public static readonly IReadOnlyDictionary<string, string[]> Subs = new Dictionary<string, string[]>
     {
         ["A1"] = ["A1.a Wrong 1st IP / Port – not TN server", "A1.b Old firmware – not TN compliant", "A1.c Invalid raw data / NIC packet format", "A1.d GPS not fixed – packets rejected by TN", "A1.e All parameters OK – TN server side issue", "A1.f Customer login ID not issued on TN portal"],
+        ["A3"] = ["A3.a Device not pointed to APM (IP / port wrong)", "A3.b APM IP / port set but no data – SIM / network", "A3.c Device sends only to TN server", "A3.d Unknown – SMS check pending"],
         ["A2"] = ["A2.a Modem / socket instability – firmware bug", "A2.b Low CSQ before disconnect", "A2.c Battery voltage drop before disconnect", "A2.d Unknown – raw data diagnosis pending"],
         ["B1"] = ["B1.a Main power 0V – wire disconnected / removed", "B1.b Fuse blown / loose wiring", "B1.c Connected to ignition line (power only with ignition)", "B1.d Main power low (<10V) – vehicle battery weak", "B1.e Vehicle battery removed – under service", "B1.f Power restored – device not powering ON (hardware)", "B1.g Power restored – Green LED (GSM) not blinking", "B1.h Only red LED – PCB board issue"],
         ["B2"] = ["B2.a Battery stuck 3.2–3.5V with main power ON", "B2.b Charging resistor / circuit fault", "B2.c Internal battery 0V / dead"],
@@ -19,6 +20,7 @@ public static class FollowupLists
     public static readonly IReadOnlyDictionary<string, (string Action, string Rule)> Actions = new Dictionary<string, (string, string)>
     {
         ["A1"] = ("Firmware command (FOTA) / escalate", "Reporting live on APM but not live on the TN server."),
+        ["A3"] = ("SMS commands", "Live on TN but not live on APM: check by SMS that the device points to APM."),
         ["A2"] = ("Escalate to the Technical Solutions Head", "Keeps dropping offline and coming back."),
         ["B1"] = ("Call customer or dealer", "Main power below 10V or 0V."),
         ["B2"] = ("Call customer or dealer", "Main power on but internal battery stuck at 3.2 to 3.5V."),
@@ -31,6 +33,7 @@ public static class FollowupLists
     public static readonly IReadOnlyDictionary<string, string[]> Solutions = new Dictionary<string, string[]>
     {
         ["A1"] = ["SMS – 1st IP / Port corrected to TN server", "FOTA firmware update pushed", "Raw data / NIC packet checked with protocol", "GPS fix checked in raw data", "Escalated to Technical Solutions Head", "TN portal login ID requested", "Monitoring after correction", "Device live on TN after fix", "No action yet"],
+        ["A3"] = ["SMS – status / IP and port checked", "SMS – APM IP / port set", "Device came live on APM", "Customer / dealer informed", "Escalated to Technical Solutions Head", "No action yet"],
         ["A2"] = ["Firmware version checked", "FOTA firmware update pushed", "Pre-offline CSQ & battery audit done", "Raw data diagnosed around disconnect / reconnect", "Escalated to Technical Solutions Head", "Monitoring – waiting for confirmation", "No action yet"],
         ["B1"] = ["Raw data & power-disconnect alert confirmed", "Customer informed – check wiring / fuse / ignition line", "Dealer informed", "Power reconnected by customer", "Fuse / wiring fixed", "Customer video – LED status checked", "Advised vehicle battery check / replacement", "Nearby technician visit arranged", "Device sent to APM for service (RMA)", "Device replaced", "No action yet"],
         ["B2"] = ["4-hour battery log checked", "Customer / dealer informed", "Device recalled to APM for service", "Internal battery replaced", "Charging resistor replaced", "Device replaced", "No action yet"],

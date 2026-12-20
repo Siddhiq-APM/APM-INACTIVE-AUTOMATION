@@ -51,7 +51,7 @@ static class MissingPacketTests
 
         // B4 wording: recent APM data without a readable packet is not "APM has no logs"
         var s = new MonitorSettings();
-        DeviceState Dev(DateTimeOffset? last) => DeviceState.New("861329084271502") with { Apm = ServerState.New() with { Confirmed = Status.Active, LastDataAt = last, LastCheckedAt = now } };
+        DeviceState Dev(DateTimeOffset? last) => DeviceState.New("861329084271502") with { Apm = ServerState.New() with { Confirmed = Status.Inactive, LastDataAt = last, LastCheckedAt = now } };
         var recent = Categories.Evaluate(Dev(now.AddHours(-1)), null, false, 0, s, now)["B4"];
         T.True(recent.Contains("no readable position packet"), "recent: " + recent);
         var old = Categories.Evaluate(Dev(now.AddDays(-9)), null, false, 0, s, now)["B4"];

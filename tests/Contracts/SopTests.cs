@@ -19,7 +19,7 @@ static class SopTests
         T.Equal(0, sop.Current(), "an empty database has no version");
         T.True(sop.EnsureSeed() == 1 && sop.Current() == 1, "the SOP's steps are seeded as version 1");
         T.Equal(0, sop.EnsureSeed() == 1 ? 0 : 1, "seeding twice changes nothing");
-        foreach (var (cat, n) in new[] { ("A1", 5), ("A2", 4), ("B1", 5), ("B2", 1), ("B3", 3), ("B4", 4), ("B5", 3), ("B6", 4) })
+        foreach (var (cat, n) in new[] { ("A1", 5), ("A2", 4), ("A3", 3), ("B1", 5), ("B2", 1), ("B3", 3), ("B4", 4), ("B5", 3), ("B6", 4) })
             T.Equal(n, sop.Steps(cat, 1).Count, "seeded steps for " + cat);
         T.True(sop.Steps("B1", 1).First(s => s.Code == "B1.5").Kind == "choice" && sop.Steps("B1", 1).First(s => s.Code == "B1.5").Choices!.Contains("Vehicle battery"), "B1.5 is a choice");
         T.True(sop.Steps("B1", 1).First(s => s.Code == "B1.3").Optional, "B1.3 is optional");

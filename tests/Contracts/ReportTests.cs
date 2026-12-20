@@ -213,7 +213,7 @@ static class ReportTests
         // Category summary: A1-B6.
         var cs = R(gc, "Category summary");
         T.Equal("Code,Category,Rule,Devices now,Started in period,Cleared in period,Median duration,Longest duration,IMEIs now", string.Join(",", cs.Header), "summary columns");
-        T.Equal("A1,A2,B1,B2,B3,B4,B5,B6", string.Join(",", cs.Data.Select(r => r[0])), "all categories");
+        T.Equal("A1,A2,A3,B1,B2,B3,B4,B5,B6", string.Join(",", cs.Data.Select(r => r[0])), "all categories");
         T.Equal("1", cs.Data.First(r => r[0] == "B1")[5], "B1 cleared once");
         T.Equal("27h 0m", cs.Data.First(r => r[0] == "B1")[7], "B1 longest = cleared period");
 
@@ -224,9 +224,9 @@ static class ReportTests
         T.Equal("10:00,1,0,0,0", string.Join(",", ebt.Data[10]), "TN offline at 10:00");
         var g3 = Reports.SummaryData(mixed, mixed, State(), new DateOnly(2026, 12, 10), new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 13), now: At(12, 20, 0));
         T.Equal("10 Dec,11 Dec,12 Dec", string.Join(",", R(g3, "_events_by_time").Data.Select(r => r[0])), "days");
-        T.Equal("Time,A1,A2,B1,B2,B3,B4,B5,B6", string.Join(",", R(gc, "_category_starts").Header), "starts columns");
-        T.Equal(1, R(gc, "_category_starts").Data.Sum(r => int.Parse(r[5])), "one B3 start");
-        T.Equal(8, R(g, "_categories_now").Data.Count, "categories now");
+        T.Equal("Time,A1,A2,A3,B1,B2,B3,B4,B5,B6", string.Join(",", R(gc, "_category_starts").Header), "starts columns");
+        T.Equal(1, R(gc, "_category_starts").Data.Sum(r => int.Parse(r[6])), "one B3 start");
+        T.Equal(9, R(g, "_categories_now").Data.Count, "categories now");
         T.Equal("No data,3", string.Join(",", R(g, "_top_reasons").Data[0]), "top reason");
 
         // Separate category report: only the category sheets, with a category overview.

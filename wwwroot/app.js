@@ -118,7 +118,7 @@ const CAUSE = {
 const CAUSE_ORDER = Object.keys(CAUSE);
 const PAGE = 15;
 let monTab = 'attention', attCause = 'all', attPage = 1, evPage = 1, catChanges = [];
-const CATS = [['A1', 'APM live, TN not live'], ['A2', 'Intermittent flapping'], ['B1', 'Main power disconnected'], ['B2', 'Internal battery not charging'],
+const CATS = [['A1', 'APM live, TN not live'], ['A2', 'Intermittent flapping'], ['A3', 'Live on TN, APM not live'], ['B1', 'Main power disconnected'], ['B2', 'Internal battery not charging'],
   ['B3', 'Weak signal / low GPS'], ['B4', 'No data / logs on APM'], ['B5', 'Sudden unexplained stoppage'], ['B6', 'Long-term offline']];
 const catTitle = c => (CATS.find(x => x[0] === c) || [c, c])[1];
 // One chip per current category; hover shows title, since and evidence.
