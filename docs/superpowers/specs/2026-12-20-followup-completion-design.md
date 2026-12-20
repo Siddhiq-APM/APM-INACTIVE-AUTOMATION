@@ -8,6 +8,13 @@ and raw packets, the customer and dealer details, a way to send a command to a d
 Hindi or English and keep it as English text. Leads and Admin see everything. This closes the gaps found against the developer handover
 (18 Dec 2026), the SOP (APM-SOP-DIMS-001) and the prototype.
 
+## Device type (decided 20 Dec, applies to every phase)
+There are exactly two types, decided by IMEI: an IMEI starting **8618500** is **Neoway**; every other IMEI is **Quicktel**. No other type exists, and the
+type is never stored, only worked out (`DeviceType.Of(imei)`). It is shown on the follow-up page, My work and the tracker's Device Model column.
+Every SMS/web command is the **same for both types**; the only difference is the **firmware file name** in the FOTA command. The firmware standard
+(handover): Neoway 1.6.3, Quicktel 1.6.2, editable in Settings; a lower version shows "Older, FOTA required". Source for the commands:
+`SMS_COMMANDS_REFERENCE.pdf` (InnoVTSM66; the active build uses the NIC protocol).
+
 ## Goals
 1. Support opens straight on **My work**, sees only follow-up pages, and the page loads quickly through the relay.
 2. Each person has their own **Reports** (their follow-ups). Lead and Admin see overall and per person.
@@ -52,6 +59,7 @@ Hindi or English and keep it as English text. Leads and Admin see everything. Th
 - **Support speed.** (a) hide pages only, (b) hide pages and refuse the APIs for Support, plus a light "pulse" route for the top bar and alerts.
   Chosen **(b)**: a hidden page is not a control.
 - **Commands.** (a) free text for everyone, (b) a maintained list for Support, free text for Admin only. Chosen **(b)**.
+- **Device type.** (a) store a type per device, (b) work it out from the IMEI prefix. Chosen **(b)**: the user's rule is a pure function of the IMEI, nothing to keep in step.
 - **Order.** Phase 1 first (it unblocks Support testing), then 2, 3, 4, 5.
 
 ## Phase 1: Support-only pages, speed, per-person reports (2.10.0)
@@ -76,8 +84,14 @@ Hindi or English and keep it as English text. Leads and Admin see everything. Th
 - Issue Main Category list gets **C – Customer / Vehicle status** and **Z – Unidentified / Diagnosis pending** next to A1 to B6, each with sub-categories
   and solutions. The handover's mapping (C.1 to V6, C.2 to V10, C.3 to V5, C.4 to V11, C.5 to V7, C.6 to C7, C.7 to C4, C.8 to C2, C.9 to V3, C.10 to V1, C.11 to V12,
   A1.f to V12, B6.a to V11, B6.b to V10, B6.c to V13, B6.d to C5, B6.e to V6) fills "customer said" or "call outcome" when a sub-category is picked, and suggests the
-  sub-category when "customer said" is picked. The names of C.1 to C.11 are inferred from those codes: **confirm against the workbook
-  TN_Inactive_SOP_FollowUp_Tracker_v5_1.xlsx before release** (open item).
+  sub-category when "customer said" is picked. The names come from the tracker workbook v5 (sheet "Issue Category & Subcat Master", read 20 Dec): C.1 Vehicle under service, C.2 Vehicle sold,
+  C.3 Vehicle in trip, C.4 Vehicle not in use, C.5 Customer angry / refusing calls, C.6 Wrong number, C.7 Call back requested, C.8 Call not answering,
+  C.9 Already live, C.10 Device will check and update later, C.11 Customer login ID not issued; Z.1 Not yet diagnosed, Z.2 Waiting for raw data / logs,
+  Z.3 Waiting for customer response. Solutions for C and Z (Customer called, Call back scheduled, SMS sent to customer, Raw data requested, Logs requested
+  from software team, Assigned for diagnosis, Alternate number collected, Customer call pending, Vehicle status updated, Closed - vehicle sold, Closed - already
+  live, TN portal login ID requested, No action yet) come from the sheet "Solution & Action Master". The workbook is v5 and the handover says v5.1:
+  the builder diffs the lists and the user confirms any difference. The workbook also has customer columns (Customer Name, Customer Mobile, APM Customer
+  Mobile, Owner Address, Franchisee, APM Dealer): the Customer and dealer card already shows these.
 - Note form gets Action bucket (Customer calls, Office fix, SMS and logs, FOTA, Field, Escalation, Letter), Followed by (the signed-in user), and Letter to Person status
   (B6: none, prepared, sent with date).
 - My work filters: chips Never called, Callbacks due (next date today or earlier), All pending; filters Dealer, Action bucket, Call outcome, Customer said.
@@ -89,6 +103,16 @@ Hindi or English and keep it as English text. Leads and Admin see everything. Th
 ## Phase 4: send command (2.13.0)
 - Contract (user, 20 Dec): `POST https://apmconnect.app/api/AdminAPI/SendDeviceCommand` with `{ username, password, imei, command }`.
   The server on the monitoring PC adds `username` and `password` from the saved APM login (CredentialVault); the browser sends only `{ imei, command }`.
+- **Commands are the same for Neoway and Quicktel.** The only per-type value is the FOTA file name: two settings, "Neoway firmware file" and "Quicktel firmware
+  file" (a `.bin` name; the PDF rejects anything else). The server picks it from `DeviceType.Of(imei)`; the sender never types it.
+- Seed list (from the PDF; the builder checks each against its section before seeding): reads `GET VSTATUS`, `GET VDETAIL`, `GET VINFO`, `GET SERVERDETAIL`
+  (shows IP1/Port1 and the firmware line), `GET LOCATION`, `GET OPERATOR`; fixes `SET SERVER1 <ip>,<port>` (point the device to the APM or TN server; used for A1
+  and the new A3 check), `SETMRESET` (GPS and MCU reset); **Lead/Admin only**: `SET APN`, `SET FOTA <ip>,<port>,<user>,<pass>,<file.bin>`.
+  Not seeded: `SET DEFAULT`, `VRESET` (they wipe the settings), `SET MOTA`, `SET DFTP`, geofence and SOS commands.
+- FOTA: the FTP host, port, user and password live in the encrypted vault, never in the browser, the list, the log or the audit; the command is built on the PC.
+  It is offered only for a device that is online on APM Connect and older than the standard for its type.
+- The PDF says an unrecognised command is silently ignored and there is no sender check, so the page says "Sent. No answer yet" and shows APM's answer only
+  when APM gives one; it never claims the device obeyed.
 - Rules, all checked on the server: the sender holds the device (Lead/Admin any); the command is on the **allowed list** (Lead/Admin edit it in Settings:
   label, text, applies to category and model); free text for Admin only; the device is **online on APM Connect now**, proved by a fresh APM check made
   for this send (last data within the APM live threshold), else refused with "Device is not online on APM Connect. Try again when it is." One command per device
@@ -119,12 +143,13 @@ Hindi or English and keep it as English text. Leads and Admin see everything. Th
   `category_confirm(imei, category, by, at)`, `voice_jobs(id, user_id, state, at)`. Command text lives in `allowed_commands` only; the log keeps a hash and the label.
 
 ## Risks and open items
-- C.1 to C.11 names and the full sub-category and solution lists (workbook) are not in hand: the user shares the workbook.
-- Real command texts per model (Neoway, Quectel) and who may send which: the user supplies them.
+- The PDF's tables come out garbled in text extraction (columns run together): the builder reads the PDF itself to confirm each seeded command and its reply.
+- Who may send which command is a call (above); the user confirms after seeing the Settings list.
+- The workbook is v5, the handover v5.1: any difference in the lists is shown to the user before release.
 - The SendDeviceCommand and GetCommandHistory response shapes are undocumented: confirm with one named test device.
 - Whisper Tamil translation quality and CPU time are unknown: Phase 5 spike decides model size.
 - The relay's 8 KB body limit makes voice upload slow on poor links; chunk size and retries are tuned in the spike.
 
 ## Calls I made (the user can overrule)
-Support-only server refusals (not just hidden pages); the allowed-command list with free text for Admin only; audio deleted after transcription by default;
+Neoway = IMEI starts 8618500, everything else Quicktel (user rule); the seed command list and the Lead/Admin-only split; Support-only server refusals (not just hidden pages); the allowed-command list with free text for Admin only; audio deleted after transcription by default;
 whisper.cpp with downloaded model, not bundled; per-phase versions 2.10.0 to 2.14.0; priority scoring left out.
