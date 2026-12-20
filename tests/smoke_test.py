@@ -471,6 +471,11 @@ def main():
         check("the follow-up card has TN's customer details", code == 200 and who["tn"]["owner"] == "SMOKE OWNER" and who["tn"]["mobile"] == "9000000101" and who["tn"]["address"] == "1 Smoke Street", (code, who))
         check("the device list and status never carry them", "SMOKE OWNER" not in json.dumps(call("/api/devices")[1]) + json.dumps(call("/api/status")[1]) + json.dumps(call("/api/devices/860000000000101")[1]))
         check("state.json never holds them", "SMOKE OWNER" not in (Path(data_dir) / "state.json").read_text(encoding="utf-8"))
+        pin = "AB" * 32
+        check("a bad certificate fingerprint is refused (400)", call("/api/relay", {"address": "wss://127.0.0.1:9/relay/connect", "key": "0123456789abcdef", "certSha256": "12:34"}, "POST")[0] == 400)
+        check("a fingerprint is saved", call("/api/relay", {"address": "wss://127.0.0.1:9/relay/connect", "key": "0123456789abcdef", "certSha256": ":".join(pin[i:i + 2] for i in range(0, 64, 2))}, "POST")[0] == 200)
+        check("and read back without separators", call("/api/relay")[1]["certSha256"] == pin)
+        call("/api/relay", {"off": True}, "POST")
         st = call("/api/status")[1]["tnList"]
         check("status reports the read", st["on"] and st["total"] == 2 and st["at"] and not st["reading"], st)
         cfg["useTnList"] = False

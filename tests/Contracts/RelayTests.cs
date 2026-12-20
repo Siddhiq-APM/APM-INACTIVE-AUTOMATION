@@ -73,6 +73,7 @@ static class RelayTests
         finally { try { Directory.Delete(dir, true); } catch { } }
 
         await EndToEnd();
+        await OwnCertificate();
     }
 
     static async Task<(WebApplication App, Uri Url)> Start(Action<WebApplication> map)
@@ -84,6 +85,56 @@ static class RelayTests
         map(app);
         await app.StartAsync();
         return (app, new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First()));
+    }
+
+    /// <summary>A relay with its own certificate: the PC connects only to the exact fingerprint, and a viewer's sign-in counts as https.</summary>
+    static async Task Refused(Func<Task> connect, string what)
+    {
+        var failed = false; try { await connect(); } catch (Exception e) when (e is System.Net.WebSockets.WebSocketException or HttpRequestException or IOException) { failed = true; }
+        T.True(failed, what);
+    }
+
+    static async Task OwnCertificate()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "apm-ia-cert-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var cert = RelayCert.LoadOrCreate(dir, "127.0.0.1");
+            var pin = RelayCert.Fingerprint(cert);
+            T.Equal(64, pin.Length, "SHA-256 fingerprint");
+            T.True(File.Exists(Path.Combine(dir, "relay-cert.cer")) && File.Exists(Path.Combine(dir, "relay-cert.pfx")), "files written");
+            using (var again = RelayCert.LoadOrCreate(dir, "127.0.0.1")) T.Equal(pin, RelayCert.Fingerprint(again), "the same certificate is loaded next time");
+            using (var other = RelayCert.LoadOrCreate(dir, "10.1.2.3")) T.True(RelayCert.Fingerprint(other) != pin, "a new host makes a new certificate");
+            using var back = RelayCert.LoadOrCreate(dir, "127.0.0.1"); pin = RelayCert.Fingerprint(back);
+            T.Equal("AB12", RelayCert.Normalize("ab:12 "), "fingerprint text is normalised");
+            T.True(RelayConfig.ValidatePin("") is null && RelayConfig.ValidatePin(RelayCert.Pretty(pin)) is null && RelayConfig.ValidatePin("12:34") is not null, "pin must be 64 hex digits or empty");
+
+            var (local, localUrl) = await Start(app => app.MapGet("/api/status", () => Results.Json(new { ok = true })));
+            var b = WebApplication.CreateSlimBuilder(); b.Logging.ClearProviders();
+            b.WebHost.UseKestrelHttpsConfiguration(); b.WebHost.UseUrls("https://127.0.0.1:0"); b.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(h => h.ServerCertificate = back));
+            var relay = b.Build(); RelayCert.MapDownload(relay, back);
+            var hub = new RelayHub("test-key-0123456789"); hub.Map(relay);
+            await relay.StartAsync();
+            try
+            {
+                var url = new Uri(relay.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+                var ws = new Uri(url.ToString().Replace("https://", "wss://") + "relay/connect");
+                using var http = new HttpClient();
+                await Refused(() => RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, null, default), "no pin: a self-made certificate is refused");
+                await Refused(() => RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, null, default, null, new string('A', 64)), "the wrong fingerprint is refused");
+                using var stop = new CancellationTokenSource(); var said = new TaskCompletionSource();
+                var agent = Task.Run(() => RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, () => said.TrySetResult(), stop.Token, null, RelayCert.Pretty(pin)));
+                for (var i = 0; i < 100 && !hub.Connected; i++) await Task.Delay(50);
+                T.True(hub.Connected, "the right fingerprint connects");
+                using var viewer = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, c, _, _) => c is not null && RelayCert.Fingerprint(c) == pin }) { BaseAddress = url };
+                T.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/status")).StatusCode, "a viewer reaches the PC over https");
+                var download = await viewer.GetByteArrayAsync("/relay-certificate.cer");
+                T.Equal(pin, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(download)), "the certificate download matches the fingerprint");
+                stop.Cancel(); try { await agent; } catch (OperationCanceledException) { }
+            }
+            finally { await relay.StopAsync(); await local.StopAsync(); }
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
     static async Task EndToEnd()

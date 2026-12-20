@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using System.Net;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -284,16 +286,73 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
 }
 
 /// <summary>Monitoring-PC side: connects out to the relay and answers forwarded requests from the local app.</summary>
+/// <summary>The relay's own certificate for an internal setup with no domain: made once for the server's IP, kept in a folder, and checked
+/// by the monitoring PC through its SHA-256 fingerprint (the PC trusts that one certificate and nothing else).</summary>
+public static class RelayCert
+{
+    /// <summary>Loads relay-cert.pfx from <paramref name="dir"/>, or makes it (valid 10 years) when missing or made for another host.
+    /// Also writes relay-cert.cer (the public part, for staff to install) next to it.</summary>
+    public static X509Certificate2 LoadOrCreate(string dir, string host)
+    {
+        Directory.CreateDirectory(dir);
+        var pfx = Path.Combine(dir, "relay-cert.pfx"); var hostFile = Path.Combine(dir, "relay-cert.host"); var cer = Path.Combine(dir, "relay-cert.cer");
+        if (File.Exists(pfx) && File.Exists(hostFile) && File.ReadAllText(hostFile).Trim() == host)
+        {
+            try { return X509CertificateLoader.LoadPkcs12(File.ReadAllBytes(pfx), null, X509KeyStorageFlags.DefaultKeySet); }
+            catch (CryptographicException) { } // damaged: make a new one below
+        }
+        using var key = RSA.Create(2048);
+        var req = new CertificateRequest("CN=APM IA relay", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true));
+        req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
+        var san = new SubjectAlternativeNameBuilder();
+        if (IPAddress.TryParse(host, out var ip)) san.AddIpAddress(ip); else san.AddDnsName(host);
+        san.AddIpAddress(IPAddress.Loopback); san.AddDnsName("localhost");
+        req.CertificateExtensions.Add(san.Build());
+        var now = DateTimeOffset.UtcNow;
+        using var made = req.CreateSelfSigned(now.AddDays(-1), now.AddYears(10));
+        var bytes = made.Export(X509ContentType.Pfx);
+        File.WriteAllBytes(pfx, bytes);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(pfx, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        File.WriteAllText(hostFile, host);
+        File.WriteAllBytes(cer, made.Export(X509ContentType.Cert));
+        return X509CertificateLoader.LoadPkcs12(bytes, null, X509KeyStorageFlags.DefaultKeySet);
+    }
+
+    /// <summary>64 hex digits, upper case, no separators: the form compared and saved.</summary>
+    public static string Normalize(string? fingerprint) => new string((fingerprint ?? "").Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
+    /// <summary>The same with a colon between bytes, for showing to people.</summary>
+    public static string Pretty(string normalized) => string.Join(':', Enumerable.Range(0, normalized.Length / 2).Select(i => normalized.Substring(i * 2, 2)));
+    public static string Fingerprint(X509Certificate c) => Convert.ToHexString(SHA256.HashData(c.GetRawCertData()));
+    public static bool IsValidPin(string? pin) => Normalize(pin).Length == 64;
+
+    /// <summary>Public download of the certificate (not secret) at /relay-certificate.cer, so staff can install it. Call before RelayHub.Map.</summary>
+    public static void MapDownload(WebApplication app, X509Certificate2 cert)
+    {
+        var der = cert.Export(X509ContentType.Cert);
+        ((IApplicationBuilder)app).Map(new PathString("/relay-certificate.cer"), b => b.Run(async ctx =>
+        {
+            ctx.Response.ContentType = "application/x-x509-ca-cert";
+            ctx.Response.Headers.ContentDisposition = "attachment; filename=apm-ia-relay.cer";
+            await ctx.Response.Body.WriteAsync(der, ctx.RequestAborted);
+        }));
+    }
+}
+
 public static class RelayAgent
 {
     public enum Outcome { Closed, WrongKey }
 
     /// <summary>Runs one connection until it closes. Throws on connect errors.</summary>
     /// <param name="remoteLogin">Whether this PC allows people to sign in through the relay (only ever true on a wss:// relay address).</param>
-    public static async Task<Outcome> RunAsync(Uri server, string key, Uri local, HttpClient http, Action? connected, CancellationToken ct, Func<bool>? remoteLogin = null)
+    public static async Task<Outcome> RunAsync(Uri server, string key, Uri local, HttpClient http, Action? connected, CancellationToken ct, Func<bool>? remoteLogin = null, string? pin = null)
     {
         using var ws = new ClientWebSocket();
         ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+        // With a saved fingerprint the relay is trusted if, and only if, its certificate has exactly that fingerprint. Without one, normal validation.
+        var want = RelayCert.Normalize(pin);
+        if (want.Length > 0) ws.Options.RemoteCertificateValidationCallback = (_, cert, _, _) => cert is not null && RelayCert.Fingerprint(cert) == want;
         await ws.ConnectAsync(server, ct);
         var send = new SemaphoreSlim(1, 1);
         var hello = await RelayRules.ReceiveAsync(ws, 1024, ct) ?? throw new IOException("relay closed before the challenge");

@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace ApmIa;
 
-public sealed record RelaySettings(string Address, string Key, bool RemoteLogin = false);
+public sealed record RelaySettings(string Address, string Key, bool RemoteLogin = false, string CertSha256 = "");
 
 /// <summary>Remote viewer settings of this monitoring PC: relay address and key, DPAPI-encrypted like the portal credentials.</summary>
 public sealed class RelayConfig(string dataDir)
@@ -29,6 +29,9 @@ public sealed class RelayConfig(string dataDir)
     public void Delete() { try { File.Delete(path); } catch (IOException) { } }
 
     /// <summary>Remote sign-in sends passwords through the relay, so it needs a wss:// (https) relay address.</summary>
+    public static string? ValidatePin(string? pin) =>
+        string.IsNullOrWhiteSpace(pin) || RelayCert.IsValidPin(pin) ? null : "The certificate fingerprint is 64 hex digits (SHA-256), as the relay prints when it starts.";
+
     public static string? ValidateRemoteLogin(string? address, bool on) =>
         on && !(Uri.TryCreate(address, UriKind.Absolute, out var u) && u.Scheme == "wss") ? "Remote sign-in needs a wss:// relay address (a relay with a certificate). Passwords never travel over plain ws://." : null;
 
@@ -72,7 +75,7 @@ public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri l
                 {
                     State = "Connected"; delay = 5;
                     issues.Write("relay", "info", $"Remote viewer: connected to {host}" + (loginOn ? " (remote sign-in on)" : ""));
-                }, cts.Token, () => loginOn);
+                }, cts.Token, () => loginOn, cfg.CertSha256);
                 if (outcome == RelayAgent.Outcome.WrongKey)
                 {
                     if (State != "Wrong key") issues.Write("relay", "warning", $"Remote viewer: {host} rejected the key");

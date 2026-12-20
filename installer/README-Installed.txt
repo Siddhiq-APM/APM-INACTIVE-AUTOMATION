@@ -117,3 +117,6 @@ NEW IN VERSION 2.8.0
   Who sees it: a lead or admin for any device, a support person only for devices they hold. Every view is recorded (who, which device, when; never the numbers). It is not in the Excel tracker, reports, Overview, Dealers or the diagnostics ZIP.
   TN: reading TN's list now also keeps owner, address and mobile (on this PC, in followup.db). If TN has no such columns the read still works. The first read after installing takes the usual 45 minutes.
   With the remote viewer on HTTPS, signed-in follow-up users see the card through it too; the raw APM page and Settings stay on this PC.
+
+NEW IN VERSION 2.9.0
+  Remote viewer over HTTPS with no domain: Settings > Remote viewer has a new "Relay certificate fingerprint" box. A relay that makes its own certificate (new relay build, see relay\README.md) is trusted only if its fingerprint matches the one saved here, so sign-in and the Customer and dealer card can go through the relay without a domain or an outside certificate. Staff install the relay's certificate file once. Leave the box empty for a relay with a normal certificate.

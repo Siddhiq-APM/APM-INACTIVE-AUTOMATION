@@ -11,7 +11,7 @@ public sealed record XlsxImportRequest(string? ContentBase64);
 public sealed record CredentialRequest(string? PortalId, string? Username, string? Password);
 public sealed record PortalRequest(string? PortalId);
 public sealed record CleanupRequest(int OlderThanDays);
-public sealed record RelayRequest(string? Address, string? Key, bool? Off, bool? RemoteLogin = null);
+public sealed record RelayRequest(string? Address, string? Key, bool? Off, bool? RemoteLogin = null, string? CertSha256 = null);
 public sealed record ClearDataRequest(string? Confirm);
 
 /// <summary>"Clear all data": start a new device set with its own reports. Every device, its status and its history
@@ -457,7 +457,7 @@ public static partial class Api
         {
             RelaySettings? r = null;
             try { r = cfg.Read(); } catch (Exception e) when (e is IOException or System.Text.Json.JsonException or System.Security.SecurityException) { }
-            return Results.Ok(new { address = r?.Address ?? "ws://78.46.190.117:50201/relay/connect", keySet = r is not null, state = agent.State, remoteLogin = r?.RemoteLogin ?? false });
+            return Results.Ok(new { address = r?.Address ?? "ws://78.46.190.117:50201/relay/connect", keySet = r is not null, state = agent.State, remoteLogin = r?.RemoteLogin ?? false, certSha256 = r?.CertSha256 ?? "" });
         });
         app.MapPost("/api/relay", (RelayRequest body, RelayConfig cfg, RelayAgentService agent) =>
         {
@@ -465,13 +465,15 @@ public static partial class Api
             try { old = cfg.Read(); } catch (Exception e) when (e is IOException or System.Text.Json.JsonException or System.Security.SecurityException) { }
             if (body.Off == true) { cfg.Delete(); agent.Changed(); IssueLog.Current?.Write("relay", "info", "Remote viewer turned off"); return Results.Ok(new { state = "Off" }); }
             if (RelayConfig.Validate(body.Address, body.Key, old is not null) is { } error) return Bad(error);
+            if (RelayConfig.ValidatePin(body.CertSha256) is { } badPin) return Bad(badPin);
+            var pin = body.CertSha256 is null ? old?.CertSha256 ?? "" : RelayCert.Normalize(body.CertSha256); // null keeps it, empty clears it
             var remoteLogin = body.RemoteLogin ?? old?.RemoteLogin ?? false;
             if (RelayConfig.ValidateRemoteLogin(body.Address, remoteLogin) is { } gate)
             {
                 if (body.RemoteLogin == true) return Bad(gate); // asked for it on a ws:// address: refuse
                 remoteLogin = false;                            // address moved off wss://: the old switch cannot stay on
             }
-            cfg.Save(new RelaySettings(body.Address!.Trim(), string.IsNullOrEmpty(body.Key) ? old!.Key : body.Key, remoteLogin));
+            cfg.Save(new RelaySettings(body.Address!.Trim(), string.IsNullOrEmpty(body.Key) ? old!.Key : body.Key, remoteLogin, pin));
             agent.Changed();
             return Results.Ok(new { state = "Connecting" });
         });
