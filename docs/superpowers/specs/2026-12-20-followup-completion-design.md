@@ -119,6 +119,19 @@ Every SMS/web command is the **same for both types**; the only difference is the
   per 60 seconds; at most 20 per user per hour; the page shows a confirmation with device, command and the word SEND.
 - Result: APM's answer (status and message, trimmed to 500 characters, never the password) is saved on the follow-up as an entry "Command sent: <label> → <answer>";
   command history is shown after sending when APM Connect exposes it. Audit: who, device, label, outcome. No retries on a failed send.
+- **Commands are managed in the app** (Settings > Commands, Lead and Admin): add, edit, switch off, delete. Each has a label, the command text, who may send it
+  (Support, Lead only, Admin only), and whether it takes a FOTA file (the `{file}` mark). **A command text never contains a space** (user rule, 20 Dec): saving
+  a text with a space, tab or line break is refused with "Command cannot contain spaces." The server re-checks the same rule at send time. Edits and deletes are
+  audited (label, who, when; the text is not in the audit). Note: the PDF writes `SET SERVER1 <ip>,<port>` with a space; whether the device accepts a text
+  without it is unknown, so the **first live test on one named device decides what the seed texts are** (the PDF says `GET VSTATUS` is accepted with spaces
+  ignored; `SET` forms are not stated). Seed rows ship switched off until that test is done.
+- **Bulk send** (user, 20 Dec): from My work the person ticks devices, or on the Send command page pastes or uploads a file of IMEIs (one per line, or comma or
+  space separated; at most 500). The page shows the list checked before anything is sent: per IMEI "will send", or the reason it will not (not held, not found,
+  not online on APM Connect, sent less than 60 s ago). Support may only include devices they hold (others are listed as "not yours" and skipped, never sent);
+  Lead and Admin may include any device. One command per batch. A batch is capped at 50 devices for Support and 500 for Lead and Admin; the per-user hourly cap
+  is counted per device sent. The batch runs on the PC one device at a time with a 2 second gap; the page shows progress and a result per IMEI (sent with APM's
+  answer, or skipped with the reason), and can be stopped, which stops the rest. Each device's result is saved on that device's follow-up and in the audit.
+  A bulk send needs the person to type the number of devices to confirm (for example "SEND 37").
 - First live call: only on a device the user names, with a harmless command, after the user says go (the response format is not documented).
 - Test: refused when not online, not held, not listed, too soon, too many; the outgoing body and every log line contain no password; a fake APM server proves the
   request shape.
@@ -139,7 +152,7 @@ Every SMS/web command is the **same for both types**; the only difference is the
 
 ## Data
 - `followup_entries` gains `action_bucket`, `letter_status`, `letter_date`, `voice_en`, `voice_orig`, `voice_lang` (migration 10).
-- New tables: `commands(id, imei, user_id, label, text_hash, at, outcome)` (migration 11), `allowed_commands(id, label, text, category, model, active)`,
+- New tables: `commands(id, imei, user_id, label, text_hash, at, outcome)` (migration 11), `allowed_commands(id, label, text, who, takes_file, active)` (no category or model column: commands are the same for both device types), `command_batches(id, user_id, command_id, at, total, sent, skipped, state)`,
   `category_confirm(imei, category, by, at)`, `voice_jobs(id, user_id, state, at)`. Command text lives in `allowed_commands` only; the log keeps a hash and the label.
 
 ## Risks and open items
