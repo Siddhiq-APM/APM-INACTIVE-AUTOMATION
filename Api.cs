@@ -187,6 +187,7 @@ public static partial class Api
                 tnList = new { on = s.Settings.UseTnList, at = s.TnListAt, total = s.TnListTotal, reading = tnList.Reading, last = tnList.Last, offTn = s.Devices.Count(d => d.OffTn) },
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
                 tnPass = s.Running ? PassInfo(monitor.Passes, s, states, now) : null,
+                categoryCheck = new { lastPassAt = CategoryService.Health.LastPassAt, error = CategoryService.Health.Error, devices = CategoryService.Health.Devices },
                 alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
             };
         });

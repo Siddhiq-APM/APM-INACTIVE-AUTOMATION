@@ -40,5 +40,25 @@ static class CategoryServiceTests
         var later = store.Read().Categories[imei]["B4"];
         T.Equal(first.Since, later.Since, "same period");
         T.True(later.Evidence != first.Evidence, "the evidence moved on with the data, it did not stay at the first one");
+
+        // The history files are only a log: if one cannot be written, the categories still move (they once froze for good on such an error).
+        const string imei2 = "861329084271503";
+        var journalDir = Path.Combine(dir, "categories");
+        if (Directory.Exists(journalDir)) Directory.Delete(journalDir, true);
+        File.WriteAllText(journalDir, "not a folder");
+        await store.UpdateAsync(s =>
+        {
+            s.Devices.Add(new Device(imei2, "V2", default));
+            s.Status[imei2] = DeviceState.New(imei2) with { Apm = ServerState.New() with { Confirmed = Status.Inactive, LastDataAt = now.AddDays(-9), LastCheckedAt = now } };
+            return 0;
+        }, false, default);
+        await svc.PassAsync(now.AddMinutes(3), default);
+        await svc.PassAsync(now.AddMinutes(4), default);
+        T.True(store.Read().Categories.GetValueOrDefault(imei2)?.ContainsKey("B4") == true, "a category starts even when the history file cannot be written");
+        T.True(CategoryService.Health.Error is not null && CategoryService.Health.LastPassAt is not null, "and the failure is reported, not silent");
+        // a device that no longer meets B4 clears too
+        await store.UpdateAsync(s => { s.Status[imei2] = DeviceState.New(imei2) with { Apm = ServerState.New() with { Confirmed = Status.Active, LastDataAt = now, LastCheckedAt = now } }; return 0; }, false, default);
+        await svc.PassAsync(now.AddMinutes(5), default); await svc.PassAsync(now.AddMinutes(6), default);
+        T.False(store.Read().Categories.ContainsKey(imei2) && store.Read().Categories[imei2].ContainsKey("B4"), "and clears again after two passes");
     }
 }

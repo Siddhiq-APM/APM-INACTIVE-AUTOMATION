@@ -237,6 +237,10 @@ function renderMonitor() {
     return '<div class="mbanner sev-' + esc(a.severity) + '" role="alert"><span>' + (a.severity === 'info' ? 'ℹ ' : '⚠ ') + esc(a.message) + '</span>' +
       (login ? '<button class="button small" data-action="login">Open Chrome login</button>' : '') + '</div>';
   }).join('');
+  // The category check runs about once a minute while monitoring runs; say so when it is behind or hit a problem (old categories would otherwise look right).
+  const cc = s.categoryCheck, ccAge = cc && cc.lastPassAt ? (Date.now() - new Date(cc.lastPassAt).getTime()) / 60000 : null;
+  const ccBanner = s.running && ccAge !== null && ccAge > 5 ? '<div class="mbanner sev-high" role="alert"><span>⚠ Categories were last updated ' + Math.round(ccAge) + ' minutes ago. They may be out of date.</span></div>'
+    : cc && cc.error ? '<div class="mbanner sev-info" role="alert"><span>ℹ Category check: ' + esc(cc.error) + '. Categories are still being updated.</span></div>' : '';
   // One server's row (15 Dec): inactive, active, unknown, went offline / came online today, counting that server only.
   const serverRow = (name, r, total, unknownNote) => {
     const id = name.toLowerCase(), srv = name === 'TN' ? 'Tn' : 'Apm';
@@ -256,6 +260,7 @@ function renderMonitor() {
     (s.tnPass ? ' · TN pass ' + s.tnPass.current + ': ' + s.tnPass.checked + ' / ' + s.tnPass.total + ' checked' +
       (s.tnPass.minutesLeft ? ' (~' + (s.tnPass.minutesLeft >= 60 ? Math.floor(s.tnPass.minutesLeft / 60) + ' h ' : '') + s.tnPass.minutesLeft % 60 + ' min left)' : '') +
       ' · full passes done: <b>' + s.tnPass.done + '</b>' : '') + ' · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</span></div>' + alerts +
+    ccBanner +
     '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only · % of all devices</span></div>' +
     serverRow('TN', s.tn, c.devices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
     serverRow('APM', s.apm, c.devices, 'no APM data yet') +

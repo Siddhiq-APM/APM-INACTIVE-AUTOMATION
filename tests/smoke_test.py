@@ -382,6 +382,7 @@ def scenario(data_dir, restart):
 
     restart()  # graceful exit + relaunch; start is NOT called again
     body = call("/api/status")[1]
+    check("the status reports how the category check is doing", "categoryCheck" in body and "lastPassAt" in body["categoryCheck"], body.get("categoryCheck"))
     check("running after restart", body["running"] is True and body["counts"]["devices"] == 3, body)
     check("events survive restart", len(call("/api/events")[1]) >= 4)
 

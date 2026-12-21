@@ -171,3 +171,6 @@ NEW IN VERSION 2.15.8
 
 NEW IN VERSION 2.15.9
   Upgrading over a running copy no longer fails with "Access is denied" on ApmIa.dll: setup now stops the running app (not the Chrome workers) before it replaces files. Open the app again afterwards to restart monitoring.
+
+NEW IN VERSION 2.15.10
+  Categories can no longer freeze: if a history file cannot be written or one device cannot be judged, the categories still update, and the Live monitor says what went wrong. It also warns when the category check is more than 5 minutes behind.

@@ -137,12 +137,16 @@ public static class Categories
 }
 
 /// <summary>Re-evaluates every device's categories once a minute while monitoring runs, storing each start/clear.</summary>
+public sealed record PassHealth(DateTimeOffset? LastPassAt, string? Error, int Devices, int Changes);
+
 public sealed class CategoryService(IReadingSink monitor, StateStore store, JournalStore journal, ILogger<CategoryService> log, FollowupService? followups = null, WatchService? watches = null) : BackgroundService
 {
     Dictionary<string, Dictionary<string, string>> previous = [];
     /// <summary>The latest pass's findings, so the UI can show a category seen once and awaiting its confirming pass.</summary>
     // ponytail: static for the one CategoryService in the process; pass it through DI if there are ever two.
     public static volatile Dictionary<string, Dictionary<string, string>> LastPass = [];
+    /// <summary>How the last pass went, so a stuck category check shows on the monitor instead of leaving old categories in place unnoticed.</summary>
+    public static volatile PassHealth Health = new(null, null, 0, 0);
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -160,45 +164,65 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
 
     public async Task PassAsync(DateTimeOffset now, CancellationToken ct)
     {
+        string? problem = null; // the first thing that went wrong this pass; the pass still finishes, so the categories never freeze on one bad file or device
         var s = store.Read();
         var today = JournalStore.IstDay(now);
-        var offline = (await journal.ReadEventsAsync(today.AddDays(-1), today, ct))
-            .Where(e => e.Direction == Status.Inactive && e.ConfirmedAt > now.AddHours(-24))
-            .GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
+        Dictionary<string, int> offline = [];
+        try
+        {
+            offline = (await journal.ReadEventsAsync(today.AddDays(-1), today, ct))
+                .Where(e => e.Direction == Status.Inactive && e.ConfirmedAt > now.AddHours(-24))
+                .GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
+        }
+        catch (Exception e) when (e is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        { problem = "events history unreadable: " + e.GetType().Name; log.LogWarning("Category pass: events history unreadable: {Type} {Message}", e.GetType().Name, e.Message); }
         var current = new Dictionary<string, Dictionary<string, string>>();
         var updates = new Dictionary<string, Dictionary<string, CategoryPeriod>>();
         var changes = new List<CategoryChange>();
         foreach (var d in s.Devices)
         {
-            var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
-            var info = s.Latest(d.Imei);
-            var cur = Categories.Evaluate(st, info, s.NotOnTn.ContainsKey(d.Imei), offline.GetValueOrDefault(d.Imei), s.Settings, now, s.Info.ContainsKey(d.Imei));
-            current[d.Imei] = cur;
-            var open = s.Categories.GetValueOrDefault(d.Imei) ?? [];
-            var (next, ch) = Categories.Step(d.Imei, open, cur, previous.GetValueOrDefault(d.Imei),
-                code => $"No longer met: {Categories.Rule(code, s.Settings)} · now: {Categories.StatusLine(st, info)}", now);
-            if (ch.Count > 0 || next.Any(k => open.TryGetValue(k.Key, out var o) && o.Evidence != k.Value.Evidence)) updates[d.Imei] = next;
-            changes.AddRange(ch);
+            try
+            {
+                var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
+                var info = s.Latest(d.Imei);
+                var cur = Categories.Evaluate(st, info, s.NotOnTn.ContainsKey(d.Imei), offline.GetValueOrDefault(d.Imei), s.Settings, now, s.Info.ContainsKey(d.Imei));
+                current[d.Imei] = cur;
+                var open = s.Categories.GetValueOrDefault(d.Imei) ?? [];
+                var (next, ch) = Categories.Step(d.Imei, open, cur, previous.GetValueOrDefault(d.Imei),
+                    code => $"No longer met: {Categories.Rule(code, s.Settings)} · now: {Categories.StatusLine(st, info)}", now);
+                if (ch.Count > 0 || next.Any(k => open.TryGetValue(k.Key, out var o) && o.Evidence != k.Value.Evidence)) updates[d.Imei] = next;
+                changes.AddRange(ch);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            { problem ??= "one device could not be judged: " + e.GetType().Name; log.LogWarning("Category pass skipped one device: {Type} {Message}", e.GetType().Name, e.Message); }
         }
         previous = current;
         LastPass = current;
-        if (updates.Count == 0) return;
-        foreach (var c in changes) await journal.AppendCategoryAsync(c, ct);
-        await store.UpdateAsync(x =>
+        if (updates.Count > 0)
         {
-            foreach (var (imei, open) in updates)
-                if (x.Devices.Any(d => d.Imei == imei)) { if (open.Count == 0) x.Categories.Remove(imei); else x.Categories[imei] = open; }
-            return 0;
-        }, false, ct);
+            // The state first: it is what the pages show. The history files are only a log of it.
+            await store.UpdateAsync(x =>
+            {
+                foreach (var (imei, open) in updates)
+                    if (x.Devices.Any(d => d.Imei == imei)) { if (open.Count == 0) x.Categories.Remove(imei); else x.Categories[imei] = open; }
+                return 0;
+            }, false, ct);
+            foreach (var c in changes)
+                try { await journal.AppendCategoryAsync(c, ct); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                { problem ??= "history file not writable: " + e.GetType().Name; log.LogWarning("Category history not written: {Type} {Message}", e.GetType().Name, e.Message); break; }
+        }
+        Health = new(now, problem, s.Devices.Count, changes.Count);
+        if (updates.Count == 0) return;
         // A recovered device that gets any category while watched is a relapse.
         if (watches is not null)
             foreach (var ch in changes.Where(x => x.Change == "Started"))
                 try { watches.OnCategory(ch.Imei, ch.Code, now); }
-                catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException) { log.LogWarning("Watch check skipped: {Type}", e.GetType().Name); }
+                catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or ClaimRefused or InvalidOperationException) { log.LogWarning("Watch check skipped: {Type}", e.GetType().Name); }
         // An open follow-up whose main category just changed keeps its ticks, gets the new steps and tells its owner.
         if (followups is not null)
             foreach (var imei in updates.Keys)
                 try { followups.OnCategoryChange(imei, now); }
-                catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or ClaimRefused) { log.LogWarning("Follow-up category update skipped: {Type}", e.GetType().Name); }
+                catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or ClaimRefused or InvalidOperationException) { log.LogWarning("Follow-up category update skipped: {Type}", e.GetType().Name); }
     }
 }
