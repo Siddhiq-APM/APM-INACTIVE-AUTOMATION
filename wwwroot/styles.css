@@ -418,3 +418,4 @@ dialog{background:#f7fbfe}a{color:var(--apm-3)}
 .dashboard-progress{background:linear-gradient(135deg,#fff,#eaf6fd)}.progress-ring circle:last-of-type{stroke:var(--apm-2)}
 .gate-logo{width:72px;height:auto;justify-self:center}.gate-card{border-top:4px solid var(--apm)}.gate-card h1{text-align:center}.gate-card>.sub{text-align:center}
 :focus-visible{outline:2px solid var(--apm-2);outline-offset:2px}
+.sidebar{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#41bcec66 transparent}.sidebar::-webkit-scrollbar{width:8px}.sidebar::-webkit-scrollbar-thumb{background:#41bcec66;border-radius:8px}

@@ -144,3 +144,6 @@ NEW IN VERSION 2.14.0
 
 NEW IN VERSION 2.15.0
   APM look: blue and white with the APM logo. Voice notes: the voice engine now installs itself the first time the app starts (about 1.5 GB, needs internet once; progress shows in Settings > Commands). New choice when recording: Tamil to Tamil text, or Hindi to Hindi text, besides English text.
+
+NEW IN VERSION 2.15.1
+  The left menu now scrolls, so every item (Users, Send command and more) can be reached. The follow-up overview shows the customer categories C and Z. Passwords cannot be viewed (they are stored scrambled); an admin uses Users > New one-time password.

@@ -468,11 +468,13 @@
         '<span class="fu-cat-title">' + esc(k.title) + '</span><span class="fu-bar"><i data-w="' + pct + '"></i></span>' +
         '<span class="fu-cat-nums"><span><b>' + k.free + '</b> free</span><span><b>' + k.held + '</b> held</span><span><b>' + k.inProgress + '</b> in progress</span><span><b>' + k.madeLive + '</b> live today</span></span></button>';
     }).join('');
+    const cust = g => { const l = (o.customer || []).filter(x => x.group === g); return l.length ? l.map(x => '<div class="fu-age"><span>' + esc(x.label) + '</span><b>' + x.devices + '</b></div>').join('') : '<p class="sub">No devices yet.</p>'; };
+    const custCard = '<div class="card"><div class="card-head"><h2>Customer category: what the customer told us</h2></div><div class="card-body"><h3>C: Customer reasons</h3>' + cust('C') + '<h3>Z: Waiting / not yet diagnosed</h3>' + cust('Z') + '</div></div>';
     const max = Math.max(1, ...o.ages.map(a => a.count));
     const ages = o.ages.map(a => '<div class="fu-age"><span>' + esc(a.label) + '</span><span class="fu-bar"><i data-w="' + Math.round(100 * a.count / max) + '"></i></span><b>' + a.count + '</b></div>').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Follow-up overview</h1><p class="sub">Devices with an open category, and how far the team has got. Click a category to see its devices.</p></div></div>' +
       '<div class="fu-tiles">' + tile(o.totalDevices, 'Devices to follow up') + tile(o.totalFree, 'Free to take') + tile(o.totalHeld, 'Held by someone') + tile(o.totalInProgress, 'In progress') + tile(o.closedToday, 'Closed today') + tile(o.madeLive, 'Made live today') + '</div>' +
-      '<div class="fu-cats">' + cards + '</div>' +
+      '<div class="fu-cats">' + cards + '</div>' + custCard +
       '<div class="card"><div class="card-head"><h2>How long the category has been open</h2></div><div class="card-body">' + ages + '</div></div>';
     box.querySelectorAll('[data-w]').forEach(i => { i.style.width = i.dataset.w + '%'; });
   }

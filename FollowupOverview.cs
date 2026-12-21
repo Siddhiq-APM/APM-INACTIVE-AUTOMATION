@@ -4,7 +4,8 @@ namespace ApmIa;
 
 public sealed record OverviewCat(string Code, string Title, int Devices, int Held, int InProgress, int Free, int ClosedToday, int MadeLive);
 public sealed record AgeBand(string Label, int Count);
-public sealed record OverviewView(int TotalDevices, int TotalHeld, int TotalInProgress, int TotalFree, int ClosedToday, int MadeLive, IReadOnlyList<OverviewCat> Categories, IReadOnlyList<AgeBand> Ages);
+public sealed record OverviewView(int TotalDevices, int TotalHeld, int TotalInProgress, int TotalFree, int ClosedToday, int MadeLive, IReadOnlyList<OverviewCat> Categories, IReadOnlyList<AgeBand> Ages, IReadOnlyList<CustomerCount> Customer);
+public sealed record CustomerCount(string Group, string Label, int Devices);
 
 /// <summary>Counts per category for the follow-up overview: devices now, held, in progress, free, closed and made live today (IST).</summary>
 public sealed class OverviewService(FollowupDb db, StateStore store, AssignmentService assignments)
@@ -35,7 +36,15 @@ public sealed class OverviewService(FollowupDb db, StateStore store, AssignmentS
         int Age(TimeSpan lo, TimeSpan? hi) => main.Count(x => { var d = now - cats[x.Imei][x.Main!].Since; return d >= lo && (hi is null || d < hi); });
         var ages = new List<AgeBand> { new("Under 1 day", Age(TimeSpan.MinValue, TimeSpan.FromDays(1))), new("1 to 3 days", Age(TimeSpan.FromDays(1), TimeSpan.FromDays(3))),
             new("3 to 7 days", Age(TimeSpan.FromDays(3), TimeSpan.FromDays(7))), new("Over 7 days", Age(TimeSpan.FromDays(7), null)) };
-        return new(main.Count, rows.Sum(x => x.Held), rows.Sum(x => x.InProgress), rows.Sum(x => x.Free), rows.Sum(x => x.ClosedToday), rows.Sum(x => x.MadeLive), rows, ages);
+        // What customers told us (categories C and Z, picked on the follow-up note): the latest note of each open follow-up.
+        var customer = new List<CustomerCount>();
+        using (var c2 = db.Open()) using (var q2 = c2.CreateCommand())
+        {
+            q2.CommandText = "SELECT e.sub_category, COUNT(DISTINCT f.imei) FROM followup_entries e JOIN followups f ON f.id = e.followup_id " +
+                "WHERE f.closed_at IS NULL AND e.id = (SELECT MAX(id) FROM followup_entries WHERE followup_id = f.id) AND (e.sub_category LIKE 'C.%' OR e.sub_category LIKE 'Z.%') GROUP BY e.sub_category ORDER BY e.sub_category";
+            using var r2 = q2.ExecuteReader(); while (r2.Read()) customer.Add(new(r2.GetString(0)[..1], r2.GetString(0), (int)r2.GetInt64(1)));
+        }
+        return new(main.Count, rows.Sum(x => x.Held), rows.Sum(x => x.InProgress), rows.Sum(x => x.Free), rows.Sum(x => x.ClosedToday), rows.Sum(x => x.MadeLive), rows, ages, customer);
     }
 
     static void Count(Microsoft.Data.Sqlite.SqliteConnection c, string sql, Dictionary<string, string> mainOf, Dictionary<string, int> into)
