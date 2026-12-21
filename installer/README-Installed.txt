@@ -198,3 +198,6 @@ NEW IN VERSION 2.16.6
 
 NEW IN VERSION 2.16.7
   In the device details, the "Live now" box is labelled as APM's own status reading, so it is clear it can differ from the latest packet shown above it (signal and battery change from one reading to the next).
+
+NEW IN VERSION 2.16.8
+  Categories: B1, B2 and B3 clear on the first check after a device sends a good reading (they used to need two). The Devices list, its category filter and the tile counts now use the same set of categories. A banner on the Devices list and the follow-up page says when categories are out of date or monitoring is stopped, and Admin gets a "Recalculate now" button.

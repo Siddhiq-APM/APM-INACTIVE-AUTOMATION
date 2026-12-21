@@ -341,8 +341,17 @@ setInterval(poll, 5000);
 window.addEventListener('focus', () => poll());
 
 // ---------- Devices ----------
+// Says so when the saved categories may be out of date (monitoring stopped, or the check is behind), with Admin's button to judge every device now.
+function catStale() {
+  const cc = status && status.categoryCheck; if (!cc) return '';
+  const age = cc.lastPassAt ? (Date.now() - new Date(cc.lastPassAt).getTime()) / 60000 : null;
+  const why = !status.running ? 'Monitoring is stopped, so categories show the last check' + (age !== null ? ' (' + Math.round(age) + ' min ago)' : '') + '.'
+    : age === null ? 'Categories have not been checked yet.' : age > 3 ? 'Categories were last updated ' + Math.round(age) + ' minutes ago and may be out of date.' : '';
+  if (!why) return '';
+  return '<div class="mbanner sev-high" role="alert"><span>⚠ ' + esc(why) + '</span>' + (window.ME && window.ME.role === 'Admin' ? '<button class="button small" data-action="cat-recalc">Recalculate now</button>' : '') + '</div>';
+}
 function renderDevices() {
-  $('content').innerHTML =
+  $('content').innerHTML = catStale() +
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div>' + (status?.tnList?.on ? '' : '<button class="button" data-action="import">Upload IMEIs</button>') + '</div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="tn-unknown">TN unknown</option><option value="apm-unknown">APM unknown</option>' +
     '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
@@ -652,6 +661,7 @@ document.addEventListener('click', async e => {
     else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
     else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
+    else if (a === 'cat-recalc') { t.disabled = true; const r = await api('/api/categories/recalculate', {}); toast('Categories recalculated for ' + r.devices + ' devices.'); await poll(true); renderDevices(); }
     else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value, remoteLogin: $('rv-login').checked, certSha256: $('rv-pin').value.trim() }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
     else if (a === 'relay-off') { if (!confirm('Turn off the remote viewer? The remote page will show "offline".')) return; await api('/api/relay', { off: true }); toast('Remote viewer turned off.'); renderSettings(); }
     else if (a === 'save-cred') {

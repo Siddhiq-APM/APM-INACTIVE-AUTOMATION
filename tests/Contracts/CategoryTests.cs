@@ -70,12 +70,18 @@ static class CategoryTests
         T.Equal(0, c2b.Count, "newer evidence writes no change line");
         T.Equal("power 0 V, newer packet", o2b["B1"].Evidence, "open category shows the newest evidence");
         T.Equal(Now.AddMinutes(1), o2b["B1"].Since, "and keeps its start");
-        var (o3, c3) = Categories.Step("x", o2, empty, b1, Clear, Now.AddMinutes(2));
-        T.Equal(0, c3.Count, "one miss does not clear");
-        var (o4, c4) = Categories.Step("x", o3, empty, empty, Clear, Now.AddMinutes(3));
-        T.Equal("Cleared:B1", string.Join(",", c4.Select(c => c.Change + ":" + c.Code)), "two misses clear");
+        // B1 is read off the newest packet: it clears on the first pass without it
+        var (o4, c4) = Categories.Step("x", o2, empty, b1, Clear, Now.AddMinutes(2));
+        T.Equal("Cleared:B1", string.Join(",", c4.Select(c => c.Change + ":" + c.Code)), "a recovered reading clears B1 at once");
         T.Equal(Now.AddMinutes(1), c4[0].Since, "clear keeps the period start");
         T.Equal(0, o4.Count, "nothing open");
+        // the others (A1 here) need two clean passes
+        var a1 = new Dictionary<string, string> { ["A1"] = "apm live, tn not" };
+        var (oa, _) = Categories.Step("x", none, a1, a1, Clear, Now);
+        var (oa2, ca2) = Categories.Step("x", oa, empty, a1, Clear, Now.AddMinutes(1));
+        T.Equal(0, ca2.Count, "one miss does not clear A1");
+        var (oa3, ca3) = Categories.Step("x", oa2, empty, empty, Clear, Now.AddMinutes(2));
+        T.Equal("Cleared:A1", string.Join(",", ca3.Select(c => c.Change + ":" + c.Code)), "two misses clear A1");
         T.True(c4[0].Evidence.StartsWith("No longer met: main power below 10 V", StringComparison.Ordinal) && c4[0].Evidence.Contains(" · now: TN "), "cleared says which rule stopped and what is true now");
         T.True(Categories.All.All(c => Categories.Rule(c.Code, new MonitorSettings()).Length > 0), "every category has a rule line");
 

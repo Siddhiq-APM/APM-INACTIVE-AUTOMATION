@@ -63,6 +63,9 @@ public static partial class Api
     }
 
     /// <summary>Error message for invalid settings, else null. Timing minimums drop to 1 s in the Testing environment.</summary>
+    /// <summary>The one answer to "is this device in this category" for the filter and the counts: the same confirmed-plus-pending set its chips show.</summary>
+    static bool HasCat(AppState s, string imei, string code) =>
+        s.Categories.GetValueOrDefault(imei)?.ContainsKey(code) == true || CategoryService.LastPass.GetValueOrDefault(imei)?.ContainsKey(code) == true;
     // Confirmed categories, plus pending ones (seen on the last pass, confirmed on the next, within 60 s).
     static IEnumerable<object> Cats(AppState s, string imei)
     {
@@ -180,7 +183,7 @@ public static partial class Api
                     unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
                     notOnTn = s.Devices.Count(d => s.NotOnTn.ContainsKey(d.Imei)),
                     tnNotChecked = onTn.Count(d => d.Tn.LastCheckedAt is null),
-                    categories = Categories.All.ToDictionary(c => c.Code, c => s.Devices.Count(d => s.Categories.GetValueOrDefault(d.Imei)?.ContainsKey(c.Code) == true)),
+                    categories = Categories.All.ToDictionary(c => c.Code, c => s.Devices.Count(d => HasCat(s, d.Imei, c.Code))),
                     offlineToday = today.Where(e => e.Direction == Status.Inactive).Select(e => e.Imei).Distinct().Count(),
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
@@ -282,7 +285,7 @@ public static partial class Api
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
                 "not-on-tn" => s.NotOnTn.ContainsKey(x.Device.Imei),
-                _ when filter.StartsWith("cat-", StringComparison.Ordinal) => s.Categories.GetValueOrDefault(x.Device.Imei)?.ContainsKey(filter[4..]) == true,
+                _ when filter.StartsWith("cat-", StringComparison.Ordinal) => HasCat(s, x.Device.Imei, filter[4..]),
                 _ => true
             }).Where(x => q.Length == 0 || x.Device.Imei.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Device.Vehicle.Contains(q, StringComparison.OrdinalIgnoreCase))
                 // Most recently updated first: the newer of TN and APM last data; never-seen devices last.
@@ -365,6 +368,13 @@ public static partial class Api
         });
 
         // Category starts/clears in an IST day range (default today), newest first, with titles.
+        // Admin: judge every device again now (twice, so a category seen is confirmed) instead of waiting for the next minute.
+        app.MapPost("/api/categories/recalculate", async (CategoryService cats, CancellationToken ct) =>
+        {
+            await cats.PassAsync(DateTimeOffset.UtcNow, ct);
+            await cats.PassAsync(DateTimeOffset.UtcNow, ct);
+            return Results.Ok(new { at = CategoryService.Health.LastPassAt, devices = CategoryService.Health.Devices, changes = CategoryService.Health.Changes, error = CategoryService.Health.Error });
+        });
         app.MapGet("/api/categories", async (HttpRequest req, CancellationToken ct) =>
         {
             if (ReportRange(req, out var from, out var to) is { } bad) return Bad(bad);

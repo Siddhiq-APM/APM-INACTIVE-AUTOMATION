@@ -60,5 +60,24 @@ static class CategoryServiceTests
         await store.UpdateAsync(s => { s.Status[imei2] = DeviceState.New(imei2) with { Apm = ServerState.New() with { Confirmed = Status.Active, LastDataAt = now, LastCheckedAt = now } }; return 0; }, false, default);
         await svc.PassAsync(now.AddMinutes(5), default); await svc.PassAsync(now.AddMinutes(6), default);
         T.False(store.Read().Categories.ContainsKey(imei2) && store.Read().Categories[imei2].ContainsKey("B4"), "and clears again after two passes");
+
+        // B1 follows the newest reading: 0 V in the packet starts it, a newer live reading at 25 V clears it on the very next pass
+        const string imei3 = "861329084271504";
+        await store.UpdateAsync(s =>
+        {
+            s.Devices.Add(new Device(imei3, "V3", default));
+            s.Status[imei3] = DeviceState.New(imei3) with { Apm = ServerState.New() with { Confirmed = Status.Active, LastDataAt = now, LastCheckedAt = now } };
+            s.Info[imei3] = new DeviceInfo(now, 20, 0, 3.8, "airtel", "1.6", true, 8);
+            return 0;
+        }, false, default);
+        await svc.PassAsync(now.AddMinutes(7), default); await svc.PassAsync(now.AddMinutes(8), default);
+        T.True(store.Read().Categories.GetValueOrDefault(imei3)?.ContainsKey("B1") == true, "0 V in the newest packet is B1");
+        await store.UpdateAsync(s => { s.Live[imei3] = new DeviceInfo(now.AddMinutes(1), 20, 25.1, 3.9, null, null, true); return 0; }, false, default);
+        await svc.PassAsync(now.AddMinutes(9), default);
+        T.False(store.Read().Categories.GetValueOrDefault(imei3)?.ContainsKey("B1") == true, "a newer reading at 25 V clears B1 on the next pass");
+        // APM's live record with no power or battery at all (it could not report) never overrides a packet that showed normal power
+        await store.UpdateAsync(s => { s.Info[imei3] = new DeviceInfo(now.AddMinutes(1), 20, 24.0, 3.9, "airtel", "1.6", true, 8); s.Live[imei3] = new DeviceInfo(now.AddMinutes(2), 20, null, null, null, null, true); return 0; }, false, default);
+        await svc.PassAsync(now.AddMinutes(10), default); await svc.PassAsync(now.AddMinutes(11), default);
+        T.False(store.Read().Categories.GetValueOrDefault(imei3)?.ContainsKey("B1") == true, "a live record that could not report does not make B1");
     }
 }

@@ -97,6 +97,9 @@ public static class Categories
         return c;
     }
 
+    /// <summary>Categories read straight off the newest packet: when it no longer shows the fault they clear on the first pass, so a recovered device does not keep its category.</summary>
+    public static readonly HashSet<string> ReadingBased = ["B1", "B2", "B3"];
+
     /// <summary>One pass: a category starts only if this pass and the previous one both saw it, and clears only if
     /// neither did (no flicker). Returns the new open periods and the changes to store.</summary>
     public static (Dictionary<string, CategoryPeriod> Open, List<CategoryChange> Changes) Step(string imei,
@@ -113,7 +116,7 @@ public static class Categories
             }
         foreach (var p in open.Values)
             if (now.TryGetValue(p.Code, out var newer)) { if (newer != p.Evidence) next[p.Code] = p with { Evidence = newer }; } // still met: show today's evidence, not the first
-            else if (previous?.ContainsKey(p.Code) != true)
+            else if (ReadingBased.Contains(p.Code) || previous?.ContainsKey(p.Code) != true) // a recovered reading clears at once; the others need two clean passes
             {
                 next.Remove(p.Code);
                 changes.Add(new(imei, p.Code, "Cleared", at, p.Since, clearEvidence(p.Code)));
