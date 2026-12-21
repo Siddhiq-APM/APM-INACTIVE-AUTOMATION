@@ -558,6 +558,7 @@ async function renderSettings() {
           (i.repeats ? ' <span class="sub">(+' + i.repeats + ' more)</span>' : '') + (i.detail ? '<details><summary class="sub">details</summary><pre class="detail">' + esc(i.detail) + '</pre></details>' : '') + '</td></tr>').join('') + '</tbody></table>'
           : '<p>No problems recorded today or yesterday.</p>') + '</div></div>',
       remote: '<div class="card"><div class="card-head"><h2>Remote viewer</h2><span class="hpill ' + (rv.state === 'Connected' ? 'ok' : rv.state === 'Off' ? 'idle' : 'bad') + '">' + esc(rv.state || '') + '</span></div><div class="card-body">' +
+        (rv.problem && rv.state !== 'Connected' ? '<p class="hpill bad wide">' + esc(rv.problem) + '</p>' : '') +
         '<p class="sub">Shows these pages at the relay server. Viewers sign in with their own account (Support, Team lead or Admin) and see only what that role allows. The key must match APM_IA_RELAY_KEY on the server.</p>' +
         '<div class="set-grid"><div class="field"><label for="rv-addr">Relay address</label><input id="rv-addr" value="' + esc(rv.address || '') + '"></div>' +
         '<div class="field"><label for="rv-key">Relay key</label><input id="rv-key" type="password" autocomplete="new-password" placeholder="' + (rv.keySet ? 'Saved (type to change)' : 'At least 16 characters') + '"></div>' +

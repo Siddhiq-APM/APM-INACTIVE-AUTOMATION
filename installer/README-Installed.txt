@@ -186,3 +186,6 @@ NEW IN VERSION 2.16.2
 
 NEW IN VERSION 2.16.3
   Check now shows when it started, when it finished and how long it took, split into APM, TN, and time waiting for a free Chrome. While it runs it shows the time so far.
+
+NEW IN VERSION 2.16.4
+  Settings > Remote viewer now says why it is Offline (certificate fingerprint mismatch, relay not running or port blocked, no answer, wrong key).

@@ -51,6 +51,8 @@ public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri l
     readonly SemaphoreSlim changed = new(0);
     CancellationTokenSource? current;
     public string State { get; private set; } = "Off";
+    /// <summary>Why the last attempt failed (no addresses, keys or certificate text), so the settings page can say what to fix.</summary>
+    public string? LastError { get; private set; }
 
     /// <summary>Settings were saved or removed: drop the connection and start over with them.</summary>
     public void Changed() { try { current?.Cancel(); } catch (ObjectDisposedException) { } changed.Release(); }
@@ -73,13 +75,13 @@ public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri l
                 var loginOn = cfg.RemoteLogin && new Uri(cfg.Address).Scheme == "wss"; // the gate: never on plain ws://
                 var outcome = await RelayAgent.RunAsync(new Uri(cfg.Address), cfg.Key, local, http, () =>
                 {
-                    State = "Connected"; delay = 5;
+                    State = "Connected"; LastError = null; delay = 5;
                     issues.Write("relay", "info", $"Remote viewer: connected to {host}" + (loginOn ? " (remote sign-in on)" : ""));
                 }, cts.Token, () => loginOn, cfg.CertSha256);
                 if (outcome == RelayAgent.Outcome.WrongKey)
                 {
                     if (State != "Wrong key") issues.Write("relay", "warning", $"Remote viewer: {host} rejected the key");
-                    State = "Wrong key";
+                    State = "Wrong key"; LastError = "The relay refused the key. It must equal APM_IA_RELAY_KEY on the server.";
                 }
                 else Offline(host, "the connection closed");
             }
@@ -95,6 +97,18 @@ public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri l
     void Offline(string host, string why)
     {
         if (State == "Connected") issues.Write("relay", "warning", $"Remote viewer: lost the connection to {host} ({why}); reconnecting");
-        State = "Offline";
+        State = "Offline"; LastError = Explain(why);
+    }
+
+    static string Explain(string why)
+    {
+        var w = why.ToLowerInvariant();
+        if (w.Contains("fingerprint") || w.Contains("certificate") || w.Contains("remote certificate") || w.Contains("ssl") || w.Contains("tls") || w.Contains("authentication"))
+            return "The relay's certificate does not match the saved fingerprint (or is not trusted). If the relay certificate was renewed, paste the new SHA-256 fingerprint. (" + why + ")";
+        if (w.Contains("refused")) return "Nothing is listening at that address and port: the relay server is not running, or the port is blocked. (" + why + ")";
+        if (w.Contains("timed out") || w.Contains("timeout") || w.Contains("unreachable")) return "The relay did not answer: check the server is up and that its firewall allows this port. (" + why + ")";
+        if (w.Contains("no such host") || w.Contains("name") && w.Contains("resolve")) return "The relay address could not be found. Check the address. (" + why + ")";
+        if (w.Contains("404") || w.Contains("400") || w.Contains("101") || w.Contains("websocket")) return "Something answered but it is not the relay (wrong path or plain http on a wss port). (" + why + ")";
+        return why;
     }
 }
