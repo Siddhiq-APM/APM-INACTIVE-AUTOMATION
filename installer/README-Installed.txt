@@ -174,3 +174,6 @@ NEW IN VERSION 2.15.9
 
 NEW IN VERSION 2.15.10
   Categories can no longer freeze: if a history file cannot be written or one device cannot be judged, the categories still update, and the Live monitor says what went wrong. It also warns when the category check is more than 5 minutes behind.
+
+NEW IN VERSION 2.16.0
+  Voice notes now use Google Chrome dictation (Tamil, Hindi or English): press Dictate and speak, the words appear in the note as you speak. Chrome sends the audio to Google, so it needs internet and a microphone, and the page must be opened over https (or on the monitoring PC itself). The 1.5 GB local voice download is no longer started.

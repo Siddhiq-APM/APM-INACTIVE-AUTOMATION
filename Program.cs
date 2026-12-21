@@ -51,8 +51,6 @@ builder.Services.AddSingleton<TnListService>().AddHostedService(sp => sp.GetRequ
     .AddHostedService(sp => sp.GetRequiredService<TnScheduler>()).AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var app = builder.Build();
-// The voice engine installs itself the first time the app starts (about 1.5 GB, checked file by file); the Admin button in Settings retries a failed one.
-if (!builder.Environment.IsEnvironment("Testing") && app.Services.GetRequiredService<VoiceInstaller>() is { State: "absent" } vi) vi.Start();
 issues.Prune();
 if (IssueLog.StartupMarker(dataDir))
     issues.Write("server", "warning", "The server did not shut down cleanly last time (crash, power cut or forced stop)");

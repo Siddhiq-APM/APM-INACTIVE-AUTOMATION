@@ -75,7 +75,7 @@
   // ---------- Follow-up ----------
   async function renderFollowup(imei) {
     imei = imei || (current && current.imei); if (!imei) return setView('mywork');
-    checkRun++; voiceDraft = null;
+    checkRun++; voiceDraft = null; if (rec) { rec.abort(); rec = null; }
     const box = startBox();
     const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
     const people = await api('/api/followup/people'), causes = (await api('/api/followup/escalations')).causes;
@@ -141,63 +141,32 @@
   const dl = rows => '<table class="kv"><tbody>' + rows.filter(r => r[1]).map(r => '<tr><th scope="row">' + esc(r[0]) + '</th><td>' + (r[2] ? r[1] : esc(r[1])) + '</td></tr>').join('') + '</tbody></table>';
   // ---------- Voice notes ----------
   let voiceDraft = null, rec = null;
-  const voiceControls = () => '<div class="voice-row"><label>Speak <select id="v-lang"><option value="ta">Tamil → English text</option><option value="ta-same">Tamil → Tamil text</option><option value="hi">Hindi → English text</option><option value="hi-same">Hindi → Hindi text</option><option value="en">English</option></select></label> ' +
-    '<button type="button" class="button secondary" id="v-rec">● Record</button> <span id="v-status" class="sub"></span></div>';
+  const voiceControls = () => '<div class="voice-row"><label>Speak <select id="v-lang"><option value="ta">Tamil</option><option value="hi">Hindi</option><option value="en">English</option></select></label> ' +
+    '<button type="button" class="button secondary" id="v-rec">● Dictate</button> <span id="v-status" class="sub">Google Chrome dictation: the words appear in the note as you speak.</span></div>';
   const vstatus = (x, bad) => { const s = $('v-status'); if (s) { s.textContent = x; s.classList.toggle('bad', !!bad); } };
-  async function uploadVoice(blob, imei, lang) {
-    vstatus('Sending…');
-    const buf = new Uint8Array(await blob.arrayBuffer());
-    const { id } = await api('/api/followup/voice', { imei, lang });
-    let i = 0;
-    for (let off = 0; off < buf.length; off += 5120, i++) {
-      let bin = ''; buf.subarray(off, off + 5120).forEach(b => { bin += String.fromCharCode(b); });
-      await api('/api/followup/voice/' + id + '/chunk', { index: i, data: btoa(bin) });
-    }
-    let st = await api('/api/followup/voice/' + id + '/finish', { count: i });
-    vstatus('Writing it down…');
-    while (st.state === 'queued' || st.state === 'working') { await new Promise(r => setTimeout(r, 2000)); st = await api('/api/followup/voice/' + id); }
-    if (st.state !== 'done') throw new Error(st.error || 'The recording could not be turned into text.');
-    return st;
-  }
-  document.addEventListener('click', async e => {
+  // Dictation uses Chrome's own speech recognition (Google's service: the audio goes to Google, and it needs internet).
+  document.addEventListener('click', e => {
     const b = e.target.closest('#v-rec'); if (!b || !current) return;
     if (rec) { rec.stop(); return; }
-    if (!navigator.mediaDevices || !window.MediaRecorder) { vstatus('Allow the microphone, and open the page with https.', true); return; }
-    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { vstatus('Allow the microphone, and open the page with https.', true); return; }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { vstatus('Dictation needs Google Chrome.', true); return; }
     const lang = $('v-lang').value, recImei = current.imei; localStorage.setItem('voiceLang', lang);
-    const chunks = []; const mr = new MediaRecorder(stream, { audioBitsPerSecond: 16000 }); rec = mr;
-    const t0 = Date.now(); const tick = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); vstatus('Recording ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' (max 3:00)'); if (s >= 180) mr.stop(); }, 500);
-    mr.ondataavailable = ev => chunks.push(ev.data);
-    mr.onstop = async () => {
-      clearInterval(tick); stream.getTracks().forEach(t => t.stop()); rec = null; b.textContent = '● Record'; b.disabled = true;
-      try {
-        const st = await uploadVoice(new Blob(chunks, { type: mr.mimeType }), recImei, lang);
-        if (!current || current.imei !== recImei) return; // the person moved to another device: the text is not theirs to keep there
-        voiceDraft = { imei: recImei, en: st.english, orig: st.original, lang };
-        const box = document.querySelector('#entry-form textarea[name=remarks]');
-        if (box) box.value = ((box.value ? box.value + '\n' : '') + st.english).slice(0, 1000);
-        vstatus('Done. Check the text, fix it if needed, then save the note.');
-      } catch (x) { vstatus(x.message, true); } finally { b.disabled = false; }
+    const box = document.querySelector('#entry-form textarea[name=remarks]'), base = box ? box.value : '';
+    const r = new SR(); r.lang = { ta: 'ta-IN', hi: 'hi-IN', en: 'en-IN' }[lang] || 'en-IN'; r.continuous = true; r.interimResults = true; rec = r;
+    let said = '';
+    r.onresult = ev => {
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) { const t = ev.results[i][0].transcript; if (ev.results[i].isFinal) said += t + ' '; else interim += t; }
+      if (box) box.value = ((base ? base + '\n' : '') + said + interim).trim().slice(0, 1000);
     };
-    mr.start(); b.textContent = '■ Stop';
+    r.onerror = ev => vstatus(ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? 'Allow the microphone, and open the page with https.' : ev.error === 'network' ? 'Dictation needs internet.' : ev.error === 'no-speech' ? 'Nothing heard. Try again.' : 'Dictation stopped: ' + ev.error, true);
+    r.onend = () => {
+      rec = null; b.textContent = '● Dictate';
+      if (said.trim() && current && current.imei === recImei) { voiceDraft = { imei: recImei, en: said.trim(), orig: said.trim(), lang }; vstatus('Done. Check the text, fix it if needed, then save the note.'); }
+    };
+    vstatus('Listening… speak now'); b.textContent = '■ Stop'; r.start();
   });
   document.addEventListener('change', e => { if (e.target.id === 'v-lang') localStorage.setItem('voiceLang', e.target.value); });
-  async function renderVoiceCard() {
-    const box = $('voice-card'); if (!box) return;
-    let d; try { d = await api('/api/followup/voice/install'); } catch (x) { box.innerHTML = ''; return; }
-    const gb = (d.bytes / 1073741824).toFixed(2);
-    const busy = d.state.startsWith('downloading');
-    box.innerHTML = '<div class="card"><div class="card-head"><h2>Voice notes</h2><span class="hpill ' + (d.state === 'ready' ? 'ok' : d.state.startsWith('failed') ? 'bad' : 'idle') + '">' + esc(d.state === 'absent' ? 'Not installed' : d.state) + '</span></div><div class="card-body">' +
-      '<p class="sub">Staff can record a note in Tamil, Hindi or English. It is turned into English text on this PC, with the original saved beside it. Nothing leaves this PC. Installing downloads ' + gb + ' GB (' + d.parts.map(p => esc(p.name)).join(', ') + ') and checks each file.</p>' +
-      (d.state === 'ready' ? '' : '<div class="actions"><button class="button" data-voice-install ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Installing…' : 'Install voice notes (' + gb + ' GB)') + '</button></div>') + '</div></div>';
-    if (busy) setTimeout(renderVoiceCard, 2000);
-  }
-  document.addEventListener('click', async e => {
-    if (!e.target.closest('[data-voice-install]')) return;
-    try { await api('/api/followup/voice/install', {}); } catch (x) { toast(x.message, true); }
-    renderVoiceCard();
-  });
-  window.renderVoiceCard = renderVoiceCard;
 
   // ---------- Commands list (Settings > Commands) ----------
   document.addEventListener('submit', async e => {

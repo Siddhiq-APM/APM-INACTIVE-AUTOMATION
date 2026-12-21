@@ -553,7 +553,7 @@ async function renderSettings() {
         '<p class="sub">With a fingerprint saved, this PC trusts the relay only if its certificate matches it exactly. Leave it empty for a relay with a normal certificate.</p>' +
         '<label class="check"><input id="rv-login" type="checkbox"' + (rv.remoteLogin ? ' checked' : '') + '> Allow sign-in through the relay <span class="sub">(only with a wss:// address; passwords never travel over plain ws://)</span></label>' +
         '<div class="actions"><button class="button" data-action="save-relay">Save and connect</button>' + (rv.keySet ? '<button class="button secondary" data-action="relay-off">Turn off</button>' : '') + '</div></div></div>',
-      commands: '<div id="voice-card"></div>' + '<div class="card"><div class="card-head"><h2>Commands people may send</h2></div><div class="card-body"><p class="sub">Sent through APM Connect to a device that is online there. A command is one word: no spaces. Support sees only the label. Commands start switched off.</p>' +
+      commands: '<div class="card"><div class="card-head"><h2>Commands people may send</h2></div><div class="card-body"><p class="sub">Sent through APM Connect to a device that is online there. A command is one word: no spaces. Support sees only the label. Commands start switched off.</p>' +
         '<div class="table-wrap"><table class="compact"><thead><tr><th>Label</th><th>Command</th><th>Who</th><th>Firmware</th><th>On</th><th></th></tr></thead><tbody>' +
         cmds.map(c => '<tr><td>' + esc(c.label) + '</td><td><code>' + esc(c.text) + '</code></td><td>' + ['Support', 'Lead', 'Admin'][c.who] + '</td><td>' + (c.takesFile ? 'yes' : '') + '</td><td><input type="checkbox" data-cmd-on="' + c.id + '"' + (c.active ? ' checked' : '') + ' aria-label="Switch ' + esc(c.label) + '"></td>' +
           '<td><button class="button secondary" data-cmd-edit="' + c.id + '" data-label="' + esc(c.label) + '" data-text="' + esc(c.text) + '" data-who="' + c.who + '" data-file="' + (c.takesFile ? 1 : 0) + '" data-active="' + (c.active ? 1 : 0) + '">Edit</button> <button class="button danger" data-cmd-del="' + c.id + '" data-label="' + esc(c.label) + '">Delete</button></td></tr>').join('') + '</tbody></table></div>' +
@@ -569,7 +569,6 @@ async function renderSettings() {
     };
     $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (remote ? 'HEALTH' : 'SETTINGS') + '</div><h1>' + (remote ? 'Health log' : 'Settings &amp; connection') + '</h1></div><div class="seg">' +
       (remote ? '' : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('commands', 'Commands') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
-    if (sTab === 'commands' && window.ME?.role === 'Admin' && window.renderVoiceCard) window.renderVoiceCard();
   } catch (x) { $('content').innerHTML = '<p>' + esc(x.message) + '</p>'; }
 }
 function tnListNote(t) {
