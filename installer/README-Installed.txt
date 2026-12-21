@@ -204,3 +204,6 @@ NEW IN VERSION 2.16.8
 
 NEW IN VERSION 2.17.0  (from the developer handover)
   Flapping (A2) is now 3 offline events in 48 hours (was 2 in 24); a saved setting of 2 is raised to 3 once. Tracker: new filters for dealer, call outcome and customer said, and action chips (Customer calls, SMS & logs, FOTA, Field, Escalation, Letter). Follow-up note: new "Tomorrow category". The follow-up page shows when the device was first seen inactive. The six read commands in Send command (GETVSTATUS, GETVDETAIL, GETVINFO, GETSERVERDETAIL, GETLOCATION, GETOPERATOR) are switched on for Support and above; firmware and reset commands stay off.
+
+NEW IN VERSION 2.17.1
+  Ticking a checklist step, saving a note or any other change on the follow-up page no longer blanks the page: it stays on screen, keeps your scroll place, and loads faster (the parts load together). Dictate: Stop works at once and says when nothing was heard. Send command now shows the device answer (for example the location) next to APM Connect Command sent. My work: filter My devices by category (A1, B1...) and page through them 25 at a time; the Where you stopped box is removed (the alert stays).

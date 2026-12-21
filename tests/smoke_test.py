@@ -39,7 +39,7 @@ class FakeApm(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if self.path == "/cmd":  # SendDeviceCommand: record the request, answer like APM
             APM_COMMANDS.append(body)
-            data = json.dumps({"success": True, "message": "queued"}).encode()
+            data = json.dumps({"success": True, "message": "Command sent.", "response": "Latitude -  11.407184 ,Longitude - 76.710976", "rawResponse": "Latitude -  11.407184\r\nLongitude - 76.710976"}).encode()
             self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
             return
         # The 17 Dec layout: one entry per asked IMEI.
@@ -292,6 +292,7 @@ def scenario(data_dir, restart):
     code, one = call("/api/followup/command/send", {"imei": b, "commandId": made["id"]}, "POST")
     sent_one = APM_COMMANDS[-1] if APM_COMMANDS else {}
     check("a lead sends one command", code == 200 and one["sent"] is True and sent_one.get("command") == "SMOKEREAD" and sent_one.get("imei") == b, (code, one, sent_one))
+    check("the device answer is shown with APM's message", "Command sent." in one["message"] and "Latitude - 11.407184" in " ".join(one["message"].split()), one)
     check("the APM login went to APM, not to the browser", sent_one.get("username") == "smoke" and sent_one.get("password") == "not-real" and "not-real" not in json.dumps(one), one)
     code, pv = call("/api/followup/command/preview", {"commandId": made["id"], "text": f"{IMEIS[0]}\n{b}\n12345"}, "POST")
     check("preview names who will get it and what was not an IMEI", code == 200 and [r["willSend"] for r in pv["rows"]] == [True, False] and pv["bad"] == ["12345"], (code, pv))

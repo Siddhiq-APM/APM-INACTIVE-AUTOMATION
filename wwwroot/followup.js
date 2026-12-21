@@ -11,7 +11,15 @@
   const load = async () => { codes = codes || await api('/api/followup/codes'); return codes; };
   const chip = c => '<span class="cat cat-' + esc(String(c)[0]) + '">' + esc(c) + '</span>';
   const imeiCell = i => '<span class="imei">' + esc(i) + '</span>';
-  function startBox() { const b = $('content'); b.classList.add('fu-page'); b.innerHTML = '<p class="sub">Loading…</p>'; return b; }
+  // Re-drawing the page you are already on (ticking a step, saving a note) keeps what you see until the new page is ready, and keeps your scroll place. Only a different page shows "Loading".
+  function startBox() {
+    const b = $('content');
+    if (b.classList.contains('fu-page') && b.children.length > 1) {
+      const y = window.scrollY, mo = new MutationObserver(() => { mo.disconnect(); requestAnimationFrame(() => window.scrollTo(0, y)); }); mo.observe(b, { childList: true }); setTimeout(() => mo.disconnect(), 15000);
+      return b;
+    }
+    b.classList.add('fu-page'); b.innerHTML = '<p class="sub">Loading…</p>'; return b;
+  }
   // Puts the follow-up cards in two columns: the work on the left, the checking and the rarer actions (folded away) on the right.
   function layoutFollowup(box) {
     const cards = [...box.querySelectorAll(':scope > .card')], head = t => c => (c.querySelector('h2') || {}).textContent?.trim().startsWith(t);
@@ -48,13 +56,12 @@
       const held = m.holdUntil && new Date(m.holdUntil).getTime() > now;
       const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
       const flags = [!m.notes ? 'never' : '', m.next && m.next <= todayIst ? 'callback' : '', m.data.firmwareOlder ? 'fota' : '', m.data.mainOk === false ? 'power' : ''].filter(Boolean).join(' ');
-      return '<tr data-flags="' + flags + '"><td>' + imeiCell(m.imei) + '</td><td>' + chip(m.category) + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (m.notes ? esc([m.outcome, m.said, m.bucket].filter(Boolean).map(x => (c.callOutcomes.concat(c.customerSaid).find(k => k.code === x) || { title: x }).title).join(' / ') || m.notes + ' note(s)') : '<span class="hpill warn">Never called</span>') + (m.next ? ' <span class="sub">next ' + esc(m.next) + '</span>' : '') + '</td><td>' + esc(m.data.deviceType) + '</td><td>' + num(m.data.mainVolts, 1) + '</td><td>' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
+      return '<tr data-flags="' + flags + '" data-cat="' + esc(m.category) + '"><td>' + imeiCell(m.imei) + '</td><td>' + chip(m.category) + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (m.notes ? esc([m.outcome, m.said, m.bucket].filter(Boolean).map(x => (c.callOutcomes.concat(c.customerSaid).find(k => k.code === x) || { title: x }).title).join(' / ') || m.notes + ' note(s)') : '<span class="hpill warn">Never called</span>') + (m.next ? ' <span class="sub">next ' + esc(m.next) + '</span>' : '') + '</td><td>' + esc(m.data.deviceType) + '</td><td>' + num(m.data.mainVolts, 1) + '</td><td>' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
         '<td><button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
     }).join('');
     const al = alerts.map(a => '<li' + (a.imei ? ' class="click" data-fu="show" data-imei="' + esc(a.imei) + '"' : '') + '><b>' + esc(a.subject) + '</b> <span class="sub">' + esc(when(a.at)) + '</span> ' +
       (a.imei ? '<button class="button secondary" data-fu="show" data-imei="' + esc(a.imei) + '">View</button> ' : '') + '<button class="button secondary" data-fu="read" data-id="' + a.id + '">Dismiss</button></li>').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>My work</h1><p class="sub">' + mine.length + ' device' + (mine.length === 1 ? '' : 's') + ' with you' + (mine.length ? ': ' + Object.entries(mine.reduce((m, x) => (m[x.category] = (m[x.category] || 0) + 1, m), {})).sort().map(([k, n]) => k + ' × ' + n).join(' · ') : '') + '.</p></div></div>' +
-      (stoppedView.items.length ? '<div class="card"><div class="card-head"><h2>Where you stopped</h2>' + (stoppedView.items.length > 8 ? '<span class="sub">first 8 of ' + stoppedView.items.length + ' · the rest are in your list below</span>' : '') + '</div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Done</th><th>Step reached</th><th>Why you left</th><th></th></tr></thead><tbody>' + stoppedView.items.slice(0, 8).map(i => '<tr><td>' + esc(i.imei) + '</td><td>' + chip(i.category) + '</td><td>' + (i.started ? i.percent + '%' : 'not started') + '</td><td>' + esc(i.stepReached || '') + '</td><td>' + esc(i.lastReason || '') + '</td><td><button class="button" data-fu="open" data-imei="' + esc(i.imei) + '">Go back</button></td></tr>').join('') + '</tbody></table></div></div>' : '') +
       (esc2.open.length ? '<div class="card"><div class="card-head"><h2>Open requests for help</h2></div><div class="card-body"><ul class="plain">' + esc2.open.map(e => '<li><b>' + esc(e.imei) + '</b> · ' + esc(e.cause) + ' · ' + esc(e.raisedBy) + ' → ' + esc(e.to) + '<br>' + esc(e.message) +
         '<form class="inline-form" data-answer="' + e.id + '"><label class="wide">Your answer <input name="result" maxlength="1000" required></label> <button class="button secondary" type="submit">Answer</button></form></li>').join('') + '</ul></div></div>' : '') +
       '<div class="card"><div class="card-body"><form id="find-form" class="inline-form"><label class="wide">Find a device <input name="q" placeholder="IMEI, last digits, vehicle or dealer" maxlength="40" autocomplete="off"></label> <button class="button secondary" type="submit">Find</button></form><div id="find-out"></div></div></div>' +
@@ -69,8 +76,9 @@
         '<label>How many <input name="count" type="number" min="1" max="500" value="50"></label> <span class="sub">or rows</span> ' +
         '<label>From <input name="fromRow" type="number" min="1" class="narrow"></label> <label>To <input name="toRow" type="number" min="1" class="narrow"></label> <button class="button secondary" type="submit">Assign</button>' +
         '<span class="sub">Rows follow the category list, oldest first (row 1 = oldest). If you fill in rows, "how many" is ignored.</span></form>' : '') + '</div></div>' +
-      '<div class="card"><div class="card-head"><h2>My devices</h2><select id="mw-filter"><option value="">All</option><option value="never">Never called</option><option value="callback">Call-back due</option><option value="fota">Older firmware</option><option value="power">Low main power</option></select></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th>Last note</th><th>Type</th><th>Main V</th><th>Battery V</th><th>CSQ</th><th>GPS</th><th>Firmware</th><th>APM last data</th><th></th><th></th></tr></thead><tbody>' +
+      '<div class="card"><div class="card-head"><h2>My devices</h2><span class="mw-tools"><select id="mw-cat"><option value="">All categories</option>' + [...new Set(mine.map(m => m.category))].sort().map(k => '<option value="' + esc(k) + '"' + (mw.cat === k ? ' selected' : '') + '>' + esc(k) + ' (' + mine.filter(m => m.category === k).length + ')</option>').join('') + '</select> <select id="mw-filter"><option value="">All</option><option value="never">Never called</option><option value="callback">Call-back due</option><option value="fota">Older firmware</option><option value="power">Low main power</option></select> <span id="mw-pager" class="sub"></span></span></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th>Last note</th><th>Type</th><th>Main V</th><th>Battery V</th><th>CSQ</th><th>GPS</th><th>Firmware</th><th>APM last data</th><th></th><th></th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="13" class="sub">Nothing yet. Take devices above.</td></tr>') + '</tbody></table></div></div>';
+    applyMw();
   }
 
   // ---------- Follow-up ----------
@@ -78,10 +86,9 @@
     imei = imei || (current && current.imei); if (!imei) return setView('mywork');
     checkRun++; voiceDraft = null; if (rec) { rec.abort(); rec = null; }
     const box = startBox();
-    const c = await load(); const v = await api('/api/followup/' + encodeURIComponent(imei));
-    const people = await api('/api/followup/people'), causes = (await api('/api/followup/escalations')).causes;
-    const act = activityCard(await api('/api/followup/history/' + encodeURIComponent(imei)));
-    const who = (await contactCard(imei)) + (await deviceCard(imei)) + (await commandBlock(imei));
+    const e = encodeURIComponent(imei);
+    const [c, v, people, esc0, hist, cc, dc, cb] = await Promise.all([load(), api('/api/followup/' + e), api('/api/followup/people'), api('/api/followup/escalations'), api('/api/followup/history/' + e), contactCard(imei), deviceCard(imei), commandBlock(imei)]);
+    const causes = esc0.causes, act = activityCard(hist), who = cc + dc + cb;
     current = { imei, v };
     const o = v.open;
     const head = (typeof catStale === 'function' ? catStale() : '') + '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + (v.firstInactiveAt ? ' · first seen inactive ' + esc(when(v.firstInactiveAt)) : '') + '</p></div>' +
@@ -149,7 +156,7 @@
   // Dictation uses Chrome's own speech recognition (Google's service: the audio goes to Google, and it needs internet).
   document.addEventListener('click', e => {
     const b = e.target.closest('#v-rec'); if (!b || !current) return;
-    if (rec) { rec.stop(); return; }
+    if (rec) { rec.stop(); b.textContent = '● Dictate'; vstatus('Stopped.'); return; }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { vstatus('Dictation needs Google Chrome.', true); return; }
     const lang = $('v-lang').value, recImei = current.imei; localStorage.setItem('voiceLang', lang);
@@ -163,7 +170,7 @@
     };
     r.onerror = ev => vstatus(ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? 'Allow the microphone, and open the page with https.' : ev.error === 'network' ? 'Dictation needs internet.' : ev.error === 'no-speech' ? 'Nothing heard. Try again.' : 'Dictation stopped: ' + ev.error, true);
     r.onend = () => {
-      rec = null; b.textContent = '● Dictate';
+      rec = null; b.textContent = '● Dictate'; if (!said.trim()) vstatus('Stopped. Nothing was heard.');
       if (said.trim() && current && current.imei === recImei) { voiceDraft = { imei: recImei, en: said.trim(), orig: said.trim(), lang }; vstatus('Done. Check the text, fix it if needed, then save the note.'); }
     };
     vstatus('Listening… speak now'); b.textContent = '■ Stop'; r.start();
@@ -204,10 +211,21 @@
       ['GPS', gpsText(d) === '–' ? '' : gpsText(d)], ['Ignition', d.ignition === null ? '' : d.ignition ? 'On' : 'Off'], ['Last packet', when(d.packetAt)], ['APM last data', when(d.apmLastData)], ['TN last data', when(d.tnLastData)]]) +
       '<p class="fw">Firmware: ' + fwCell(d) + '</p><p><button class="button secondary" data-fu-raw="' + esc(imei) + '">Show raw data</button></p><div id="raw-box"></div>');
   }
+  // My devices: filter by category and by flag, 25 a page.
+  const mw = { cat: '', flag: '', page: 1 }, MW_SIZE = 25;
+  function applyMw() {
+    const rows = [...document.querySelectorAll('tr[data-flags]')], hit = rows.filter(r => (!mw.cat || r.dataset.cat === mw.cat) && (!mw.flag || r.dataset.flags.split(' ').includes(mw.flag)));
+    const pages = Math.max(1, Math.ceil(hit.length / MW_SIZE)); mw.page = Math.min(Math.max(1, mw.page), pages);
+    const show = new Set(hit.slice((mw.page - 1) * MW_SIZE, mw.page * MW_SIZE));
+    rows.forEach(r => { r.hidden = !show.has(r); });
+    const p = $('mw-pager'); if (p) p.innerHTML = hit.length + ' device' + (hit.length === 1 ? '' : 's') + (pages > 1 ? ' · <button class="button secondary" data-fu="mw-page" data-v="-1"' + (mw.page <= 1 ? ' disabled' : '') + '>‹ Prev</button> page ' + mw.page + ' of ' + pages + ' <button class="button secondary" data-fu="mw-page" data-v="1"' + (mw.page >= pages ? ' disabled' : '') + '>Next ›</button>' : '');
+    const f = $('mw-filter'); if (f) f.value = mw.flag;
+  }
   document.addEventListener('change', e => {
-    if (e.target.id !== 'mw-filter') return;
-    document.querySelectorAll('tr[data-flags]').forEach(r => { r.hidden = !!e.target.value && !r.dataset.flags.split(' ').includes(e.target.value); });
+    if (e.target.id === 'mw-filter') mw.flag = e.target.value; else if (e.target.id === 'mw-cat') mw.cat = e.target.value; else return;
+    mw.page = 1; applyMw();
   });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-fu=mw-page]'); if (b) { mw.page += +b.dataset.v; applyMw(); } });
   document.addEventListener('change', async e => {
     if (e.target.id !== 'confirm-cat' || !e.target.value || !current) return;
     try { await api('/api/followup/' + encodeURIComponent(current.imei) + '/confirm-category', { category: e.target.value }); toast('Category confirmed: ' + e.target.value); } catch (x) { toast(x.message); }

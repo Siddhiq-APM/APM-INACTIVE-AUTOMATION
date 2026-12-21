@@ -38,6 +38,10 @@ public sealed class ApmCommandApi(HttpClient http, CredentialVault vault, Micros
                     if (doc.RootElement.TryGetProperty("success", out var s) && s.ValueKind == JsonValueKind.False) ok = false;
                     foreach (var k in new[] { "message", "Message", "result", "error" })
                         if (doc.RootElement.TryGetProperty(k, out var m) && m.ValueKind == JsonValueKind.String) { msg = m.GetString(); break; }
+                    // The device's own answer ("response", else "rawResponse") is the useful part: show it after APM's "Command sent."
+                    foreach (var k in new[] { "response", "rawResponse" })
+                        if (doc.RootElement.TryGetProperty(k, out var rr) && rr.ValueKind == JsonValueKind.String && rr.GetString() is { Length: > 0 } ans)
+                        { msg = (msg is { Length: > 0 } ? msg + " " : "") + ans.Replace("\r\n", " ").Replace("\n", " ").Trim(); break; }
                 }
             }
             catch (JsonException) { msg = body.Length > 0 && body.Length < 300 && ok ? body : null; }
