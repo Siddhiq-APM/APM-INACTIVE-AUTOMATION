@@ -147,3 +147,6 @@ NEW IN VERSION 2.15.0
 
 NEW IN VERSION 2.15.1
   The left menu now scrolls, so every item (Users, Send command and more) can be reached. The follow-up overview shows the customer categories C and Z. Passwords cannot be viewed (they are stored scrambled); an admin uses Users > New one-time password.
+
+NEW IN VERSION 2.15.2
+  The APM logo now also shows for staff who sign in through the relay (Chrome on another PC).

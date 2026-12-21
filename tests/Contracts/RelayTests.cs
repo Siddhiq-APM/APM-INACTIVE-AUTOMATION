@@ -15,7 +15,7 @@ static class RelayTests
     static async Task RunAsync()
     {
         // Only viewing and downloads reach the monitoring PC.
-        foreach (var p in new[] { "/", "/index.html", "/app.js", "/styles.css", "/api/status", "/api/attention", "/api/categories",
+        foreach (var p in new[] { "/", "/index.html", "/app.js", "/styles.css", "/logo.png", "/api/status", "/api/attention", "/api/categories",
             "/api/devices", "/api/devices/861329081155377", "/api/events", "/api/events/a1b2-c3", "/api/health", "/api/issues",
             "/api/reports/summary.xlsx", "/api/reports/categories.xlsx", "/api/reports/logs.zip", "/api/diagnostics.zip" })
         {

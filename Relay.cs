@@ -24,7 +24,7 @@ public static partial class RelayRules
 {
     static readonly HashSet<string> Exact = new(StringComparer.Ordinal)
     {
-        "/", "/index.html", "/app.js", "/login.js", "/followup.js", "/styles.css", "/favicon.ico", "/api/me", "/api/auth/state",
+        "/", "/index.html", "/app.js", "/login.js", "/followup.js", "/styles.css", "/logo.png", "/favicon.ico", "/api/me", "/api/auth/state",
         "/api/status", "/api/attention", "/api/categories", "/api/devices", "/api/events", "/api/health", "/api/issues",
         "/api/reports/summary.xlsx", "/api/reports/categories.xlsx", "/api/reports/logs.zip", "/api/diagnostics.zip",
     };
