@@ -180,3 +180,6 @@ NEW IN VERSION 2.16.0
 
 NEW IN VERSION 2.16.1
   The pages are snappier: the browser asks for the small status every 5 seconds but the large lists (events, categories) only every 30 seconds, never stacks requests on a slow link, pauses while the tab is hidden, and no longer redraws a table that has not changed.
+
+NEW IN VERSION 2.16.2
+  On My work: click an alert to open its device, and a new "Find a device" box opens any device by full or partial IMEI, vehicle or dealer.

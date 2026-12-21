@@ -432,3 +432,5 @@ fieldset.pick{border:1px solid var(--line);border-radius:10px;padding:10px 14px 
 .card-body ul:not(.plain),.card-body ol{margin:4px 0 12px;padding-left:20px;line-height:1.55}.card-body li{margin:2px 0}
 .card-body .fu-age{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
 details>summary{cursor:pointer}details[open]>summary{margin-bottom:8px}
+
+.fu-page ul.plain li[data-fu]{cursor:pointer}.fu-page ul.plain li[data-fu]:hover{background:#eef7fc}
