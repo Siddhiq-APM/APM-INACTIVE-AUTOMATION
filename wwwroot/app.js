@@ -307,18 +307,19 @@ function renderPulse(p) {
     (p.alerts ? hp('warn', '🔔 ' + p.alerts + ' new') : '') + '<span class="hnote">Times in IST</span>';
 }
 async function poll(first) {
-  if (window.ME && window.ME.role === 'Support') { try { renderPulse(await api('/api/followup/pulse')); } catch (x) { renderHealth(true); } return; }
+  const support = window.ME && window.ME.role === 'Support';
   try {
     status = await api('/api/status');
     if (window.ME && window.ME.role !== 'Admin') status.remote = true; // view only for everyone but the admin; the server refuses the rest anyway
-    loginAlert();
+    if (!support) loginAlert();
     const [evs, att, cats] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention), api('/api/categories')]);
     attention = att; catChanges = cats;
     addEvents(evs, initialLoaded); initialLoaded = true;
     renderHealth();
+    if (support) { try { const p = await api('/api/followup/pulse'); $('healthbar').insertAdjacentHTML('beforeend', hp('ok', 'My open: ' + p.myOpen) + (p.alerts ? hp('warn', '🔔 ' + p.alerts + ' new') : '')); } catch { /* the monitor header is enough */ } }
     if (view === 'monitor' && !busy()) renderMonitor();
     else if (view === 'devices') loadDevices(true); // rows, chips and filter results follow the data; only the table body is replaced
-  } catch (x) { renderHealth(true); }
+  } catch (x) { if (support) { try { renderPulse(await api('/api/followup/pulse')); return; } catch { /* fall through */ } } renderHealth(true); }
 }
 setInterval(poll, 5000);
 window.addEventListener('focus', () => poll());
@@ -374,6 +375,7 @@ function srvBlock(name, s) {
     '<dt>' + esc(s.confirmed) + ' since</dt><dd>' + esc(date(s.since)) + '</dd><dt>Last checked</dt><dd>' + esc(date(s.lastCheckedAt)) + '</dd></dl></div>';
 }
 async function openDetail(imei, focusId) {
+  if (window.ME && window.ME.role === 'Support') { toast('Device details are for leads. Take the device from My work to see its data.'); return; }
   try {
     const d = await api('/api/devices/' + encodeURIComponent(imei));
     const evs = d.events.map(e => {

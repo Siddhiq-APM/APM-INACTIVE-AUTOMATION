@@ -165,3 +165,6 @@ NEW IN VERSION 2.15.6
 
 NEW IN VERSION 2.15.7
   The footer now shows the real version number.
+
+NEW IN VERSION 2.15.8
+  Support staff can now see the Live monitor (read-only). Devices, Reports, Settings and the health log stay with leads and admins.
