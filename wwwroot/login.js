@@ -17,7 +17,7 @@
   function form(title, intro, fields, button, onSubmit) {
     const error = el('p', { class: 'gate-error', role: 'alert' });
     const submit = el('button', { class: 'button', type: 'submit', text: button });
-    const f = el('form', { class: 'gate-card' }, el('h1', { text: title }), intro ? el('p', { class: 'sub', text: intro }) : '', ...fields, error, submit);
+    const f = el('form', { class: 'gate-card' }, el('img', { class: 'gate-logo', src: '/logo.png', alt: 'APM' }), el('h1', { text: title }), intro ? el('p', { class: 'sub', text: intro }) : '', ...fields, error, submit);
     f.addEventListener('submit', async (ev) => {
       ev.preventDefault(); error.textContent = ''; submit.disabled = true;
       const values = Object.fromEntries(new FormData(f).entries());
@@ -63,7 +63,7 @@
     const out = el('button', { class: 'button secondary', type: 'button', text: 'Sign out' });
     out.addEventListener('click', async () => { await send('/api/auth/logout', {}); location.reload(); });
     document.querySelector('.topbar')?.append(el('span', { class: 'who' }, el('b', { text: me.displayName }), ' · ' + me.role + ' ', out));
-    for (const src of ['/followup.js?v=20261223-voice', '/app.js?v=20261223-voice']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
+    for (const src of ['/followup.js?v=20261224-apm', '/app.js?v=20261224-apm']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
   }
 
   async function start() {

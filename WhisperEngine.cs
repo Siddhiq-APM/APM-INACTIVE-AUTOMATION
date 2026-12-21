@@ -57,7 +57,7 @@ public sealed class WhisperEngine(string dataDir, IProcessRunner run) : IVoiceEn
                 if (c != 0) throw new ClaimRefused("The voice engine could not read this recording.");
                 return Clean(o);
             }
-            if (lang == "en") { var t = await Pass(false); return new(t, t); }
+            if (lang == "en" || lang.EndsWith("-same")) { lang = lang.Replace("-same", ""); var t = await Pass(false); return new(t, t); }
             var english = await Pass(true); var original = await Pass(false);
             return new(english, original);
         }

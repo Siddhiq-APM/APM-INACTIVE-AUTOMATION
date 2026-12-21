@@ -399,3 +399,22 @@ body:not([data-role=Admin]):not([data-role=Lead]) .lead-only{display:none}
 .kpis.kpis3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .raw{font-size:11px;word-break:break-all;color:var(--muted)}
 .voice-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.voice-row .bad,.sub.bad{color:var(--bad,#b3261e)}
+/* ---- APM identity: the logo's sky blue on white, deep navy for the side bar ---- */
+:root{--apm:#41bcec;--apm-2:#1a9fd6;--apm-3:#0e6f9c;--navy:#0b2e4a;--navy-2:#08203a;--ink:#12283b;--muted:#5f7385;--line:#dbe7f0;--green:#1a9fd6;--green-2:#0e6f9c;--pale:#e8f6fd;--bg:#f3f8fc;--blue:#1a9fd6}
+body{background:radial-gradient(1200px 500px at 80% -10%,#d9f0fb 0,transparent 60%),#f3f8fc}
+.sidebar{background:linear-gradient(180deg,var(--navy) 0,var(--navy-2) 100%);color:#d3e6f3}
+.sidebar:after{border-color:#41bcec33}
+.sidebar .nav-item.active{background:#41bcec2e;box-shadow:inset 3px 0 var(--apm);color:#fff}
+.sidebar .workspace small,.sidebar-bottom p,.nav-label,.version,.brand-sub{color:#8db6cf}.nav-item{color:#b9d4e6}
+.brand-mark{background:#fff;box-shadow:0 4px 14px #41bcec55;display:inline-grid;place-items:center;padding:5px}.brand-mark img{width:100%;height:100%;object-fit:contain}
+.topbar{background:#ffffffe6;border-bottom:1px solid var(--line)}.shell{background:transparent}
+.eyebrow{color:var(--apm-3);background:var(--pale)}
+.button{background:linear-gradient(180deg,#4cc4f1,var(--apm-2));color:#fff;box-shadow:0 1px 2px #0e6f9c33}.button:hover{box-shadow:0 4px 12px #1a9fd655}
+.button.secondary{background:#fff;color:var(--apm-3);border-color:#bfe3f4}.button.secondary:hover{border-color:var(--apm)}.button.danger{background:#fff}
+.metric{border-top-color:var(--apm-2)}.metrics .metric:nth-child(2){border-top-color:var(--apm)}.metrics .metric:nth-child(3){border-top-color:#0e6f9c}
+.card-head{background:linear-gradient(180deg,#f9fcfe,#fff)}thead{background:#f1f8fc}th{color:#4f6b80}tbody tr:hover{background:#f1f9fd}
+dialog{background:#f7fbfe}a{color:var(--apm-3)}
+.operations-hero{background:linear-gradient(125deg,#0b2e4a,#0e5f8c 70%,#1a9fd6)}.operations-hero:after{border-color:#9fe0f855}
+.dashboard-progress{background:linear-gradient(135deg,#fff,#eaf6fd)}.progress-ring circle:last-of-type{stroke:var(--apm-2)}
+.gate-logo{width:72px;height:auto;justify-self:center}.gate-card{border-top:4px solid var(--apm)}.gate-card h1{text-align:center}.gate-card>.sub{text-align:center}
+:focus-visible{outline:2px solid var(--apm-2);outline-offset:2px}

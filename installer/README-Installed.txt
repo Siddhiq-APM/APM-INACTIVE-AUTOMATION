@@ -141,3 +141,6 @@ NEW IN VERSION 2.13.0
 
 NEW IN VERSION 2.14.0
   Voice notes: on the follow-up page a person records a note in Tamil, Hindi or English; it is written down as English on the monitoring PC (original text kept beside it) and put in the note box to check and save. An admin installs the voice engine once in Settings > Commands (about 1.55 GB, checked file by file). Nothing leaves the PC. The recording is deleted as soon as the text is made. Staff computers need a microphone and the page opened over https (or on the monitoring PC itself).
+
+NEW IN VERSION 2.15.0
+  APM look: blue and white with the APM logo. Voice notes: the voice engine now installs itself the first time the app starts (about 1.5 GB, needs internet once; progress shows in Settings > Commands). New choice when recording: Tamil to Tamil text, or Hindi to Hindi text, besides English text.

@@ -12,7 +12,7 @@ public interface IVoiceEngine { Task<VoiceText> TranscribeAsync(string audioPath
 public sealed class VoiceService
 {
     public const int ChunkMax = 5 * 1024, ChunksMax = 150; // 150 x 5 KB covers 3 minutes of speech at about 16 kbit/s
-    public static readonly string[] Languages = ["ta", "hi", "en"];
+    public static readonly string[] Languages = ["ta", "ta-same", "hi", "hi-same", "en"]; // "-same": write it in the language spoken, no English
     readonly FollowupDb db; readonly AssignmentService assignments; readonly IVoiceEngine engine; readonly string dir; readonly Func<DateTimeOffset> clock;
     readonly object gate = new(); Task worker = Task.CompletedTask; bool pumping;
 

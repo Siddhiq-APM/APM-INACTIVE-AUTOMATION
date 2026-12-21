@@ -52,6 +52,8 @@ static class VoiceEngineTests
         run.Calls.Clear(); var en = await eng.TranscribeAsync(audio, "en", default);
         T.Equal(2, run.Calls.Count, "English: ffmpeg and one pass"); T.True(!run.Calls[1].Args.Contains("-tr") && en.English == en.Original, "same text for both");
         run.Calls.Clear(); await eng.TranscribeAsync(audio, "hi", default); T.True(run.Calls[1].Args.Contains("hi") && run.Calls[1].Args.Contains("-tr"), "Hindi works like Tamil");
+        run.Calls.Clear(); var same = await eng.TranscribeAsync(audio, "ta-same", default);
+        T.Equal(2, run.Calls.Count, "Tamil to Tamil: ffmpeg and one pass"); T.True(!run.Calls[1].Args.Contains("-tr") && run.Calls[1].Args.Contains("ta") && !run.Calls[1].Args.Contains("ta-same") && same.English == same.Original, "spoken language kept, no translation");
         T.True(run.Calls.All(c => !c.Args.Any(a => a.Contains(' ') && a.StartsWith("-"))), "arguments go as a list, not a command line");
 
         run.Calls.Clear(); run.FailExe = 2; var failed = false;
