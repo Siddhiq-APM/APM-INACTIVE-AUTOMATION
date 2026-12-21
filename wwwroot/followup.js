@@ -138,7 +138,7 @@
   let autoChecked = null;
   // Who to call: everything APM and TN say about the owner and the dealer. Shown for the devices you hold (a lead or admin: any).
   const tel = v => { const n = String(v || '').replace(/[^\d+]/g, ''); return n.length >= 6 ? '<a href="tel:' + esc(n) + '">' + esc(v) + '</a>' : esc(v || ''); };
-  const dl = rows => '<dl>' + rows.filter(r => r[1]).map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + (r[2] ? r[1] : esc(r[1])) + '</dd>').join('') + '</dl>';
+  const dl = rows => '<table class="kv"><tbody>' + rows.filter(r => r[1]).map(r => '<tr><th scope="row">' + esc(r[0]) + '</th><td>' + (r[2] ? r[1] : esc(r[1])) + '</td></tr>').join('') + '</tbody></table>';
   // ---------- Voice notes ----------
   let voiceDraft = null, rec = null;
   const voiceControls = () => '<div class="voice-row"><label>Speak <select id="v-lang"><option value="ta">Tamil → English text</option><option value="ta-same">Tamil → Tamil text</option><option value="hi">Hindi → English text</option><option value="hi-same">Hindi → Hindi text</option><option value="en">English</option></select></label> ' +
@@ -225,12 +225,13 @@
   const num = (x, d) => (x === null || x === undefined) ? '–' : (typeof x === 'number' ? x.toFixed(d === undefined ? 0 : d) : x);
   const fwCell = d => d.firmware ? esc(d.firmware) + (d.firmwareOlder ? ' <span class="hpill bad" title="Standard for ' + esc(d.deviceType) + ' is ' + esc(d.firmwareStandard) + '">Older, FOTA required</span>' : '') : '–';
   const gpsText = d => d.gpsFixed === null || d.gpsFixed === undefined ? '–' : (d.gpsFixed ? 'Fixed' : 'No fix') + (d.sats !== null && d.sats !== undefined ? ', ' + d.sats + ' sats' : '');
+  const kv = rows => '<table class="kv"><tbody>' + rows.map(r => '<tr><th scope="row">' + esc(r[0]) + '</th><td>' + (r[1] === '' || r[1] === null || r[1] === undefined ? '–' : esc(r[1])) + '</td></tr>').join('') + '</tbody></table>';
   async function deviceCard(imei) {
     const wrap = body => '<div class="card" id="devcard"><div class="card-head"><h2>Device data</h2></div><div class="card-body">' + body + '</div></div>';
     let d; try { d = await api('/api/followup/device/' + encodeURIComponent(imei)); } catch (x) { return wrap('<p class="sub">' + esc(x.message) + '</p>'); }
-    return wrap(dl([['Type', d.deviceType], ['Main power', d.mainVolts === null ? '' : num(d.mainVolts, 1) + ' V' + (d.mainOk === false ? ' (low)' : '')], ['Battery', d.batteryVolts === null ? '' : num(d.batteryVolts, 1) + ' V'], ['Signal (CSQ)', d.csq === null ? '' : String(d.csq)],
+    return wrap(kv([['Type', d.deviceType], ['Main power', d.mainVolts === null ? '' : num(d.mainVolts, 1) + ' V' + (d.mainOk === false ? ' (low)' : '')], ['Battery', d.batteryVolts === null ? '' : num(d.batteryVolts, 1) + ' V'], ['Signal (CSQ)', d.csq === null ? '' : String(d.csq)],
       ['GPS', gpsText(d) === '–' ? '' : gpsText(d)], ['Ignition', d.ignition === null ? '' : d.ignition ? 'On' : 'Off'], ['Last packet', when(d.packetAt)], ['APM last data', when(d.apmLastData)], ['TN last data', when(d.tnLastData)]]) +
-      '<p>Firmware: ' + fwCell(d) + '</p><p><button class="button secondary" data-fu-raw="' + esc(imei) + '">Show raw data</button></p><div id="raw-box"></div>');
+      '<p class="fw">Firmware: ' + fwCell(d) + '</p><p><button class="button secondary" data-fu-raw="' + esc(imei) + '">Show raw data</button></p><div id="raw-box"></div>');
   }
   document.addEventListener('change', e => {
     if (e.target.id !== 'mw-filter') return;
@@ -246,9 +247,9 @@
     if (box.dataset.open) { box.innerHTML = ''; box.dataset.open = ''; b.textContent = 'Show raw data'; return; }
     b.disabled = true; box.textContent = 'Reading from APM…';
     try {
-      const r = await api('/api/followup/device/' + encodeURIComponent(b.dataset.fuRaw) + '/raw?minutes=120');
+      const r = await api('/api/followup/device/' + encodeURIComponent(b.dataset.fuRaw) + '/raw?minutes=1440');
       box.dataset.open = '1'; b.textContent = 'Hide raw data';
-      box.innerHTML = '<p class="sub">Newest ' + r.packets.length + ' of ' + r.total + ' packets in the last 2 hours.</p>' + (r.packets.length ? '<div class="table-wrap"><table class="compact packets"><thead><tr><th>Time</th><th>Type</th><th>Main V</th><th>Battery V</th><th>CSQ</th><th>GPS</th><th>Raw</th></tr></thead><tbody>' +
+      box.innerHTML = '<p class="sub">' + (r.packets.length ? 'Newest ' + r.packets.length + ' of ' + r.total + ' packets in the last 24 hours.' : 'APM has no packets from this device in the last 24 hours. The device has not sent data since its last packet shown above.') + '</p>' + (r.packets.length ? '<div class="table-wrap"><table class="compact packets"><thead><tr><th>Time</th><th>Type</th><th>Main V</th><th>Battery V</th><th>CSQ</th><th>GPS</th><th>Raw</th></tr></thead><tbody>' +
         r.packets.map(p => '<tr><td>' + esc(when(p.at)) + '</td><td>' + esc(p.type) + '</td><td>' + num(p.mainVolts, 1) + '</td><td>' + num(p.batteryVolts, 1) + '</td><td>' + num(p.csq) + '</td><td>' + (p.gpsFixed === null ? '–' : p.gpsFixed ? 'Fixed' : 'No fix') + '</td><td><code class="raw">' + esc(p.raw) + '</code></td></tr>').join('') + '</tbody></table></div>' : '<p class="sub">APM holds no packets for this device in that time.</p>');
     } catch (x) { box.textContent = x.message; } finally { b.disabled = false; }
   });
@@ -264,8 +265,10 @@
       ['Chassis', t.chassis], ['RTO', t.rto], ['Class', t.vehicleClass], ['TN status', t.status]]);
     const sims = a && a.sims.length ? '<h4 class="apm-h">SIMs in the device</h4><div class="table-wrap"><table class="compact"><thead><tr><th>Slot</th><th>Operator</th><th>Number</th><th>ICCID</th></tr></thead><tbody>' +
       a.sims.map(r => '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) + '</td><td>' + esc(r[3]) + '</td></tr>').join('') + '</tbody></table></div>' : '';
-    const all = a && a.all.length ? '<details class="apm-all"><summary>Every APM field (' + a.all.length + ')</summary><div class="table-wrap"><table class="compact"><tbody>' +
-      a.all.map(r => '<tr><td class="mono">' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td></tr>').join('') + '</tbody></table></div></details>' : '';
+    const nice = s => s.replace(/\[(\d+)\]/g, ' $1').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._]/g, ' ').replace(/^./, c => c.toUpperCase());
+    const keep = r => r[1] !== '' && r[1] !== null && !/(^|\.)id$|Id$|\.imei$/.test(r[0]) && !/\[([1-9]\d*)\]/.test(r[0]) && r[0] !== 'imei' && r[0] !== 'found';
+    const groups = {}; (a ? a.all : []).filter(keep).forEach(r => { const p = r[0].split('.'); const g = p.length > 1 ? p[0] : 'general'; (groups[g] = groups[g] || []).push([nice(p.slice(p.length > 1 ? 1 : 0).join('.')), r[1]]); });
+    const all = Object.keys(groups).length ? '<details class="apm-all"><summary>More APM details</summary>' + Object.entries(groups).map(([g, rows]) => '<h4 class="apm-h">' + esc(nice(g)) + '</h4>' + kv(rows)).join('') + '</details>' : '';
     return wrap((diff.length ? '<p class="hpill warn">APM and TN give different ' + esc(diff.join(', ')) + '. Check which is right when you call.</p>' : '') + '<div class="sblocks">' + apmBlock + tnBlock + '</div>' + sims + all +
       '<p class="sub">Shown to you for this device only. Opening this is recorded. Do not copy it outside the call.</p>');
   }
@@ -561,7 +564,7 @@
       '<div class="card"><div class="card-body"><form id="cmd-bulk" class="grid-form"><label>Command <select name="cmd">' + list.map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + '</select></label>' +
       '<label class="wide">IMEIs <textarea name="text" rows="5" placeholder="Paste IMEIs, one per line or separated by commas"></textarea></label>' +
       '<label>Or upload a .txt / .csv <input type="file" name="file" accept=".txt,.csv"></label>' +
-      (mine.length ? '<fieldset class="wide"><legend>Or tick devices from My work</legend>' + mine.map(m => '<label class="check"><input type="checkbox" name="pick" value="' + esc(m.imei) + '"> ' + esc(m.imei) + '</label>').join(' ') + '</fieldset>' : '') +
+      (mine.length ? '<fieldset class="wide pick"><legend>Or tick devices from My work (' + mine.length + ')</legend><div class="pick-grid">' + mine.map(m => '<label class="check"><input type="checkbox" name="pick" value="' + esc(m.imei) + '"> ' + esc(m.imei) + '</label>').join('') + '</div></fieldset>' : '') +
       '<button class="button" type="submit">Check the list</button></form></div></div><div id="cmd-preview"></div><div id="cmd-progress"></div>');
     const f = $('cmd-bulk'); if (!f) return;
     f.file.addEventListener('change', async () => { const t = await f.file.files[0]?.text(); if (t) f.text.value = (f.text.value ? f.text.value + '\n' : '') + t; });

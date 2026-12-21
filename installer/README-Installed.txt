@@ -150,3 +150,9 @@ NEW IN VERSION 2.15.1
 
 NEW IN VERSION 2.15.2
   The APM logo now also shows for staff who sign in through the relay (Chrome on another PC).
+
+NEW IN VERSION 2.15.3
+  Device data, customer/dealer details and the APM fields are shown as tables (ids and repeated history removed). Show raw data now looks back 24 hours and says so when APM has no packets.
+
+NEW IN VERSION 2.15.4
+  Tidier forms and lists: the Send command device picker is a neat grid, tick boxes sit beside their text, and headings and lists in cards are spaced properly.

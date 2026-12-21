@@ -419,3 +419,16 @@ dialog{background:#f7fbfe}a{color:var(--apm-3)}
 .gate-logo{width:72px;height:auto;justify-self:center}.gate-card{border-top:4px solid var(--apm)}.gate-card h1{text-align:center}.gate-card>.sub{text-align:center}
 :focus-visible{outline:2px solid var(--apm-2);outline-offset:2px}
 .sidebar{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#41bcec66 transparent}.sidebar::-webkit-scrollbar{width:8px}.sidebar::-webkit-scrollbar-thumb{background:#41bcec66;border-radius:8px}
+.kv{width:100%;border-collapse:collapse;font-size:14px}.kv th{width:240px;text-align:left;font-weight:600;color:var(--muted);padding:8px 12px;border-bottom:1px solid var(--line);background:#f7fbfe}.kv td{padding:8px 12px;border-bottom:1px solid var(--line)}.kv tr:last-child th,.kv tr:last-child td{border-bottom:0}#devcard .kv,.apm-all .kv{border:1px solid var(--line);border-radius:10px;overflow:hidden;display:table}.fw{margin:12px 0 4px;color:var(--muted)}.apm-all summary{cursor:pointer;font-weight:600;color:var(--apm-3);margin:10px 0}
+/* Tick boxes and pick lists: a row, not a stacked field */
+.grid-form label.check,.inline-form label.check{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--ink);font-weight:400}
+.grid-form input[type=checkbox],.inline-form input[type=checkbox]{width:16px;height:16px;padding:0;accent-color:var(--apm-2)}
+fieldset.pick{border:1px solid var(--line);border-radius:10px;padding:10px 14px 14px;margin:0;min-width:0}fieldset.pick legend{padding:0 6px;font-size:13px;font-weight:600;color:var(--apm-3)}
+.pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 12px;max-height:260px;overflow:auto;padding:4px}
+.pick-grid .check{padding:5px 8px;border-radius:7px;font-variant-numeric:tabular-nums}.pick-grid .check:hover{background:var(--pale)}
+.grid-form input[type=file]{padding:6px;background:#fff}.grid-form input[type=file]::file-selector-button{margin-right:10px;border:0;border-radius:7px;padding:6px 12px;background:var(--pale);color:var(--apm-3);font-weight:600;cursor:pointer}
+/* Headings and lists inside cards: spaced and readable everywhere */
+.card-body h3,.fu-page h3{font-size:14px;margin:16px 0 8px;color:var(--apm-3);padding-bottom:4px;border-bottom:1px solid var(--line)}.card-body h3:first-child{margin-top:0}
+.card-body ul:not(.plain),.card-body ol{margin:4px 0 12px;padding-left:20px;line-height:1.55}.card-body li{margin:2px 0}
+.card-body .fu-age{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
+details>summary{cursor:pointer}details[open]>summary{margin-bottom:8px}
