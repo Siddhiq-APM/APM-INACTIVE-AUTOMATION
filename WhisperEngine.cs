@@ -34,7 +34,7 @@ public sealed class WhisperEngine(string dataDir, IProcessRunner run) : IVoiceEn
 
     public static IReadOnlyList<string> WhisperArgs(string model, string wav, string lang, bool translate)
     {
-        List<string> a = ["-m", model, "-f", wav, "-l", lang, "-nt", "-t", Math.Clamp(Environment.ProcessorCount / 2, 2, 8).ToString(), "-mc", "0", "-et", "2.0"];
+        List<string> a = ["-m", model, "-f", wav, "-l", lang, "-nt", "-t", Math.Clamp(Environment.ProcessorCount / 2, 2, 8).ToString(), "-mc", "0"];
         if (translate) a.Add("-tr");
         return a;
     }

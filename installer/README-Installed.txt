@@ -159,3 +159,6 @@ NEW IN VERSION 2.15.4
 
 NEW IN VERSION 2.15.5
   Show raw data: when a device has sent nothing lately, the page now looks back from the last time it was heard (up to 14 days before) and shows what it sent before it stopped.
+
+NEW IN VERSION 2.15.6
+  Tamil to Tamil text now keeps the whole spoken note (it used to stop after the first phrase). The voice install was checked end to end with the real files.
