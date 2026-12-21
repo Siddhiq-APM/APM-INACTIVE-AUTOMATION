@@ -163,7 +163,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
             using var r = q.ExecuteReader(); while (r.Read()) mine.Add((r.GetInt64(0), r.GetString(1)));
         }
         foreach (var m in mine)
-            if (Get(m.Imei).Percent < 100) throw new ClaimRefused($"Device {m.Imei[^6..]} still has steps to do. Leave it with a reason and a reminder first, or finish it.");
+            if (Get(m.Imei).Percent < 100) throw new ClaimRefused($"Device {m.Imei[^6..]} still has steps to do. Leave it with a reason and a reminder first, or finish it. (IMEI {m.Imei})");
     }
 
     public Pause Leave(Session by, long followupId, string reason, DateTimeOffset remindAt, DateTimeOffset now)

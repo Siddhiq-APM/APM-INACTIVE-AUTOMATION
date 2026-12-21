@@ -14,7 +14,7 @@
 [Setup]
 AppId={{9C66D39C-AAEA-4E6C-BD69-B1FC65576B64}
 AppName=APM Inactive Automation
-AppVersion=2.16.5
+AppVersion=2.16.7
 AppPublisher=APM
 DefaultDirName={autopf}\APM Inactive Automation
 DefaultGroupName=APM Inactive Automation

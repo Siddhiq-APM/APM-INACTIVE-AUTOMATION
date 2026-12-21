@@ -454,7 +454,7 @@ function apmFullHtml(f, imei) {
   return '<div class="apm-bar"><span class="sub">Read ' + esc(fullDate(f.at)) + '. Live values update on every check; the rest once a day.</span>' + button + '</div>' +
     '<div class="sblocks">' +
     facts('Live now', [['Vehicle status', l.vehicleStatus], ['Speed', l.speed == null ? null : l.speed + ' km/h'], ['Ignition', l.ignition == null ? null : l.ignition ? 'On' : 'Off'], ['Main power', volts(l.mainVolts)],
-      ['Internal battery', volts(l.batteryVolts)], ['Signal (CSQ)', l.csq], ['GPS fixed', l.gpsFix]], l.at ? date(l.at) : '') +
+      ['Internal battery', volts(l.batteryVolts)], ['Signal (CSQ)', l.csq], ['GPS fixed', l.gpsFix]], l.at ? 'APM status · ' + date(l.at) : '') +
     facts('Vehicle', [['Plate', d.plateNo], ['Chassis', d.chassis], ['Device serial', d.serial], ['Make and model', [i2.deviceMake, i2.deviceModel].filter(Boolean).join(' ')], ['RTO', d.rtoName], ['Purchased', d.dateofUserPurchase], ['Added to APM', d.entryDate]]) +
     facts('Dealer and owner', [['Distributor', d.distributorName], ['Sub-distributor', d.subDistributorName], ['Dealer', d.dealerName], ['Owner', d.endUserName], ['Owner mobile', info.endUserMobile || d.phoneNumber]], 'This PC only') +
     facts('Day totals', [['Running', i2.runningHours], ['Idle', i2.idleHours], ['Stopped', i2.stopHours], ['No data', i2.noDataHours], ['Started', i2.workStartAt], ['Last stop', i2.lastStopAt], ['Last stop at', i2.lastStopLocation],

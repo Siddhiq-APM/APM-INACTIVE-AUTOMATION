@@ -288,7 +288,14 @@
       else if (a === 'sop-del') t.closest('.sop-row').remove();
       else if (a === 'sop-add') { const row = document.createElement('div'); row.className = 'sop-row'; row.dataset.code = ''; row.dataset.kind = 'tick'; row.dataset.choices = ''; row.innerHTML = '<input class="sop-text" maxlength="300"> <label><input type="checkbox" class="sop-opt"> optional</label> <button class="button secondary" type="button" data-fu="sop-del">Remove</button>'; document.querySelector('[data-cat="' + t.dataset.cat + '"]').appendChild(row); row.querySelector('input').focus(); }
       else if (a === 'read') { await api('/api/followup/alerts/' + t.dataset.id + '/read', {}); renderMyWork(); }
-    } catch (x) { toast(x.message, true); }
+    } catch (x) {
+      // "still has steps" names the device that blocks this one: say it on the page with a button that goes straight there.
+      const m = /IMEI (\d{15})/.exec(x.message || '');
+      if (!m) { toast(x.message, true); return; }
+      document.getElementById('fu-block')?.remove();
+      const bar = document.createElement('div'); bar.id = 'fu-block'; bar.className = 'card'; bar.innerHTML = '<div class="card-body"><p><b>' + esc(x.message.replace(/ \(IMEI \d+\)/, '')) + '</b></p><button class="button" data-fu="show" data-imei="' + m[1] + '">Go to ' + m[1] + '</button></div>';
+      (document.querySelector('.fu-page') || document.getElementById('content')).prepend(bar); window.scrollTo(0, 0);
+    }
   });
   document.addEventListener('change', async e => {
     const step = e.target.dataset && (e.target.dataset.fuStep || e.target.dataset.fuChoice); if (!step || !current || !current.v.open) return;

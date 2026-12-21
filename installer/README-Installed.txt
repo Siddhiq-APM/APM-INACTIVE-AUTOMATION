@@ -192,3 +192,9 @@ NEW IN VERSION 2.16.4
 
 NEW IN VERSION 2.16.5
   My work: the heading now counts your devices per category (for example A1 x 50 · B1 x 50), and "Where you stopped" shows only the first 8 so it no longer pushes the rest of your list off the screen.
+
+NEW IN VERSION 2.16.6
+  When another device still has steps to do and blocks starting a new follow-up, the page now says which device and gives a button that goes straight to it.
+
+NEW IN VERSION 2.16.7
+  In the device details, the "Live now" box is labelled as APM's own status reading, so it is clear it can differ from the latest packet shown above it (signal and battery change from one reading to the next).
