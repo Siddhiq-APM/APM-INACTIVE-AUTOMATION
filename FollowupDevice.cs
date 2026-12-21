@@ -32,15 +32,28 @@ public sealed class FollowupDeviceService(StateStore store, AssignmentService as
     public async Task<object> RawAsync(Session by, string imei, int minutes, DateTimeOffset now, CancellationToken ct)
     {
         Allowed(by, imei); minutes = Math.Clamp(minutes, 5, 1440);
+        var s = store.Read();
         var r = await apm.GetAsync(imei, now.AddMinutes(-minutes), now, true, ct);
         if (!r.Ok) throw new ClaimRefused("APM did not answer. Try again in a moment.");
+        // Nothing lately: APM keeps its logs, so look back from the last time the device was heard, to see what it sent before it stopped.
+        DateTimeOffset? last = new[] { s.Status.GetValueOrDefault(imei)?.Apm.LastDataAt, s.Latest(imei)?.At }.Where(x => x is not null).Max();
+        DateTimeOffset? anchored = null;
+        if (r.Logs.Count == 0 && last is { } l && l < now.AddMinutes(-minutes))
+        {
+            foreach (var span in new[] { TimeSpan.FromHours(6), TimeSpan.FromDays(3), TimeSpan.FromDays(14) })
+            {
+                var back = await apm.GetAsync(imei, l.AddMinutes(2) - span, l.AddMinutes(2), true, ct);
+                if (!back.Ok) break;
+                if (back.Logs.Count > 0) { r = back; anchored = l; break; }
+            }
+        }
         audit.Write(by.UserId, "raw.view", imei, null, now);
         var packets = r.Logs.OrderByDescending(l => l.LogAt).Take(50).Select(l =>
         {
             var p = Ais140.ToPacket(l.LogAt, l.Data); var v = p.Pvt;
             return new { at = l.LogAt, type = p.PacketType ?? "other", raw = l.Data, mainVolts = v?.MainVoltage, batteryVolts = v?.BatteryVoltage, csq = v?.Gsm, gpsFixed = v?.GpsFix };
         }).ToList();
-        return new { imei, minutes, total = r.Logs.Count, packets };
+        return new { imei, minutes, total = r.Logs.Count, packets, lastHeard = last, olderThanWindow = anchored is not null };
     }
 
     public object Data(Session by, string imei, DateTimeOffset now) => Snapshot(Allowed(by, imei), imei);

@@ -68,13 +68,21 @@ static class FollowupDeviceTests
         T.Equal("PVT", raw.GetProperty("packets")[0].GetProperty("type").GetString(), "type named");
         T.True(raw.GetProperty("packets")[0].GetProperty("raw").GetString()!.StartsWith("$PVT"), "the raw text is there");
         await svc.RawAsync(a, Neo, 1, T0, default); T.Equal(5, fake.Minutes, "and at least five minutes");
+        // the device stopped sending days ago: APM still holds its logs, so the page shows what it sent before it stopped
+        fake.Cutoff = T0;
+        var later = J(await svc.RawAsync(a, Neo, 120, T0.AddDays(5), default));
+        T.True(later.GetProperty("olderThanWindow").GetBoolean() && later.GetProperty("packets").GetArrayLength() > 0, "nothing lately: the packets from before it stopped are shown");
+        T.True(later.GetProperty("lastHeard").GetDateTimeOffset() <= T0, "and the time it was last heard is given");
+        var recent = J(await svc.RawAsync(a, Neo, 120, T0, default)); T.False(recent.GetProperty("olderThanWindow").GetBoolean(), "a device heard lately is read as before");
+        fake.Cutoff = DateTimeOffset.MinValue; var none = J(await svc.RawAsync(a, Neo, 120, T0.AddDays(5), default)); T.Equal(0, none.GetProperty("packets").GetArrayLength(), "if APM holds nothing at all, the list is empty, not an error");
+        fake.Cutoff = null;
         var denied = false; try { await svc.RawAsync(b, Neo, 60, T0, default); } catch (ForbiddenException) { denied = true; }
         T.True(denied, "support cannot read another person's raw packets");
         using (var c = db.Open())
         {
             using var q2 = c.CreateCommand(); q2.CommandText = "SELECT COUNT(*), COALESCE(MAX(length(COALESCE(detail,''))),0) FROM audit WHERE action = 'raw.view' AND imei = $i"; q2.Parameters.AddWithValue("$i", Neo);
             using var r = q2.ExecuteReader(); r.Read();
-            T.Equal(2, r.GetInt32(0), "each successful raw view is audited"); T.Equal(0, r.GetInt32(1), "with no packet text in it");
+            T.Equal(5, r.GetInt32(0), "each successful raw view is audited"); T.Equal(0, r.GetInt32(1), "with no packet text in it");
         }
         fake.Fail = true;
         var failed = false; try { await svc.RawAsync(a, Neo, 60, T0, default); } catch (ClaimRefused) { failed = true; }
@@ -83,12 +91,12 @@ static class FollowupDeviceTests
 
     sealed class FakeApm(int count) : IApmEvidenceSource
     {
-        public int Minutes; public bool Fail;
+        public int Minutes; public bool Fail; public DateTimeOffset? Cutoff;
         public Task<ApmResult> GetAsync(string imei, DateTimeOffset from, DateTimeOffset to, bool includeLogs, CancellationToken ct)
         {
             Minutes = (int)(to - from).TotalMinutes;
             if (Fail) return Task.FromResult(new ApmResult(false, 500, "boom", null, []));
-            var rows = Enumerable.Range(0, count).Select(i => new ApmLogRow(to.AddMinutes(-i), "$PVT,APMG,1.6.2,NR,01,L," + imei + ",TN00XX0000,1,21122026,060000,12.9716,N,77.5946,E,0.0,90,9,900,1.2,0.9,Airtel,1,12.4,12.4,4.1,0,C,25*")).ToList();
+            var rows = Cutoff is { } cut && to > cut ? [] : Enumerable.Range(0, count).Select(i => new ApmLogRow(to.AddMinutes(-i), "$PVT,APMG,1.6.2,NR,01,L," + imei + ",TN00XX0000,1,21122026,060000,12.9716,N,77.5946,E,0.0,90,9,900,1.2,0.9,Airtel,1,12.4,12.4,4.1,0,C,25*")).ToList();
             return Task.FromResult(new ApmResult(true, 200, null, to, rows));
         }
     }

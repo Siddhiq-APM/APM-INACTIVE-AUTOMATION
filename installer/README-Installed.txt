@@ -156,3 +156,6 @@ NEW IN VERSION 2.15.3
 
 NEW IN VERSION 2.15.4
   Tidier forms and lists: the Send command device picker is a neat grid, tick boxes sit beside their text, and headings and lists in cards are spaced properly.
+
+NEW IN VERSION 2.15.5
+  Show raw data: when a device has sent nothing lately, the page now looks back from the last time it was heard (up to 14 days before) and shows what it sent before it stopped.
