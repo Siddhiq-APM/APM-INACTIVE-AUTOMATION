@@ -162,3 +162,6 @@ NEW IN VERSION 2.15.5
 
 NEW IN VERSION 2.15.6
   Tamil to Tamil text now keeps the whole spoken note (it used to stop after the first phrase). The voice install was checked end to end with the real files.
+
+NEW IN VERSION 2.15.7
+  The footer now shows the real version number.

@@ -53,7 +53,7 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
 
     public void Logout(string token) => sessions.End(token);
 
-    public Outcome Me(Session s) => new(200, new { username = s.Username, role = s.Role.ToString(), displayName = s.DisplayName, mustChange = s.MustChange });
+    public Outcome Me(Session s) => new(200, new { username = s.Username, role = s.Role.ToString(), displayName = s.DisplayName, mustChange = s.MustChange, version = typeof(AuthFlow).Assembly.GetName().Version?.ToString(3) });
 
     public Outcome ChangePassword(Session s, string current, string next, DateTimeOffset now)
     {

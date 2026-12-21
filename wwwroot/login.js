@@ -57,13 +57,13 @@
     const me = await r.json();
     if (me.mustChange) return changeForm();
     gate.hidden = true; gate.replaceChildren();
-    window.ME = me;
+    window.ME = me; const ver = document.querySelector('.version'); if (ver && me.version) ver.textContent = 'APM-IA / v' + me.version;
     document.body.dataset.role = me.role;
     document.body.classList.add('role-' + me.role.toLowerCase());
     const out = el('button', { class: 'button secondary', type: 'button', text: 'Sign out' });
     out.addEventListener('click', async () => { await send('/api/auth/logout', {}); location.reload(); });
     document.querySelector('.topbar')?.append(el('span', { class: 'who' }, el('b', { text: me.displayName }), ' · ' + me.role + ' ', out));
-    for (const src of ['/followup.js?v=20261225-v', '/app.js?v=20261225-v']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
+    for (const src of ['/followup.js?v=20261226-w', '/app.js?v=20261226-w']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
   }
 
   async function start() {
