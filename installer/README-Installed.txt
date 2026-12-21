@@ -189,3 +189,6 @@ NEW IN VERSION 2.16.3
 
 NEW IN VERSION 2.16.4
   Settings > Remote viewer now says why it is Offline (certificate fingerprint mismatch, relay not running or port blocked, no answer, wrong key).
+
+NEW IN VERSION 2.16.5
+  My work: the heading now counts your devices per category (for example A1 x 50 · B1 x 50), and "Where you stopped" shows only the first 8 so it no longer pushes the rest of your list off the screen.
