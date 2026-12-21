@@ -53,6 +53,7 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
             ? new Reading(imei, Server.Apm, apmNow, a.LatestDataAt, begun, null, false, null, null)
             : new Reading(imei, Server.Apm, Status.Unknown, null, begun, null, false, a.Error, null), ct);
 
+        var apmDone = DateTimeOffset.UtcNow; int? queuedFor = null;
         queue.Request(imei, TnPriority.Followup, begun);
         var until = DateTime.UtcNow + wait; var tnNow = Status.Unknown; var tnState = "failed";
         while (DateTime.UtcNow < until)
@@ -64,7 +65,9 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
                 if (tn.LastReading != Status.Unknown) { tnNow = tn.LastReading; tnState = "done"; }
                 break;
             }
-            Stage(checkId, imei, queue.FollowupPosition(imei) is { } p and > 0 ? $"TN queued {p}" : "TN");
+            var pos = queue.FollowupPosition(imei);
+            if (pos == 0 && queuedFor is null) queuedFor = (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds; // it left the queue and a Chrome is on it
+            Stage(checkId, imei, pos is > 0 ? $"TN queued {pos}" : "TN");
             await Task.Delay(100, ct);
         }
         if (tnState == "failed") queue.Cancel(imei, TnPriority.Followup);
@@ -77,7 +80,8 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
         var now = Categories.Evaluate(st, s.Latest(imei), s.NotOnTn.ContainsKey(imei), offline, s.Settings, begun, s.Info.ContainsKey(imei));
         var nowCodes = now.Keys.ToList();
         string? mainBefore = Categories.MainCategory(before), mainNow = Categories.MainCategory(nowCodes);
-        var r = new FreshCheckResult(DateTimeOffset.UtcNow, tnNow, apmNow, before, nowCodes, mainBefore, mainNow, mainBefore != mainNow, tnState);
+        var r = new FreshCheckResult(DateTimeOffset.UtcNow, tnNow, apmNow, before, nowCodes, mainBefore, mainNow, mainBefore != mainNow, tnState,
+            begun, (int)(apmDone - begun).TotalSeconds, queuedFor ?? (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds);
         latest[imei] = r;
         return r;
     }

@@ -183,3 +183,6 @@ NEW IN VERSION 2.16.1
 
 NEW IN VERSION 2.16.2
   On My work: click an alert to open its device, and a new "Find a device" box opens any device by full or partial IMEI, vehicle or dealer.
+
+NEW IN VERSION 2.16.3
+  Check now shows when it started, when it finished and how long it took, split into APM, TN, and time waiting for a free Chrome. While it runs it shows the time so far.

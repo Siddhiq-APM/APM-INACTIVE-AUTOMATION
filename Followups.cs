@@ -5,7 +5,8 @@ namespace ApmIa;
 
 /// <summary>What a fresh check found (filled by FreshCheckService). Closing a follow-up as live needs one taken in the last 10 minutes.</summary>
 public sealed record FreshCheckResult(DateTimeOffset At, Status Tn, Status Apm, IReadOnlyList<string> CategoriesBefore, IReadOnlyList<string> CategoriesNow,
-    string? MainBefore, string? MainNow, bool Changed, string? TnState);
+    string? MainBefore, string? MainNow, bool Changed, string? TnState,
+    DateTimeOffset? StartedAt = null, int ApmSeconds = 0, int TnQueuedSeconds = 0, int TnSeconds = 0);
 
 public sealed record Followup(long Id, string Imei, long AssigneeId, string Category, string Categories, int SopVersion, long OpenedBy, DateTimeOffset OpenedAt,
     DateTimeOffset? ClosedAt, string? FinalStatus, DateOnly? NextFollowup);

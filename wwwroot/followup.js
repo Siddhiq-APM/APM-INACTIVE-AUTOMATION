@@ -249,6 +249,7 @@
 
   async function runCheck(imei) {
     const run = ++checkRun, note = $('check-note'), out = $('check-result');
+    const began = new Date(), clock = d => d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', second: '2-digit' }), took = s => s >= 60 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : s + ' s';
     const r = await api('/api/followup/' + encodeURIComponent(imei) + '/check', {});
     for (;;) {
       await new Promise(res => setTimeout(res, TNPOLL));
@@ -256,14 +257,15 @@
       const p = await api('/api/followup/check/' + r.checkId);
       if (p.result) {
         const x = p.result;
-        note.textContent = 'Checked ' + when(x.at) + '.';
+        const total = Math.round((new Date(x.at) - new Date(x.startedAt || began)) / 1000);
+        note.textContent = 'Started ' + clock(new Date(x.startedAt || began)) + ' · finished ' + clock(new Date(x.at)) + ' · took ' + took(total) + ' (APM ' + took(x.apmSeconds || 0) + ', TN ' + took(x.tnSeconds || 0) + (x.tnQueuedSeconds > 5 ? ', of which waiting for a free Chrome ' + took(x.tnQueuedSeconds) : '') + ').';
         out.innerHTML = '<p>TN ' + mark(x.tn) + ' &nbsp; APM ' + mark(x.apm) + (x.tnState === 'failed' ? ' <span class="sub">(TN did not answer; not treated as not live)</span>' : '') + '</p>' +
           '<p>Category before: ' + (x.categoriesBefore.map(chip).join(' ') || 'none') + ' → now: ' + (x.categoriesNow.map(chip).join(' ') || 'none') + '</p>' +
           (x.changed ? '<p class="hpill warn">The main category changed (' + esc(x.mainBefore || 'none') + ' → ' + esc(x.mainNow || 'none') + ').</p>' : '');
         return;
       }
       if (p.error) { note.textContent = 'The check failed (' + p.error + '). Try again.'; return; }
-      note.textContent = p.stage === 'starting' ? 'Starting…' : 'Checking ' + p.stage + '…';
+      note.textContent = 'Started ' + clock(began) + ' · ' + took(Math.round((Date.now() - began) / 1000)) + ' so far · ' + (p.stage === 'starting' ? 'starting' : 'checking ' + p.stage) + (p.stage.startsWith('TN') ? ' (TN gives up after 3 min and then says so)' : '') + '…';
     }
   }
 
