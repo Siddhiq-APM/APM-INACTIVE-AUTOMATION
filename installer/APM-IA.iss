@@ -14,7 +14,7 @@
 [Setup]
 AppId={{9C66D39C-AAEA-4E6C-BD69-B1FC65576B64}
 AppName=APM Inactive Automation
-AppVersion=2.15.8
+AppVersion=2.15.9
 AppPublisher=APM
 DefaultDirName={autopf}\APM Inactive Automation
 DefaultGroupName=APM Inactive Automation
@@ -120,6 +120,18 @@ begin
     MsgBox('These required programs could not be installed:' + Failed + #13#10#13#10 +
       'APM Inactive Automation is installed, but needs them. Install them manually (Google Chrome from google.com/chrome, ' +
       'WebView2 from Microsoft), or run this setup again.', mbError, MB_OK);
+end;
+
+// An upgrade over a running copy: stop this install's supervisor, server and window first (matched by install path only), or Windows
+// refuses to replace ApmIa.dll ("Access is denied"). Chrome workers are left alone. Monitoring restarts when the app is launched again.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var ResultCode: Integer; Cmd: String;
+begin
+  Cmd := '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$a=''' + RemoveBackslash(WizardDirValue) + '''; ' +
+    'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like (''*''+$a+''\Start-Supervisor.ps1*'') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; ' +
+    'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like ($a+''\server\*'') -or $_.ExecutablePath -like ($a+''\runtime\*'') -or $_.ExecutablePath -eq ($a+''\APM-IA.exe'') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 2"';
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

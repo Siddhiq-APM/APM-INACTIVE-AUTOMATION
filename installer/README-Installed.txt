@@ -168,3 +168,6 @@ NEW IN VERSION 2.15.7
 
 NEW IN VERSION 2.15.8
   Support staff can now see the Live monitor (read-only). Devices, Reports, Settings and the health log stay with leads and admins.
+
+NEW IN VERSION 2.15.9
+  Upgrading over a running copy no longer fails with "Access is denied" on ApmIa.dll: setup now stops the running app (not the Chrome workers) before it replaces files. Open the app again afterwards to restart monitoring.
