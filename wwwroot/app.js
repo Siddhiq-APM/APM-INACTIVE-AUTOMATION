@@ -230,7 +230,7 @@ function renderEvents() {
 }
 
 function renderMonitor() {
-  if (!status) { $('content').innerHTML = '<p>Loading…</p>'; return; }
+  if (!status) { $('content').innerHTML = '<div class="loading"><span class="spin"></span>Loading…</div>'; return; }
   const s = status, c = s.counts, ap = s.settings;
   const alerts = (s.alerts || []).filter(a => ['critical', 'high', 'info'].includes(a.severity)).map(a => {
     const login = a.category === 'tn-session' || a.category === 'apm-session';
@@ -530,7 +530,7 @@ function setRange(from, to) { if (!from || !to || to < from) return; rFrom = fro
 // ---------- Settings ----------
 const mask = u => u ? '•'.repeat(Math.max(3, u.length - 3)) + u.slice(-3) : '';
 async function renderSettings() {
-  $('content').innerHTML = '<p>Loading…</p>';
+  $('content').innerHTML = '<div class="loading"><span class="spin"></span>Loading…</div>';
   if (status?.remote) sTab = 'health'; // remote viewers only get the health log
   try {
     const remote = !!status?.remote;

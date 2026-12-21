@@ -434,3 +434,12 @@ fieldset.pick{border:1px solid var(--line);border-radius:10px;padding:10px 14px 
 details>summary{cursor:pointer}details[open]>summary{margin-bottom:8px}
 
 .fu-page ul.plain li[data-fu]{cursor:pointer}.fu-page ul.plain li[data-fu]:hover{background:#eef7fc}
+
+/* Loading: a spinner for a page that is opening, and a slim moving bar over the page while it refreshes */
+.loading { display: flex; align-items: center; gap: 12px; padding: 48px 8px; color: var(--muted, #5a6b7b); font-size: 15px; }
+.spin { width: 22px; height: 22px; border: 3px solid #cfe6f5; border-top-color: #1b9be0; border-radius: 50%; animation: apm-spin .8s linear infinite; }
+@keyframes apm-spin { to { transform: rotate(360deg); } }
+#content.busy { position: relative; opacity: .7; pointer-events: none; transition: opacity .15s; }
+#content.busy::before { content: ''; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 50; background: linear-gradient(90deg, transparent, #1b9be0, transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: apm-bar 1s ease-in-out infinite; }
+@keyframes apm-bar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+@media (prefers-reduced-motion: reduce) { .spin, #content.busy::before { animation-duration: 3s; } }

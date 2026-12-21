@@ -15,10 +15,11 @@
   function startBox() {
     const b = $('content');
     if (b.classList.contains('fu-page') && b.children.length > 1) {
-      const y = window.scrollY, mo = new MutationObserver(() => { mo.disconnect(); requestAnimationFrame(() => window.scrollTo(0, y)); }); mo.observe(b, { childList: true }); setTimeout(() => mo.disconnect(), 15000);
+      b.classList.add('busy');
+      const y = window.scrollY, mo = new MutationObserver(() => { mo.disconnect(); b.classList.remove('busy'); requestAnimationFrame(() => window.scrollTo(0, y)); }); mo.observe(b, { childList: true }); setTimeout(() => { mo.disconnect(); b.classList.remove('busy'); }, 15000);
       return b;
     }
-    b.classList.add('fu-page'); b.innerHTML = '<p class="sub">Loading…</p>'; return b;
+    b.classList.add('fu-page'); b.innerHTML = '<div class="loading"><span class="spin"></span>Loading…</div>'; return b;
   }
   // Puts the follow-up cards in two columns: the work on the left, the checking and the rarer actions (folded away) on the right.
   function layoutFollowup(box) {

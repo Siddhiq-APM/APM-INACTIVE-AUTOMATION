@@ -207,3 +207,6 @@ NEW IN VERSION 2.17.0  (from the developer handover)
 
 NEW IN VERSION 2.17.1
   Ticking a checklist step, saving a note or any other change on the follow-up page no longer blanks the page: it stays on screen, keeps your scroll place, and loads faster (the parts load together). Dictate: Stop works at once and says when nothing was heard. Send command now shows the device answer (for example the location) next to APM Connect Command sent. My work: filter My devices by category (A1, B1...) and page through them 25 at a time; the Where you stopped box is removed (the alert stays).
+
+NEW IN VERSION 2.17.2
+  A spinner shows while a page opens, and a slim moving bar at the top shows while the page you are on refreshes.
