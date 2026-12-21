@@ -311,19 +311,30 @@ function renderPulse(p) {
   box.innerHTML = hp(p.monitoring ? 'ok' : 'bad', p.monitoring ? '● Monitoring' : '■ Stopped') + hp('ok', 'My open: ' + p.myOpen) +
     (p.alerts ? hp('warn', '🔔 ' + p.alerts + ' new') : '') + '<span class="hnote">Times in IST</span>';
 }
+let polling = false, pollTick = 0, lastSig = '';
 async function poll(first) {
+  // One poll at a time and none while the tab is hidden: a slow link (the relay) used to pile requests up and make every click wait.
+  if (polling || (document.hidden && !first)) return;
+  polling = true;
+  try { await pollOnce(first); } finally { polling = false; }
+}
+async function pollOnce(first) {
+  const heavy = first || pollTick++ % 6 === 0; // events, attention and categories change slowly: every 30 s, the small status every 5 s
   const support = window.ME && window.ME.role === 'Support';
   try {
     status = await api('/api/status');
     if (window.ME && window.ME.role !== 'Admin') status.remote = true; // view only for everyone but the admin; the server refuses the rest anyway
     if (!support) loginAlert();
-    const [evs, att, cats] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention), api('/api/categories')]);
-    attention = att; catChanges = cats;
-    addEvents(evs, initialLoaded); initialLoaded = true;
+    if (heavy) {
+      const [evs, att, cats] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention), api('/api/categories')]);
+      attention = att; catChanges = cats;
+      addEvents(evs, initialLoaded); initialLoaded = true;
+    }
     renderHealth();
     if (support) { try { const p = await api('/api/followup/pulse'); $('healthbar').insertAdjacentHTML('beforeend', hp('ok', 'My open: ' + p.myOpen) + (p.alerts ? hp('warn', '🔔 ' + p.alerts + ' new') : '')); } catch { /* the monitor header is enough */ } }
-    if (view === 'monitor' && !busy()) renderMonitor();
-    else if (view === 'devices') loadDevices(true); // rows, chips and filter results follow the data; only the table body is replaced
+    const sig = JSON.stringify([view, status, events.length, newest, attention && attention.length, catChanges && catChanges.length]);
+    if (view === 'monitor' && !busy()) { if (sig !== lastSig) { lastSig = sig; renderMonitor(); } }
+    else if (view === 'devices') { if (heavy || sig !== lastSig) { lastSig = sig; loadDevices(true); } } // rows, chips and filter results follow the data; only the table body is replaced
   } catch (x) { if (support) { try { renderPulse(await api('/api/followup/pulse')); return; } catch { /* fall through */ } } renderHealth(true); }
 }
 setInterval(poll, 5000);
@@ -347,11 +358,12 @@ const srvCell = (s, notOnTn) => notOnTn
 async function loadDevices(quiet) {
   try {
     const d = await api('/api/devices?filter=' + encodeURIComponent(devFilter) + '&q=' + encodeURIComponent(devQ) + '&page=' + devPage);
-    $('dev-body').innerHTML = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td class="nowrap"><span class="imei">' + esc(r.imei) + '</span>' + (r.vehicle ? ' <span class="sub il">' + esc(r.vehicle) + '</span>' : '') + '</td>' +
+    const html = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td class="nowrap"><span class="imei">' + esc(r.imei) + '</span>' + (r.vehicle ? ' <span class="sub il">' + esc(r.vehicle) + '</span>' : '') + '</td>' +
       '<td>' + srvCell(r.tn, r.notOnTn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + (catChips(r.cats) || '<span class="sub">—</span>') + '</td><td>' + healthChips(r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
       '<tr><td colspan="6"><div class="empty"><p>' + (!devFilter && !devQ && status?.tnList?.on
         ? 'Waiting for TN\'s device list. ' + esc(tnListNote(status.tnList) || 'Not read yet.') + ' The first read takes about 45 minutes; devices appear when it finishes. Press Start, log in to a worker Chrome, then use Settings → Monitoring → Read TN list now.'
         : 'No devices match.') + '</p></div></td></tr>';
+    const body = $('dev-body'); if (body.dataset.h !== html) { body.innerHTML = html; body.dataset.h = html; } // an unchanged page is not redrawn
     devTotal = d.total; const pages = Math.max(1, Math.ceil(d.total / 25));
     $('dev-count').textContent = d.total + ' device(s)'; $('dev-pages').textContent = 'Page ' + d.page + ' of ' + pages;
   } catch (x) { if (!quiet) toast(x.message, true); }

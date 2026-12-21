@@ -177,3 +177,6 @@ NEW IN VERSION 2.15.10
 
 NEW IN VERSION 2.16.0
   Voice notes now use Google Chrome dictation (Tamil, Hindi or English): press Dictate and speak, the words appear in the note as you speak. Chrome sends the audio to Google, so it needs internet and a microphone, and the page must be opened over https (or on the monitoring PC itself). The 1.5 GB local voice download is no longer started.
+
+NEW IN VERSION 2.16.1
+  The pages are snappier: the browser asks for the small status every 5 seconds but the large lists (events, categories) only every 30 seconds, never stacks requests on a slow link, pauses while the tab is hidden, and no longer redraws a table that has not changed.
