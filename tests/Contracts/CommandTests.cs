@@ -24,7 +24,10 @@ static class CommandTests
         Session S(string n, Role r) => new(users.Create(n, n, r, "Alpha-Bravo-1234").Id, n, n, r, false);
         var sup = S("sue", Role.Support); var lead = S("lena", Role.Lead); var admin = S("adam", Role.Admin);
 
-        T.True(store.List(Role.Admin).All(c => !c.Active && !c.Text.Any(char.IsWhiteSpace)), "the seed ships switched off and without spaces");
+        T.True(store.List(Role.Admin).All(c => !c.Text.Any(char.IsWhiteSpace)), "no seeded command contains a space");
+        T.True(store.List(Role.Admin).Where(c => c.Active).All(c => c.Text.StartsWith("GET", StringComparison.Ordinal)), "only the read commands (GET...) are switched on");
+        T.True(store.List(Role.Admin).All(c => !c.Text.StartsWith("SET", StringComparison.Ordinal) || !c.Active), "no SET... command (firmware, reset) is switched on");
+        T.True(store.List(Role.Admin).Count(c => c.Active) == 6, "the six read commands are on");
         T.False(store.List(Role.Admin).Any(c => new[] { "MRESET", "SETMRESET", "VRESET", "SETDEFAULT", "SETMOTA", "SETDFTP" }.Any(x => c.Text.Contains(x))), "no dangerous command is seeded");
         T.True(store.List(Role.Support).All(c => c.Who == 0), "Support sees only Support commands");
 

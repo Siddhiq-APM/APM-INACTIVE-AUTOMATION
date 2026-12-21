@@ -84,7 +84,7 @@
     const who = (await contactCard(imei)) + (await deviceCard(imei)) + (await commandBlock(imei));
     current = { imei, v };
     const o = v.open;
-    const head = (typeof catStale === 'function' ? catStale() : '') + '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + '</p></div>' +
+    const head = (typeof catStale === 'function' ? catStale() : '') + '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + (v.firstInactiveAt ? ' · first seen inactive ' + esc(when(v.firstInactiveAt)) : '') + '</p></div>' +
       '<div>' + (privileged() ? '<select id="confirm-cat" title="Confirm the category">' + ['', ...c.categories.map(k => k.code)].map(k => '<option value="' + esc(k) + '"' + (k === (v.confirmedCategory || '') ? ' selected' : '') + '>' + (k ? 'Confirm ' + esc(k) : 'Confirm category…') + '</option>').join('') + '</select> ' : '') + '<button class="button secondary" data-fu="back">← My work</button></div></div>';
     if (!o) {
       box.innerHTML = head + '<div class="card"><div class="card-body"><button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">The device must be with you (or you are a lead or admin).</span></div></div>' + who + historyCard(v.history) + act;
@@ -110,6 +110,7 @@
       '<label>Pending status <select name="pendingStatus">' + opts(c.pendingStatus, '', '—') + '</select></label>' +
       '<label>Sub-category <select name="subCategory">' + opts((c.subCategories[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
       '<label>Solution <select name="solution">' + opts((c.solutions[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
+      '<label>Tomorrow category <select name="tomorrowCategory">' + opts(c.categories.map(k => ({ code: k.code, title: k.title })), '', '—') + '</select></label>' +
       '<label>Action <select name="actionBucket">' + opts(c.actionBuckets.map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
       (v.open.category === 'B6' ? '<label>Letter <select name="letterStatus">' + opts(c.letterStatuses.map(x => ({ code: x, title: x })), '', '—') + '</select></label><label>Letter date <input name="letterDate" type="date" max="' + today + '"></label>' : '') +
       '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label>' +
@@ -276,6 +277,7 @@
     try {
       if (a === 'open' || a === 'show') { if (a === 'open') await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); current = { imei }; setView('followup'); }
       else if (a === 'back') setView('mywork');
+      else if (a === 'tr-bucket') { tr.bucket = t.dataset.v; tr.page = 1; renderTracker(); }
       else if (a === 'tracker-cat') { tr.category = t.dataset.cat; tr.owner = ''; tr.status = ''; tr.q = ''; tr.page = 1; setView('tracker'); }
       else if (a === 'tr-page') { tr.page = Math.max(1, tr.page + +t.dataset.d); renderTracker(); }
       else if (a === 'dealer') showDealer(t.dataset.name);
@@ -317,7 +319,7 @@
       }
       if (f.id === 'claim-form') { const r = await api('/api/followup/claim', { category: d.category, count: +d.count }); toast('Took ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'assign-form') { if (!d.fromRow && !d.toRow && !+d.count) { toast('Fill in how many, or a From row.', true); return; } if (d.toRow && !d.fromRow) { toast('Fill in the From row too.', true); return; } const r = await api('/api/followup/assign', d.fromRow || d.toRow ? { assigneeId: +d.assignee, category: d.category, count: 0, fromRow: +d.fromRow, toRow: +(d.toRow || d.fromRow) } : { assigneeId: +d.assignee, category: d.category, count: +d.count }); toast('Assigned ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
-      else if (f.id === 'entry-form') { const ok = !!(voiceDraft && voiceDraft.imei === current.imei); await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), subCategory: blank(d.subCategory), solution: blank(d.solution), actionBucket: blank(d.actionBucket), letterStatus: blank(d.letterStatus), letterDate: blank(d.letterDate), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup), voiceEn: ok && voiceDraft.en, voiceOrig: ok && voiceDraft.orig, voiceLang: ok && voiceDraft.lang }); voiceDraft = null; toast('Note saved.'); renderFollowup(current.imei); }
+      else if (f.id === 'entry-form') { const ok = !!(voiceDraft && voiceDraft.imei === current.imei); await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), subCategory: blank(d.subCategory), solution: blank(d.solution), actionBucket: blank(d.actionBucket), tomorrowCategory: blank(d.tomorrowCategory), letterStatus: blank(d.letterStatus), letterDate: blank(d.letterDate), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup), voiceEn: ok && voiceDraft.en, voiceOrig: ok && voiceDraft.orig, voiceLang: ok && voiceDraft.lang }); voiceDraft = null; toast('Note saved.'); renderFollowup(current.imei); }
       else if (f.dataset.answer) { await api('/api/followup/escalations/' + f.dataset.answer + '/answer', { result: d.result }); toast('Answer sent.'); renderMyWork(); }
       else if (f.id === 'escalate-form') { await api('/api/followup/escalate', { imei: current.imei, toUserId: +d.to, cause: d.cause, message: d.message }); toast('Sent.'); f.reset(); }
       else if (f.id === 'outside-form') { await api('/api/followup/' + current.v.open.id + '/outside', { who: d.who, answer: d.answer }); toast('Recorded.'); renderFollowup(current.imei); }
@@ -471,7 +473,7 @@
 
   // ---------- Tracker ----------
   const short = x => new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(x));
-  const tr = { category: '', owner: '', status: '', q: '', page: 1 };
+  const tr = { category: '', owner: '', status: '', q: '', dealer: '', outcome: '', said: '', bucket: '', page: 1 };
   const trQuery = () => Object.entries(tr).filter(([k, v]) => v !== '' && k !== 'page').map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
   const STATUS = { 'not taken': 'idle', taken: 'warn', 'in progress': 'ok', 'on hold': 'warn', watching: 'ok' };
   async function renderTracker() {
@@ -486,7 +488,11 @@
       '<div class="card"><div class="card-body fu-filters"><input data-tr="q" placeholder="Search IMEI, vehicle or dealer" value="' + esc(tr.q) + '">' +
       '<select data-tr="category"><option value="">All categories</option>' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (tr.category === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
       (privileged() ? '<select data-tr="owner"><option value="">Anyone</option>' + people.map(p => '<option value="' + p.id + '"' + (String(tr.owner) === String(p.id) ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' : '') +
-      '<select data-tr="status"><option value="">Any status</option>' + Object.keys(STATUS).map(s => '<option' + (tr.status === s ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></div>' +
+      '<select data-tr="status"><option value="">Any status</option>' + Object.keys(STATUS).map(s => '<option' + (tr.status === s ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select>' +
+      '<input data-tr="dealer" placeholder="Dealer" value="' + esc(tr.dealer) + '">' +
+      '<select data-tr="outcome"><option value="">Any call outcome</option>' + c.callOutcomes.map(k => '<option value="' + esc(k.code) + '"' + (tr.outcome === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
+      '<select data-tr="said"><option value="">Any customer said</option>' + c.customerSaid.map(k => '<option value="' + esc(k.code) + '"' + (tr.said === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select></div>' +
+      '<div class="card-body fu-chips">' + [['', 'All'], ['Call Follow-Up (Customer / Dealer)', 'Customer calls'], ['SMS Commands', 'SMS & logs'], ['Firmware Command (FOTA)', 'FOTA'], ['Field Service / RMA', 'Field'], ['Escalate to Technical Solutions Head', 'Escalation'], ['Letter to Person', 'Letter']].map(([v, l]) => '<button class="button ' + (tr.bucket === v ? '' : 'secondary ') + 'small" data-fu="tr-bucket" data-v="' + esc(v) + '">' + l + '</button>').join(' ') + '</div>' +
       '<div class="table-wrap"><table class="compact"><thead><tr><th title="Place in the category list, oldest first. Use it for Assign by rows.">Row</th><th>IMEI</th><th>Vehicle</th><th>Dealer</th><th>Category</th><th>Held by</th><th>Status</th><th>Category since</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="8" class="sub">No devices match.</td></tr>') + '</tbody></table></div>' +
       '<div class="fu-pager"><button class="button secondary" data-fu="tr-page" data-d="-1"' + (tr.page <= 1 ? ' disabled' : '') + '>Previous</button><span class="sub">Page ' + d.page + ' of ' + pages + '</span><button class="button secondary" data-fu="tr-page" data-d="1"' + (tr.page >= pages ? ' disabled' : '') + '>Next</button></div></div>';

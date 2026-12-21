@@ -104,6 +104,14 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         ALTER TABLE followup_entries ADD COLUMN voice_orig TEXT;
         ALTER TABLE followup_entries ADD COLUMN voice_lang TEXT;
         """,
+        """
+        ALTER TABLE followup_entries ADD COLUMN tomorrow_category TEXT;
+        CREATE TABLE device_first_seen(imei TEXT PRIMARY KEY, first_at TEXT NOT NULL);
+        """,
+        """
+        -- You asked to use the Send command API: the six read commands (no reset, no firmware) are switched on. Admin can still turn any off in Settings.
+        UPDATE allowed_commands SET active = 1 WHERE text IN ('GETVSTATUS', 'GETVDETAIL', 'GETVINFO', 'GETSERVERDETAIL', 'GETLOCATION', 'GETOPERATOR');
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

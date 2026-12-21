@@ -31,6 +31,7 @@ public sealed class StateStore(IOptions<MonitorOptions> options, IWebHostEnviron
             await using var file = File.OpenRead(FilePath);
             state = await JsonSerializer.DeserializeAsync<AppState>(file, Json, ct)
                 ?? throw new InvalidDataException("The application state file is empty.");
+            if (state.Settings.CatFlapCount == 2) state.Settings = state.Settings with { CatFlapCount = 3 }; // the old default (2 in 24 h); the handover says 3 in 48 h
         }
     }
 

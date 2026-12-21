@@ -41,7 +41,7 @@ public static class Categories
     {
         "A1" => "APM live and TN not live (or TN does not list the IMEI)",
         "A3" => "live on TN but APM shows no live data (unknown or inactive): check by SMS that the device points to APM",
-        "A2" => $"went offline {s.CatFlapCount} or more times in the last 24 h",
+        "A2" => $"went offline {s.CatFlapCount} or more times in the last 48 h",
         "B1" => $"main power below {V(s.CatMainVoltsBelow)} in a packet within 6 h of APM's last data (any packet once APM stopped)",
         "B2" => $"main power on but internal battery at or below {V(BatteryNotChargingVolts)} and not charging for {s.CatBatteryHours.ToString("0.##", CultureInfo.InvariantCulture)} h",
         "B3" => $"APM stopped with CSQ below {s.CatCsqBelow} or fewer than {s.CatSatsBelow} satellites in the last packet",
@@ -66,7 +66,7 @@ public static class Categories
         if (tnLive && !apmLive && st.Apm.LastCheckedAt is not null)
             c["A3"] = $"TN live (last data {(st.Tn.LastDataAt is { } tl ? Ist(tl) : "now")}); APM " + (st.Apm.LastDataAt is { } al ? $"last data {Ist(al)}" : "has no data for it") + ": send the SMS command to check the device points to APM";
         if (offlineEvents24h >= s.CatFlapCount)
-            c["A2"] = $"Went offline {offlineEvents24h} times in the last 24 h";
+            c["A2"] = $"Went offline {offlineEvents24h} times in the last 48 h";
 
         // B1/B2 are power faults whether or not the device still reports (a power cut runs on battery for hours).
         // A device still reporting is judged only on a $PVT from the last 6 h: some send other packets for days without one.
@@ -173,8 +173,8 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
         Dictionary<string, int> offline = [];
         try
         {
-            offline = (await journal.ReadEventsAsync(today.AddDays(-1), today, ct))
-                .Where(e => e.Direction == Status.Inactive && e.ConfirmedAt > now.AddHours(-24))
+            offline = (await journal.ReadEventsAsync(today.AddDays(-2), today, ct))
+                .Where(e => e.Direction == Status.Inactive && e.ConfirmedAt > now.AddHours(-48)) // handover: A2 = 3 offline events in 48 h
                 .GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
         }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
@@ -217,6 +217,9 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
         }
         Health = new(now, problem, s.Devices.Count, changes.Count);
         if (updates.Count == 0) return;
+        if (followups is not null)
+            try { followups.NoteFirstSeen(s.Categories.Where(k => k.Value.Count > 0).Select(k => (k.Key, k.Value.Values.Min(p => p.Since)))); }
+            catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException) { log.LogWarning("First-seen dates skipped: {Type}", e.GetType().Name); }
         // A recovered device that gets any category while watched is a relapse.
         if (watches is not null)
             foreach (var ch in changes.Where(x => x.Change == "Started"))

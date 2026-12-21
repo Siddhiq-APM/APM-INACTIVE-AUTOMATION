@@ -201,3 +201,6 @@ NEW IN VERSION 2.16.7
 
 NEW IN VERSION 2.16.8
   Categories: B1, B2 and B3 clear on the first check after a device sends a good reading (they used to need two). The Devices list, its category filter and the tile counts now use the same set of categories. A banner on the Devices list and the follow-up page says when categories are out of date or monitoring is stopped, and Admin gets a "Recalculate now" button.
+
+NEW IN VERSION 2.17.0  (from the developer handover)
+  Flapping (A2) is now 3 offline events in 48 hours (was 2 in 24); a saved setting of 2 is raised to 3 once. Tracker: new filters for dealer, call outcome and customer said, and action chips (Customer calls, SMS & logs, FOTA, Field, Escalation, Letter). Follow-up note: new "Tomorrow category". The follow-up page shows when the device was first seen inactive. The six read commands in Send command (GETVSTATUS, GETVDETAIL, GETVINFO, GETSERVERDETAIL, GETLOCATION, GETOPERATOR) are switched on for Support and above; firmware and reset commands stay off.

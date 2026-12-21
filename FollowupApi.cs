@@ -10,7 +10,7 @@ public static class FollowupApi
     public sealed record SettingsBody(int? ClaimLimit, int? WatchDays);
     public sealed record SopBody(List<SopStepBody>? Steps, string? Note);
     public sealed record TickBody(string? Step, bool Done, string? Note, string? Choice);
-    public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup, string? SubCategory = null, string? Solution = null, string? ActionBucket = null, string? LetterStatus = null, string? LetterDate = null, string? VoiceEn = null, string? VoiceOrig = null, string? VoiceLang = null);
+    public sealed record EntryBody(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, string? NextFollowup, string? SubCategory = null, string? Solution = null, string? ActionBucket = null, string? LetterStatus = null, string? LetterDate = null, string? VoiceEn = null, string? VoiceOrig = null, string? VoiceLang = null, string? TomorrowCategory = null);
     public sealed record ConfirmBody(string? Category);
     public sealed record CommandBody(int? Id, string? Label, string? Text, int? Who, bool? TakesFile, bool? Active);
     public sealed record ActiveBody(bool On);
@@ -72,7 +72,7 @@ public static class FollowupApi
         // Notes, voice text and command results are for the person who holds the device (a lead or admin may read any).
         bool MayRead(HttpContext c, string imei) => Me(c).Role is Role.Lead or Role.Admin || svc.OpenFor(imei)?.AssigneeId == Me(c).UserId;
         static DateOnly? Day(string? s) => string.IsNullOrWhiteSpace(s) ? null : DateOnly.TryParseExact(s, "yyyy-MM-dd", out var d) ? d : throw new ClaimRefused("Dates look like 2026-12-31.");
-        static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, subCategory = e.Entry.SubCategory, solution = e.Entry.Solution, actionBucket = e.Entry.ActionBucket, letterStatus = e.Entry.LetterStatus, letterDate = e.Entry.LetterDate, voiceEn = e.Entry.VoiceEn, voiceOrig = e.Entry.VoiceOrig, voiceLang = e.Entry.VoiceLang, nextFollowup = e.Entry.NextFollowup };
+        static object Entry(EntryView e) => new { id = e.Id, at = e.At, by = e.ByName, callOutcome = e.Entry.CallOutcome, customerSaid = e.Entry.CustomerSaid, deviceStatus = e.Entry.DeviceStatus, pendingStatus = e.Entry.PendingStatus, finalStatus = e.Entry.FinalStatus, remarks = e.Entry.Remarks, subCategory = e.Entry.SubCategory, solution = e.Entry.Solution, actionBucket = e.Entry.ActionBucket, letterStatus = e.Entry.LetterStatus, letterDate = e.Entry.LetterDate, voiceEn = e.Entry.VoiceEn, voiceOrig = e.Entry.VoiceOrig, voiceLang = e.Entry.VoiceLang, tomorrowCategory = e.Entry.TomorrowCategory, nextFollowup = e.Entry.NextFollowup };
         // Everyone may read a device's follow-up and its history; only the owner (or a lead or admin) changes it.
         app.MapGet("/api/followup/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
@@ -81,7 +81,7 @@ public static class FollowupApi
             return Ok(new
             {
                 open = v.Open is null ? null : new { id = v.Open.Id, category = v.Open.Category, categories = v.Open.Categories, sopVersion = v.Open.SopVersion, openedAt = v.Open.OpenedAt, assigneeId = v.Open.AssigneeId },
-                percent = v.Percent, steps = v.Steps, confirmedCategory = followups.ConfirmedCategory(imei),
+                percent = v.Percent, steps = v.Steps, confirmedCategory = followups.ConfirmedCategory(imei), firstInactiveAt = followups.FirstSeen(imei),
                 entries = v.Open is null || !mine ? [] : followups.Entries(v.Open.Id).Select(Entry),
                 history = v.History.Select(h => new { id = h.Id, openedAt = h.OpenedAt, closedAt = h.ClosedAt, finalStatus = h.FinalStatus, category = h.Category, nextFollowup = h.NextFollowup }),
             });
@@ -103,7 +103,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/{id:long}/tick", (HttpContext c, long id, TickBody b) => AuthApi.Run(c, () => { followups.Tick(Me(c), id, b.Step ?? "", b.Done, b.Note, b.Choice, now()); return Ok(new { ticked = true }); }));
         app.MapPost("/api/followup/{imei}/confirm-category", (HttpContext c, string imei, ConfirmBody b) => AuthApi.Run(c, () => { followups.ConfirmCategory(Me(c), imei, b.Category ?? "", now()); return Ok(new { confirmed = b.Category }); }));
         app.MapPost("/api/followup/{id:long}/entry", (HttpContext c, long id, EntryBody b) => AuthApi.Run(c, () =>
-            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup), b.SubCategory, b.Solution, b.ActionBucket, b.LetterStatus, Day(b.LetterDate), b.VoiceEn, b.VoiceOrig, b.VoiceLang), now()) })));
+            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup), b.SubCategory, b.Solution, b.ActionBucket, b.LetterStatus, Day(b.LetterDate), b.VoiceEn, b.VoiceOrig, b.VoiceLang, b.TomorrowCategory), now()) })));
         // The fresh check is looked up on the server (never trusted from the page); until it exists a live close is refused.
         app.MapPost("/api/followup/{imei}/check", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
@@ -141,7 +141,7 @@ public static class FollowupApi
         {
             var q = c.Request.Query;
             long? owner = long.TryParse(q["owner"], out var o) ? o : null;
-            return new() { Category = q["category"], Owner = owner, Status = q["status"], Q = q["q"], Page = int.TryParse(q["page"], out var p) ? p : 1, PageSize = int.TryParse(q["size"], out var s) ? s : 50 };
+            return new() { Category = q["category"], Owner = owner, Status = q["status"], Q = q["q"], Dealer = q["dealer"], Outcome = q["outcome"], Said = q["said"], Bucket = q["bucket"], Page = int.TryParse(q["page"], out var p) ? p : 1, PageSize = int.TryParse(q["size"], out var s) ? s : 50 };
         }
         app.MapGet("/api/followup/tracker", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<TrackerService>().Get(Me(c), Query(c), now()))));
         app.MapGet("/api/followup/tracker.xlsx", (HttpContext c) =>

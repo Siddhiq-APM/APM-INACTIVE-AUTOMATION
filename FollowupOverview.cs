@@ -54,8 +54,8 @@ public sealed class OverviewService(FollowupDb db, StateStore store, AssignmentS
     }
 }
 
-public sealed record TrackerQuery { public string? Category { get; init; } public long? Owner { get; init; } public string? Status { get; init; } public string? Q { get; init; } public int Page { get; init; } = 1; public int PageSize { get; init; } = 50; }
-public sealed record TrackerRow(string Imei, string Vehicle, string Franchisee, string Category, string? Owner, long? OwnerId, string Status, DateTimeOffset Since, int Row = 0);
+public sealed record TrackerQuery { public string? Category { get; init; } public long? Owner { get; init; } public string? Status { get; init; } public string? Q { get; init; } public string? Dealer { get; init; } public string? Outcome { get; init; } public string? Said { get; init; } public string? Bucket { get; init; } public int Page { get; init; } = 1; public int PageSize { get; init; } = 50; }
+public sealed record TrackerRow(string Imei, string Vehicle, string Franchisee, string Category, string? Owner, long? OwnerId, string Status, DateTimeOffset Since, int Row = 0, string? Outcome = null, string? Said = null, string? Bucket = null);
 public sealed record TrackerPage(int Total, int Page, int PageSize, IReadOnlyList<TrackerRow> Rows);
 
 /// <summary>Every device with an open category, who holds it and how far it is; filtered and paged on the server. Support sees only their own devices.</summary>
@@ -75,11 +75,14 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
     {
         var state = store.Read(); var vehicles = state.Devices.ToDictionary(d => d.Imei);
         var names = users.List().ToDictionary(u => u.Id, u => u.DisplayName);
+        var last = new Dictionary<string, (string? Outcome, string? Said, string? Bucket)>(); // the latest note of each open follow-up: what the filters look at
         var owner = new Dictionary<string, (long Id, DateTimeOffset? Hold)>(); var open = new HashSet<string>(); var watching = new HashSet<string>();
         using (var c = db.Open())
         {
             Read(c, "SELECT imei, assignee_id, hold_until FROM assignments WHERE released_at IS NULL", r => owner[r.GetString(0)] = (r.GetInt64(1), r.IsDBNull(2) ? null : DateTimeOffset.Parse(r.GetString(2), CultureInfo.InvariantCulture)));
             Read(c, "SELECT imei FROM followups WHERE closed_at IS NULL", r => open.Add(r.GetString(0)));
+            Read(c, "SELECT f.imei, l.call_outcome, l.customer_said, l.action_bucket FROM followups f JOIN followup_entries l ON l.id = (SELECT MAX(id) FROM followup_entries WHERE followup_id = f.id) WHERE f.closed_at IS NULL",
+                r => last[r.GetString(0)] = (r.IsDBNull(1) ? null : r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)));
             Read(c, "SELECT imei, until FROM watches WHERE ended_at IS NULL", r => { if (DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture) > now) watching.Add(r.GetString(0)); });
         }
         var rows = new List<TrackerRow>();
@@ -93,12 +96,16 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
             if (!privileged && !(held && o.Id == viewerId)) continue;
             var status = held ? (o.Hold is { } h && h > now ? "on hold" : open.Contains(imei) ? "in progress" : "taken") : watching.Contains(imei) ? "watching" : "not taken";
             vehicles.TryGetValue(imei, out var d);
-            rows.Add(new(imei, d?.Vehicle ?? "", d?.Franchisee ?? "", main, held ? names.GetValueOrDefault(o.Id) : null, held ? o.Id : null, status, cats[main].Since, rank[imei]));
+            rows.Add(new(imei, d?.Vehicle ?? "", d?.Franchisee ?? "", main, held ? names.GetValueOrDefault(o.Id) : null, held ? o.Id : null, status, cats[main].Since, rank[imei], last.GetValueOrDefault(imei).Outcome, last.GetValueOrDefault(imei).Said, last.GetValueOrDefault(imei).Bucket));
         }
         IEnumerable<TrackerRow> f = rows;
         if (!string.IsNullOrWhiteSpace(q.Category)) f = f.Where(r => r.Category == q.Category);
         if (q.Owner is { } who) f = f.Where(r => r.OwnerId == who);
         if (!string.IsNullOrWhiteSpace(q.Status)) f = f.Where(r => r.Status == q.Status!.ToLowerInvariant());
+        if (!string.IsNullOrWhiteSpace(q.Dealer)) f = f.Where(r => r.Franchisee.Contains(q.Dealer!, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(q.Outcome)) f = f.Where(r => r.Outcome == q.Outcome);
+        if (!string.IsNullOrWhiteSpace(q.Said)) f = f.Where(r => r.Said == q.Said);
+        if (!string.IsNullOrWhiteSpace(q.Bucket)) f = f.Where(r => r.Bucket == q.Bucket);
         if (!string.IsNullOrWhiteSpace(q.Q)) f = f.Where(r => r.Imei.Contains(q.Q!, StringComparison.OrdinalIgnoreCase) || r.Vehicle.Contains(q.Q!, StringComparison.OrdinalIgnoreCase) || r.Franchisee.Contains(q.Q!, StringComparison.OrdinalIgnoreCase));
         return f.OrderBy(r => r.Since).ThenBy(r => r.Imei, StringComparer.Ordinal).ToList();
     }

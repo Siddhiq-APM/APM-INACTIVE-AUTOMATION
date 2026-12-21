@@ -13,7 +13,7 @@ public sealed record Followup(long Id, string Imei, long AssigneeId, string Cate
 
 public sealed record FollowupEntry(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, DateOnly? NextFollowup, string? SubCategory = null, string? Solution = null,
     string? ActionBucket = null, string? LetterStatus = null, DateOnly? LetterDate = null,
-    string? VoiceEn = null, string? VoiceOrig = null, string? VoiceLang = null);
+    string? VoiceEn = null, string? VoiceOrig = null, string? VoiceLang = null, string? TomorrowCategory = null);
 public sealed record EntryView(long Id, DateTimeOffset At, string ByName, FollowupEntry Entry) { public string? FinalStatus => Entry.FinalStatus; }
 
 public sealed record StepView(string Category, string Code, string Text, string Kind, bool Optional, string? Choices, int Version, bool Done, string? ByName, DateTimeOffset? At, string? Note, string? Choice);
@@ -110,13 +110,13 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     public IReadOnlyList<EntryView> Entries(long followupId)
     {
         using var c = db.Open(); using var q = c.CreateCommand();
-        q.CommandText = "SELECT e.id, e.at, u.display_name, e.call_outcome, e.customer_said, e.device_status, e.pending_status, e.final_status, e.remarks, e.next_followup, e.sub_category, e.solution, e.action_bucket, e.letter_status, e.letter_date, e.voice_en, e.voice_orig, e.voice_lang " +
+        q.CommandText = "SELECT e.id, e.at, u.display_name, e.call_outcome, e.customer_said, e.device_status, e.pending_status, e.final_status, e.remarks, e.next_followup, e.sub_category, e.solution, e.action_bucket, e.letter_status, e.letter_date, e.voice_en, e.voice_orig, e.voice_lang, e.tomorrow_category " +
                         "FROM followup_entries e JOIN users u ON u.id = e.by_id WHERE e.followup_id = $f ORDER BY e.id";
         q.Parameters.AddWithValue("$f", followupId);
         using var r = q.ExecuteReader(); var all = new List<EntryView>();
         static string? S(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
         while (r.Read()) all.Add(new(r.GetInt64(0), DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture), r.GetString(2),
-            new(S(r, 3), S(r, 4), S(r, 5), S(r, 6), S(r, 7), S(r, 8), S(r, 9) is { } d ? DateOnly.Parse(d, CultureInfo.InvariantCulture) : null, S(r, 10), S(r, 11), S(r, 12), S(r, 13), S(r, 14) is { } ld ? DateOnly.Parse(ld, CultureInfo.InvariantCulture) : null, S(r, 15), S(r, 16), S(r, 17))));
+            new(S(r, 3), S(r, 4), S(r, 5), S(r, 6), S(r, 7), S(r, 8), S(r, 9) is { } d ? DateOnly.Parse(d, CultureInfo.InvariantCulture) : null, S(r, 10), S(r, 11), S(r, 12), S(r, 13), S(r, 14) is { } ld ? DateOnly.Parse(ld, CultureInfo.InvariantCulture) : null, S(r, 15), S(r, 16), S(r, 17), S(r, 18))));
         return all;
     }
 
@@ -264,6 +264,27 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         audit.Write(by.UserId, "category.confirm", imei, category, now);
     }
 
+    // The complaint date of the handover: the first time this app saw the device inactive (it has an open category). Never overwritten.
+    readonly HashSet<string> firstSeen = [];
+    public DateTimeOffset? FirstSeen(string imei)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand(); q.CommandText = "SELECT first_at FROM device_first_seen WHERE imei = $i"; q.Parameters.AddWithValue("$i", imei);
+        return q.ExecuteScalar() is string s ? DateTimeOffset.Parse(s, CultureInfo.InvariantCulture) : null;
+    }
+    /// <summary>Records the first sighting of each device once (the pass calls it for every device that has a category; known ones cost nothing).</summary>
+    public void NoteFirstSeen(IEnumerable<(string Imei, DateTimeOffset At)> devices)
+    {
+        var fresh = devices.Where(d => !firstSeen.Contains(d.Imei)).ToList(); if (fresh.Count == 0) return;
+        using var c = db.Open(); using var tx = c.BeginTransaction();
+        foreach (var (imei, at) in fresh)
+        {
+            using var q = c.CreateCommand(); q.Transaction = tx; q.CommandText = "INSERT OR IGNORE INTO device_first_seen(imei, first_at) VALUES($i, $t)";
+            q.Parameters.AddWithValue("$i", imei); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(at)); q.ExecuteNonQuery();
+        }
+        tx.Commit();
+        foreach (var (imei, _) in fresh) firstSeen.Add(imei);
+    }
+
     public string? ConfirmedCategory(string imei)
     {
         using var c = db.Open(); using var q = c.CreateCommand(); q.CommandText = "SELECT category FROM category_confirm WHERE imei = $i"; q.Parameters.AddWithValue("$i", imei);
@@ -279,6 +300,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         Check(e.DeviceStatus, FollowupCodes.DeviceStatus, "Device status");
         Check(e.PendingStatus, FollowupCodes.PendingStatus, "Pending status");
         Check(e.FinalStatus, FollowupCodes.FinalStatus, "Final status");
+        Check(e.TomorrowCategory, Categories.All.Select(x => x.Code), "Tomorrow category");
         if (e.Remarks is { Length: > MaxRemarks }) throw new ClaimRefused($"Remarks can be at most {MaxRemarks} characters.");
         if (e.NextFollowup is { } d && d < JournalStore.IstDay(now)) throw new ClaimRefused("The next follow-up date cannot be in the past.");
     }
@@ -309,10 +331,10 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     long Insert(Followup f, long byId, FollowupEntry e, DateTimeOffset now)
     {
         using var c = db.Open(); using var q = c.CreateCommand();
-        q.CommandText = "INSERT INTO followup_entries(followup_id, at, by_id, call_outcome, customer_said, device_status, pending_status, final_status, remarks, next_followup, sub_category, solution, action_bucket, letter_status, letter_date, voice_en, voice_orig, voice_lang) " +
-                        "VALUES($f, $t, $by, $co, $cs, $ds, $ps, $fs, $r, $nf, $sc, $so, $ab, $ls, $ld, $ve, $vo, $vl) RETURNING id";
+        q.CommandText = "INSERT INTO followup_entries(followup_id, at, by_id, call_outcome, customer_said, device_status, pending_status, final_status, remarks, next_followup, sub_category, solution, action_bucket, letter_status, letter_date, voice_en, voice_orig, voice_lang, tomorrow_category) " +
+                        "VALUES($f, $t, $by, $co, $cs, $ds, $ps, $fs, $r, $nf, $sc, $so, $ab, $ls, $ld, $ve, $vo, $vl, $tc) RETURNING id";
         q.Parameters.AddWithValue("$f", f.Id); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$by", byId);
-        foreach (var (n, v) in new[] { ("$co", e.CallOutcome), ("$cs", e.CustomerSaid), ("$ds", e.DeviceStatus), ("$ps", e.PendingStatus), ("$fs", e.FinalStatus), ("$r", e.Remarks), ("$sc", e.SubCategory), ("$so", e.Solution), ("$ab", e.ActionBucket), ("$ls", e.LetterStatus), ("$ve", e.VoiceEn), ("$vo", e.VoiceOrig), ("$vl", e.VoiceLang) })
+        foreach (var (n, v) in new[] { ("$co", e.CallOutcome), ("$cs", e.CustomerSaid), ("$ds", e.DeviceStatus), ("$ps", e.PendingStatus), ("$fs", e.FinalStatus), ("$r", e.Remarks), ("$sc", e.SubCategory), ("$so", e.Solution), ("$ab", e.ActionBucket), ("$ls", e.LetterStatus), ("$ve", e.VoiceEn), ("$vo", e.VoiceOrig), ("$tc", e.TomorrowCategory), ("$vl", e.VoiceLang) })
             q.Parameters.AddWithValue(n, (object?)v ?? DBNull.Value);
         q.Parameters.AddWithValue("$ld", e.LetterDate is { } ldd ? ldd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : DBNull.Value);
         q.Parameters.AddWithValue("$nf", e.NextFollowup is { } d ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : DBNull.Value);

@@ -548,7 +548,7 @@ async function renderSettings() {
         num('s-apmi', 'APM check every (minutes)', s.apmIntervalSeconds / 60, 1, 60) + num('s-tnr', 'TN re-check at least every (minutes)', s.tnMinRecheckSeconds / 60, 1, 60) +
         num('s-conf', 'Confirm delay (minutes)', s.confirmDelaySeconds / 60, 0.5, 10, 'Second TN check before an inactive alert') + num('s-gsm', 'Weak signal below (CSQ)', s.gsmWeakBelow, 1, 31) + num('s-bat', 'Battery low below (V)', s.batteryLowVolts, 2, 5) +
         num('s-cat-days', 'B6 long-term offline after (days)', s.catOfflineDays ?? 10, 1, 90) + num('s-cat-bat', 'B2 battery not charging after (hours)', s.catBatteryHours ?? 6, 1, 72) +
-        num('s-cat-flap', 'A2 flapping: offline events in 24 h', s.catFlapCount ?? 2, 2, 20) + num('s-cat-csq', 'B3 weak signal: CSQ below', s.catCsqBelow ?? 12, 1, 31) +
+        num('s-cat-flap', 'A2 flapping: offline events in 48 h', s.catFlapCount ?? 3, 2, 20) + num('s-cat-csq', 'B3 weak signal: CSQ below', s.catCsqBelow ?? 12, 1, 31) +
         num('s-cat-sats', 'B3 low GPS: satellites below', s.catSatsBelow ?? 7, 1, 40) + num('s-cat-main', 'B1 main power below (V)', s.catMainVoltsBelow ?? 10, 1, 40) +
         num('s-workers', 'Chrome workers (1–15)', s.workerCount ?? 10, 1, 15, 'Each worker needs its own TN login (CAPTCHA). 10–12 is a safe range. Applies right away.') +
         '</div><div class="actions"><label class="check"><input id="s-tnlist" type="checkbox"' + (s.useTnList ? ' checked' : '') + '> Use TN\'s device list (no Excel upload)</label><button class="button secondary" data-action="tn-list-read">Read TN list now</button><span id="tn-list-note" class="sub">' + esc(tnListNote(status?.tnList)) + '</span></div>' +

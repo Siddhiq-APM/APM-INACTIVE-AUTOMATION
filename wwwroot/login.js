@@ -63,7 +63,7 @@
     const out = el('button', { class: 'button secondary', type: 'button', text: 'Sign out' });
     out.addEventListener('click', async () => { await send('/api/auth/logout', {}); location.reload(); });
     document.querySelector('.topbar')?.append(el('span', { class: 'who' }, el('b', { text: me.displayName }), ' · ' + me.role + ' ', out));
-    for (const src of ['/followup.js?v=20270101-a', '/app.js?v=20270101-a']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
+    for (const src of ['/followup.js?v=20270102-a', '/app.js?v=20270102-a']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
   }
 
   async function start() {

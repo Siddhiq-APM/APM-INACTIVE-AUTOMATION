@@ -195,7 +195,7 @@ def launch(data_dir, log):
 def scenario(data_dir, restart):
     day = datetime.now(IST).strftime("%Y-%m-%d")
     settings = call("/api/settings")[1]
-    settings.update(apmIntervalSeconds=2, tnMinRecheckSeconds=2, confirmDelaySeconds=1, autoStart=False)
+    settings.update(apmIntervalSeconds=2, tnMinRecheckSeconds=2, confirmDelaySeconds=1, autoStart=False, catFlapCount=2)  # two drops (one per server) make the test device flap
     check("scenario settings", call("/api/settings", settings, "POST")[0] == 200)
     check("re-import deleted device", call("/api/devices/import", {"text": IMEIS[2]})[1]["imported"] == 1)
     for imei in IMEIS:
@@ -313,10 +313,15 @@ def scenario(data_dir, restart):
     check("tick a step", call(f"/api/followup/{view['open']['id']}/tick", {"step": first, "done": True}, "POST")[0] == 200)
     view = call(f"/api/followup/{dev}")[1]
     check("percent moves after a tick", view["percent"] > 0, view["percent"])
-    code, _ = call(f"/api/followup/{view['open']['id']}/entry", {"callOutcome": "C1", "customerSaid": "V3", "remarks": "spoke to dealer"}, "POST")
+    code, _ = call(f"/api/followup/{view['open']['id']}/entry", {"callOutcome": "C1", "customerSaid": "V3", "tomorrowCategory": "B1", "remarks": "spoke to dealer"}, "POST")
     ents = call(f"/api/followup/{dev}")[1]["entries"]
     cmd_notes = [e for e in ents if (e["remarks"] or "").startswith("Command sent: Smoke read to ")]
     check("save a note", code == 200 and len(ents) - len(cmd_notes) == 1, (code, len(ents)))
+    check("the tomorrow category is saved with the note", any(e.get("tomorrowCategory") == "B1" for e in ents), ents[-1:])
+    check("an invalid tomorrow category is refused (400)", call(f"/api/followup/{view['open']['id']}/entry", {"tomorrowCategory": "Q9"}, "POST")[0] == 400)
+    trk = call("/api/followup/tracker?outcome=C1&size=200")
+    check("the tracker filters by the call outcome of the latest note", trk[0] == 200 and dev in [r["imei"] for r in trk[1]["rows"]] and all(r.get("outcome") == "C1" for r in trk[1]["rows"]), trk[0])
+    check("the tracker filters by action bucket without error", call("/api/followup/tracker?bucket=SMS%20Commands&dealer=x&said=V3")[0] == 200)
     check("a command sent to a device with an open follow-up is noted there", bool(cmd_notes) == (dev in (b, IMEIS[0])) and all("SMOKEREAD" not in e["remarks"] for e in cmd_notes), cmd_notes)
     # ---- voice note: record, upload in parts, text back, saved with the note ----
     import base64

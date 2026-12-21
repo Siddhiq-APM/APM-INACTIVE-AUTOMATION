@@ -27,8 +27,8 @@ static class CategoryTests
         T.Equal("A3", Codes(Eval(St(Status.Active, Status.Inactive), null)), "TN live + APM inactive with no packets is A3, not B4");
         T.False(Eval(St(Status.Active, Status.Active), null).ContainsKey("B4"), "live on both: never B4 even without a position packet");
         T.Equal("B4", Codes(Eval(St(Status.Inactive, Status.Unknown), null)), "B4 stays for devices live on neither server");
-        // A2: 2+ offline events in 24 h, on top of anything else
-        T.Equal("A2", Codes(Eval(St(Status.Active, Status.Active), Info(), offline: 2)), "A2");
+        // A2: 3+ offline events in 48 h (handover), on top of anything else
+        T.Equal("A2", Codes(Eval(St(Status.Active, Status.Active), Info(), offline: 3)), "A2"); T.False(Codes(Eval(St(Status.Active, Status.Active), Info(), offline: 2)).Contains("A2"), "two events are not flapping");
         T.Equal("", Codes(Eval(St(Status.Active, Status.Active), Info(), offline: 1)), "one drop is not flapping");
         // B1 counts while still reporting (power cut on battery); B3 needs APM off
         T.Equal("B1", Codes(Eval(St(Status.Inactive, Status.Inactive), Info(main: 9.9))), "B1 below 10 V");
