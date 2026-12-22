@@ -48,7 +48,7 @@ async function api(path, body, method) {
   const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
   if ((r.status === 401 || r.status === 428) && window.ME) { location.reload(); throw Error(data.error || 'Please sign in again.'); } // session ended or a password change is due
-  if (!r.ok) throw Error(data.error || 'The local request failed.');
+  if (!r.ok) throw Error(data.error || (data.title ? 'The request was not accepted: ' + data.title : 'The local request failed.'));
   return data;
 }
 function arrayBufferToBase64(buffer) { let b = ''; const u = new Uint8Array(buffer); for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b); }

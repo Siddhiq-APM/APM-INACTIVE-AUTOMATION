@@ -53,6 +53,8 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
             ? new Reading(imei, Server.Apm, apmNow, a.LatestDataAt, begun, null, false, null, null)
             : new Reading(imei, Server.Apm, Status.Unknown, null, begun, null, false, a.Error, null), ct);
 
+        // The fresh power, battery, signal and GPS are kept, so Device data shows what Check now just read (the monitor's own pass may be hours behind on a big list).
+        if (a.Ok && a.Live is not null) await store.UpdateAsync(s => { if (s.Devices.Any(d => d.Imei == imei)) s.SetLive(imei, a.Live); return 0; }, false, ct);
         var apmDone = DateTimeOffset.UtcNow; int? queuedFor = null;
         queue.Request(imei, TnPriority.Followup, begun);
         var until = DateTime.UtcNow + wait; var tnNow = Status.Unknown; var tnState = "failed";

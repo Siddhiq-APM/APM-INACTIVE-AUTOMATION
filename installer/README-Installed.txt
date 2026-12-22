@@ -210,3 +210,6 @@ NEW IN VERSION 2.17.1
 
 NEW IN VERSION 2.17.2
   A spinner shows while a page opens, and a slim moving bar at the top shows while the page you are on refreshes.
+
+NEW IN VERSION 2.17.3  (found by testing the Support pages)
+  FIXED: saving a note without dictation failed on every device (the page sent a wrong value for the voice text). Check now now keeps the fresh power, battery, signal and GPS, so Device data matches what it just read. The SOP guide says its device counts are by main category. A refused request now says why.
