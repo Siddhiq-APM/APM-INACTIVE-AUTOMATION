@@ -219,3 +219,7 @@ NEW IN VERSION 2.17.4
 
 NEW IN VERSION 2.17.5  (from the Admin and Support audit)
   My work and the lists now show the device current category; if it changed since you took it, the old one is shown as (was B1). The Users page says clearly when it is opened through the remote link (users are managed on the monitoring PC) instead of loading forever.
+
+NEW IN VERSION 2.17.6
+  Alerts now show the full 15-digit IMEI (before: the last six digits). Alerts already in the list keep their old text.
+  Earlier follow-ups open on a click and show every note of that follow-up. A note saved with a next follow-up date after today now closes the follow-up for now; the device stays with the person and shows as Pending in My work until that day. Alerts show the full IMEI.

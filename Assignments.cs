@@ -175,12 +175,12 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         }
         catch { try { Exec(c, "ROLLBACK"); } catch (SqliteException) { } throw; }
         audit.Write(by.UserId, "assignment.device", imei, $"to user {assigneeId}", now);
-        if (assigneeId != by.UserId) alerts.Raise(assigneeId, AlertKind.Assigned, $"{by.DisplayName} assigned you device {imei[^6..]}", imei);
+        if (assigneeId != by.UserId) alerts.Raise(assigneeId, AlertKind.Assigned, $"{by.DisplayName} assigned you device {imei}", imei);
         if (notifyOthers && previous is not null)
         {
             var to = new UserService(db).Get(assigneeId)?.DisplayName ?? "someone";
-            if (previous.AssigneeId != by.UserId && previous.AssigneeId != assigneeId) alerts.Raise(previous.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} reassigned device {imei[^6..]} from you to {to}", imei);
-            foreach (var u in LeadsAndAdmins().Where(u => u.Id != by.UserId && u.Id != assigneeId && u.Id != previous.AssigneeId)) alerts.Raise(u.Id, AlertKind.HandOver, $"{by.DisplayName} reassigned device {imei[^6..]} to {to}", imei);
+            if (previous.AssigneeId != by.UserId && previous.AssigneeId != assigneeId) alerts.Raise(previous.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} reassigned device {imei} from you to {to}", imei);
+            foreach (var u in LeadsAndAdmins().Where(u => u.Id != by.UserId && u.Id != assigneeId && u.Id != previous.AssigneeId)) alerts.Raise(u.Id, AlertKind.HandOver, $"{by.DisplayName} reassigned device {imei} to {to}", imei);
         }
     }
 
@@ -226,9 +226,9 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         Move(open, toUserId, "handover", by.UserId, "handed over", now);
         reason = reason.Trim();
         audit.Write(by.UserId, "assignment.handover", imei, $"to user {toUserId}: {reason}", now);
-        alerts.Raise(toUserId, AlertKind.HandOver, $"{by.DisplayName} handed you device {imei[^6..]} ({open.Category}): {reason}", imei);
+        alerts.Raise(toUserId, AlertKind.HandOver, $"{by.DisplayName} handed you device {imei} ({open.Category}): {reason}", imei);
         foreach (var u in LeadsAndAdmins().Where(u => u.Id != by.UserId && u.Id != toUserId))
-            alerts.Raise(u.Id, AlertKind.HandOver, $"{by.DisplayName} handed device {imei[^6..]} to {to.DisplayName}: {reason}", imei);
+            alerts.Raise(u.Id, AlertKind.HandOver, $"{by.DisplayName} handed device {imei} to {to.DisplayName}: {reason}", imei);
     }
 
     void Move(Assignment open, long toUserId, string mode, long byId, string releaseReason, DateTimeOffset now)

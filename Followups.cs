@@ -163,7 +163,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
             using var r = q.ExecuteReader(); while (r.Read()) mine.Add((r.GetInt64(0), r.GetString(1)));
         }
         foreach (var m in mine)
-            if (Get(m.Imei).Percent < 100) throw new ClaimRefused($"Device {m.Imei[^6..]} still has steps to do. Leave it with a reason and a reminder first, or finish it. (IMEI {m.Imei})");
+            if (Get(m.Imei).Percent < 100) throw new ClaimRefused($"Device {m.Imei} still has steps to do. Leave it with a reason and a reminder first, or finish it. (IMEI {m.Imei})");
     }
 
     public Pause Leave(Session by, long followupId, string reason, DateTimeOffset remindAt, DateTimeOffset now)
@@ -211,7 +211,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     {
         var was = new UserService(db).Get(held.AssigneeId);
         assignments.AssignDevice(by, imei, by.UserId, now, notifyOthers: false);
-        alerts.Raise(held.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} took over device {imei[^6..]} ({held.Category})", imei);
+        alerts.Raise(held.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} took over device {imei} ({held.Category})", imei);
         audit.Write(by.UserId, "followup.takeover", imei, $"from {was?.Username}", now);
     }
 
@@ -325,6 +325,9 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         var id = Insert(f, by.UserId, entry, now);
         var said = string.Join(' ', new[] { entry.CallOutcome, entry.CustomerSaid, entry.DeviceStatus, entry.PendingStatus, entry.FinalStatus }.Where(x => !string.IsNullOrEmpty(x)));
         audit.Write(by.UserId, "followup.entry", f.Imei, ((said + " " + entry.Remarks).Trim() is { Length: > 300 } t ? t[..300] : (said + " " + entry.Remarks).Trim()) + (entry.NextFollowup is { } d ? $" (next {d:yyyy-MM-dd})" : ""), now);
+        // A note with a next follow-up date after today closes this follow-up for now: the device stays with the person and comes back as pending on that day.
+        if (entry.NextFollowup is { } nd && nd > JournalStore.IstDay(now))
+            Close(by, followupId, entry.FinalStatus is { } fs && fs != FollowupCodes.SolvedLive ? fs : "Follow-up in Progress", entry.NextFollowup, null, now);
         return id;
     }
 
@@ -381,7 +384,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
             using var q = c.CreateCommand(); q.CommandText = "UPDATE followups SET category = $c, categories = $cs WHERE id = $id";
             q.Parameters.AddWithValue("$c", main); q.Parameters.AddWithValue("$cs", string.Join(',', seen)); q.Parameters.AddWithValue("$id", f.Id); q.ExecuteNonQuery();
         }
-        alerts.Raise(assignments.OpenFor(imei)?.AssigneeId ?? f.AssigneeId, AlertKind.CategoryChanged, $"Device {imei[^6..]} is now {main} (was {f.Category}). Your ticks are kept; new steps were added.", imei);
+        alerts.Raise(assignments.OpenFor(imei)?.AssigneeId ?? f.AssigneeId, AlertKind.CategoryChanged, $"Device {imei} is now {main} (was {f.Category}). Your ticks are kept; new steps were added.", imei);
         audit.Write(null, "followup.category", imei, $"{f.Category} to {main}", now);
     }
 }

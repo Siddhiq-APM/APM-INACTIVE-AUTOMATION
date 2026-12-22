@@ -90,5 +90,15 @@ static class FollowupMapTests
         T.True(weird, "only A1 to B6 can be confirmed");
         svc.ConfirmCategory(lead, Imei(0), "B1", T0); T.Equal("B1", svc.ConfirmedCategory(Imei(0)), "a lead confirms");
         svc.ConfirmCategory(lead, Imei(0), "B2", T0.AddMinutes(1)); T.Equal("B2", svc.ConfirmedCategory(Imei(0)), "a later confirmation replaces it");
+
+        // ---- a note with a next follow-up date closes the follow-up for now; the device stays with the person, pending ----
+        var openNow = svc.Get(Imei(9)).Open;
+        if (openNow is not null)
+        {
+            svc.AddEntry(b2, openNow.Id, new(null, null, "Inactive", "Pending – Customer", null, "call again", JournalStore.IstDay(T0).AddDays(2)), T0.AddMinutes(30));
+            T.True(svc.Get(Imei(9)).Open is null, "a note with a next date closes the follow-up for now");
+            T.True(assign.OpenOf(b2.UserId).Any(x => x.Imei == Imei(9) && x.HoldUntil is not null), "and the device stays with the person, on hold until that day");
+        }
+        else T.True(false, "the B6 follow-up should still be open for this check");
     }
 }
