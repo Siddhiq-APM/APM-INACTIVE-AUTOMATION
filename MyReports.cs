@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace ApmIa;
 
 /// <summary>A person's follow-up report, built from the notes they wrote. Support sees only their own; Lead and Admin see everyone, or one person.
@@ -27,5 +29,46 @@ public sealed class MyReports(FollowupDb db)
         var closed = Rows("SELECT COUNT(*) FROM followups f WHERE f.closed_at >= $a AND f.closed_at < $b AND ($p IS NULL OR f.assignee_id = $p)", r => r.GetInt32(0))[0];
         var people = viewer.Role == Role.Support ? [] : Rows("SELECT u.id, u.display_name, COUNT(*), COUNT(DISTINCT e.followup_id)" + From + " GROUP BY u.id ORDER BY 3 DESC", r => new { id = r.GetInt64(0), name = r.GetString(1), notes = r.GetInt32(2), devices = r.GetInt32(3) });
         return new { from = from.ToString("yyyy-MM-dd"), to = to.ToString("yyyy-MM-dd"), notes = tot.Item1, devices = tot.Item2, closed, byOutcome = outcome, byCategory = cat, byDay = day, people };
+    }
+
+    /// <summary>The same window as an Excel file: one row per person per day (first sign-in, sign-out or last activity, time on the app, counts) and every note written.
+    /// The notes sheet has the person's own remarks but never the voice text, and no owner, address or mobile number.</summary>
+    public byte[] Workbook(Session viewer, DateOnly from, DateOnly to, long? person)
+    {
+        if (viewer.Role == Role.Support) { if (person is { } p && p != viewer.UserId) throw new ForbiddenException("You can only see your own report."); person = viewer.UserId; }
+        if (to < from) (from, to) = (to, from);
+        var a = FollowupDb.Stamp(Start(from)); var b = FollowupDb.Stamp(Start(to.AddDays(1)));
+        static DateTimeOffset T(string s) => DateTimeOffset.Parse(s, CultureInfo.InvariantCulture).ToOffset(Ist);
+        static string Hm(DateTimeOffset? t) => t?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "";
+        using var c = db.Open();
+        List<string[]> Rows(string sql, int n)
+        {
+            using var q = c.CreateCommand(); q.CommandText = sql;
+            q.Parameters.AddWithValue("$a", a); q.Parameters.AddWithValue("$b", b); q.Parameters.AddWithValue("$p", person is { } v ? v : DBNull.Value);
+            using var r = q.ExecuteReader(); var l = new List<string[]>();
+            while (r.Read()) l.Add(Enumerable.Range(0, n).Select(i => r.IsDBNull(i) ? "" : Convert.ToString(r.GetValue(i), CultureInfo.InvariantCulture) ?? "").ToArray());
+            return l;
+        }
+        // sign-in / sign-out / last activity per person per India day (the audit table holds every action a person took)
+        var days = Rows("SELECT a.user_id, u.display_name, substr(datetime(a.at, '+330 minutes'), 1, 10), MIN(CASE WHEN a.action = 'login' THEN a.at END), MAX(CASE WHEN a.action = 'logout' THEN a.at END), MAX(a.at) " +
+            "FROM audit a JOIN users u ON u.id = a.user_id WHERE a.at >= $a AND a.at < $b AND ($p IS NULL OR a.user_id = $p) GROUP BY 1, 3 ORDER BY 3, 2", 6);
+        var counts = Rows("SELECT e.by_id, substr(datetime(e.at, '+330 minutes'), 1, 10), COUNT(*), COUNT(DISTINCT e.followup_id) FROM followup_entries e WHERE e.at >= $a AND e.at < $b AND ($p IS NULL OR e.by_id = $p) GROUP BY 1, 2", 4)
+            .ToDictionary(x => (x[0], x[1]), x => (x[2], x[3]));
+        var closed = Rows("SELECT f.assignee_id, substr(datetime(f.closed_at, '+330 minutes'), 1, 10), COUNT(*) FROM followups f WHERE f.closed_at >= $a AND f.closed_at < $b AND ($p IS NULL OR f.assignee_id = $p) GROUP BY 1, 2", 3)
+            .ToDictionary(x => (x[0], x[1]), x => x[2]);
+        var summary = new List<string[]> { new[] { "Date", "Person", "First sign-in (IST)", "Signed out / last activity (IST)", "How it ended", "Time on the app (h:mm)", "Notes written", "Devices followed up", "Follow-ups closed" } };
+        foreach (var d in days)
+        {
+            var first = d[3].Length > 0 ? T(d[3]) : (DateTimeOffset?)null; var outAt = d[4].Length > 0 ? T(d[4]) : (DateTimeOffset?)null; var last = T(d[5]);
+            var end = outAt ?? last; var span = first is { } f && end > f ? end - f : (TimeSpan?)null;
+            counts.TryGetValue((d[0], d[2]), out var n); closed.TryGetValue((d[0], d[2]), out var cl);
+            summary.Add([d[2], d[1], first is null ? "(signed in earlier)" : Hm(first), Hm(end), outAt is null ? "last activity (did not sign out)" : "signed out",
+                span is { } s ? $"{(int)s.TotalHours}:{s.Minutes:00}" : "", n.Item1 ?? "0", n.Item2 ?? "0", cl ?? "0"]);
+        }
+        var notes = new List<string[]> { new[] { "Date", "Time (IST)", "Person", "IMEI", "Category", "Call outcome", "Customer said", "Device status", "Pending status", "Final status", "Sub-category", "Solution", "Action", "Next follow-up", "Tomorrow category", "Remarks" } };
+        foreach (var r in Rows("SELECT e.at, u.display_name, f.imei, f.category, e.call_outcome, e.customer_said, e.device_status, e.pending_status, e.final_status, e.sub_category, e.solution, e.action_bucket, e.next_followup, e.tomorrow_category, e.remarks " +
+            "FROM followup_entries e JOIN followups f ON f.id = e.followup_id JOIN users u ON u.id = e.by_id WHERE e.at >= $a AND e.at < $b AND ($p IS NULL OR e.by_id = $p) ORDER BY e.at", 15))
+        { var t = T(r[0]); notes.Add([t.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Hm(t), .. r[1..]]); }
+        return Xlsx.Build([("Days", summary), ("Notes", notes)]);
     }
 }

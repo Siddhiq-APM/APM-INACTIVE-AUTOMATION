@@ -133,6 +133,13 @@ public static class FollowupApi
             var today = JournalStore.IstDay(now()); var q = c.Request.Query;
             return Ok(c.RequestServices.GetRequiredService<MyReports>().Build(Me(c), D(q["from"], today), D(q["to"], today), long.TryParse(q["person"], out var p) ? p : null));
         }));
+        app.MapGet("/api/followup/my-report.xlsx", (HttpContext c) =>
+        {
+            var today = JournalStore.IstDay(now()); var q = c.Request.Query;
+            try { return Results.File(c.RequestServices.GetRequiredService<MyReports>().Workbook(Me(c), D(q["from"], today), D(q["to"], today), long.TryParse(q["person"], out var p) ? p : null), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-my-followup_{today:yyyy-MM-dd}.xlsx"); }
+            catch (ForbiddenException e) { return Results.Json(new { error = e.Message }, statusCode: 403); }
+            catch (Microsoft.Data.Sqlite.SqliteException) { return Results.Json(new { error = AuthGuard.DatabaseDown }, statusCode: 503); }
+        });
         app.MapGet("/api/followup/meeting", (HttpContext c) => AuthApi.Run(c, () =>
             Ok(new { text = c.RequestServices.GetRequiredService<TeamService>().MeetingText(Me(c), D(c.Request.Query["day"], JournalStore.IstDay(now())), now()) })));
         app.MapGet("/api/followup/dealers", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<DealerService>().List(now()))));

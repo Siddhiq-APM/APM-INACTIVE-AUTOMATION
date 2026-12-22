@@ -51,7 +51,12 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
         return Signed(user.Id, now);
     }
 
-    public void Logout(string token) => sessions.End(token);
+    public void Logout(string token)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (sessions.Find(token, now) is { } s) audit.Write(s.UserId, "logout", null, null, now); // the follow-up report uses it as the sign-out time
+        sessions.End(token);
+    }
 
     public Outcome Me(Session s) => new(200, new { username = s.Username, role = s.Role.ToString(), displayName = s.DisplayName, mustChange = s.MustChange, version = typeof(AuthFlow).Assembly.GetName().Version?.ToString(3) });
 

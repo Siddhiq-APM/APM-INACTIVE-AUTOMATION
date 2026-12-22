@@ -229,3 +229,6 @@ NEW IN VERSION 2.17.7
 
 NEW IN VERSION 2.17.8
   Fix: times from APM are India time. Before this, Check now, Device data, raw data and the live/not-live decision read APM 5 hours 30 minutes off, so a device that sent new data (for example after a firmware update) kept showing old firmware and old packets. Alerts: Support see only their own work alerts, team alerts stay with leads and admins, and only the newest "you left devices unfinished" notice shows.
+
+NEW IN VERSION 2.17.9
+  Follow-up report: Download Excel (own report for Support, everyone or one person for Lead and Admin) with a Days sheet - first sign-in, sign-out or last activity, time on the app, notes, devices, closed - and a Notes sheet with every note for the dates chosen. Sign-out time is recorded from this version. Device data shows the MCU version and, when the device is online on APM, the network operator. The Devices page shows the MCU version.

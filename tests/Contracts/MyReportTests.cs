@@ -44,5 +44,22 @@ static class MyReportTests
         T.Equal(0, J(rep.Build(a, day.AddDays(-5), day.AddDays(-2), null)).GetProperty("notes").GetInt32(), "outside the window nothing");
         var raw = J(rep.Build(lead, day, day, null)).GetRawText();
         T.False(raw.Contains("spoke") || raw.Contains("owner", StringComparison.OrdinalIgnoreCase) || raw.Contains("mobile", StringComparison.OrdinalIgnoreCase), "no remarks, owner or mobile in a report");
+
+        // Excel: sign-in, sign-out and the notes
+        var audit = new Audit(db);
+        audit.Write(a.UserId, "login", null, null, T0.AddMinutes(-30)); audit.Write(a.UserId, "logout", null, null, T0.AddHours(2));
+        byte[] wb = rep.Workbook(a, day, day, null);
+        List<string[]> Sh(int n) { using var z = new System.IO.Compression.ZipArchive(new MemoryStream(wb)); using var s = z.GetEntry($"xl/worksheets/sheet{n}.xml")!.Open();
+            System.Xml.Linq.XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"; return [.. System.Xml.Linq.XDocument.Load(s).Descendants(ns + "row").Select(r => r.Descendants(ns + "t").Select(x => x.Value).ToArray())]; }
+        var days = Sh(1); var notes = Sh(2);
+        T.Equal(2, days.Count, "a header and one day for Sam");
+        var ist = TimeSpan.FromHours(5.5);
+        T.Equal(T0.AddMinutes(-30).ToOffset(ist).ToString("HH:mm"), days[1][2], "first sign-in");
+        T.Equal(T0.AddHours(2).ToOffset(ist).ToString("HH:mm"), days[1][3], "sign-out");
+        T.True(days[1][4] == "signed out" && days[1][6] == "3", "ended by sign-out, three notes");
+        T.Equal(4, notes.Count, "a header and Sam's three notes");
+        T.False(string.Join("|", notes.SelectMany(x => x)).Contains(Imei(3)), "nothing of Sue's in Sam's workbook");
+        var denied = false; try { rep.Workbook(a, day, day, b.UserId); } catch (ForbiddenException) { denied = true; }
+        T.True(denied, "support cannot download another person's workbook");
     }
 }

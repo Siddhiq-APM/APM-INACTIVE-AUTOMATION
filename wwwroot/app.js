@@ -72,7 +72,7 @@ function healthChips(i, withSub = true, lastData) {
   ].join('');
   const old = lastData && new Date(lastData) - new Date(i.at) > 15 * 60000;
   const asOf = !withSub && old ? '<small class="sub" title="The newest power, CSQ and GPS values APM has for this device.">as of ' + esc(date(i.at)) + '</small>' : '';
-  const sub = [i.sim, i.firmware && 'FW ' + i.firmware, 'packet ' + date(i.at)].filter(Boolean).join(' · ');
+  const sub = [i.sim, i.firmware && 'FW ' + i.firmware, i.mcu && 'MCU ' + i.mcu, 'packet ' + date(i.at)].filter(Boolean).join(' · ');
   return '<span class="chips">' + chips + '</span>' + asOf + (withSub ? '<small class="sub">' + esc(sub) + '</small>' : '');
 }
 function srvPill(name, s) {
@@ -368,7 +368,7 @@ async function loadDevices(quiet) {
   try {
     const d = await api('/api/devices?filter=' + encodeURIComponent(devFilter) + '&q=' + encodeURIComponent(devQ) + '&page=' + devPage);
     const html = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td class="nowrap"><span class="imei">' + esc(r.imei) + '</span>' + (r.vehicle ? ' <span class="sub il">' + esc(r.vehicle) + '</span>' : '') + '</td>' +
-      '<td>' + srvCell(r.tn, r.notOnTn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + (catChips(r.cats) || '<span class="sub">—</span>') + '</td><td>' + healthChips(r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
+      '<td>' + srvCell(r.tn, r.notOnTn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + (catChips(r.cats) || '<span class="sub">—</span>') + '</td><td>' + healthChips(r.info && r.mcu ? { ...r.info, mcu: r.mcu } : r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
       '<tr><td colspan="6"><div class="empty"><p>' + (!devFilter && !devQ && status?.tnList?.on
         ? 'Waiting for TN\'s device list. ' + esc(tnListNote(status.tnList) || 'Not read yet.') + ' The first read takes about 45 minutes; devices appear when it finishes. Press Start, log in to a worker Chrome, then use Settings → Monitoring → Read TN list now.'
         : 'No devices match.') + '</p></div></td></tr>';

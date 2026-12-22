@@ -4,7 +4,7 @@ namespace ApmIa;
 
 /// <summary>What a person working a device needs to see: power, battery, signal, GPS, firmware, last data. Held devices only (Lead and Admin: any).
 /// Read from the state already on this PC; no new APM call.</summary>
-public sealed class FollowupDeviceService(StateStore store, AssignmentService assignments, Audit audit, IApmEvidenceSource apm)
+public sealed class FollowupDeviceService(StateStore store, AssignmentService assignments, Audit audit, IApmEvidenceSource apm, ApmDetails? details = null)
 {
     /// <summary>"V1.6.4" and "1.6.4" are the same version.</summary>
     public static string? Clean(string? fw) { var t = (fw ?? "").Trim(); if (t.Length > 0 && (t[0] is 'V' or 'v')) t = t[1..]; return t.Length == 0 ? null : t; }
@@ -56,10 +56,10 @@ public sealed class FollowupDeviceService(StateStore store, AssignmentService as
         return new { imei, minutes, total = r.Logs.Count, packets, lastHeard = last, olderThanWindow = anchored is not null };
     }
 
-    public object Data(Session by, string imei, DateTimeOffset now) => Snapshot(Allowed(by, imei), imei);
+    public object Data(Session by, string imei, DateTimeOffset now) => Snapshot(Allowed(by, imei), imei, details?.Mcu(imei));
 
     /// <summary>The same numbers without the access check, for a list whose rows the caller already owns.</summary>
-    public static object Snapshot(AppState s, string imei)
+    public static object Snapshot(AppState s, string imei, string? mcu = null)
     {
         var i = s.Latest(imei); var st = s.Status.GetValueOrDefault(imei);
         var kind = DeviceType.Of(imei);
@@ -69,7 +69,7 @@ public sealed class FollowupDeviceService(StateStore store, AssignmentService as
         {
             imei, deviceType = kind.ToString(), packetAt = i?.At, mainVolts = i?.MainVolts, mainOk = i?.MainVolts is { } v ? v >= s.Settings.CatMainVoltsBelow : (bool?)null,
             batteryVolts = i?.BatteryVolts, csq = i?.Csq, gpsFixed = i?.GpsFix, sats = i?.Sats, ignition = i?.Ignition, speed = i?.Speed, sim = i?.Sim,
-            firmware = fw, firmwareStandard = standard, firmwareOlder = IsOlder(fw, standard),
+            firmware = fw, mcu, apmOnline = st?.Apm.Confirmed == Status.Active, firmwareStandard = standard, firmwareOlder = IsOlder(fw, standard),
             apmLastData = st?.Apm.LastDataAt, tnLastData = st?.Tn.LastDataAt,
         };
     }

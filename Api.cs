@@ -296,7 +296,7 @@ public static partial class Api
             {
                 total = rows.Count, page,
                 rows = rows.Skip((page - 1) * PageSize).Take(PageSize).Select(x => new
-                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Latest(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, x.Device.Imei) })
+                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, mcu = details.Mcu(x.Device.Imei), tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Latest(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, x.Device.Imei) })
             };
         });
 

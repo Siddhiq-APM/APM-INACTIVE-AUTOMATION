@@ -208,9 +208,9 @@
   async function deviceCard(imei) {
     const wrap = body => '<div class="card" id="devcard"><div class="card-head"><h2>Device data</h2></div><div class="card-body">' + body + '</div></div>';
     let d; try { d = await api('/api/followup/device/' + encodeURIComponent(imei)); } catch (x) { return wrap('<p class="sub">' + esc(x.message) + '</p>'); }
-    return wrap(kv([['Type', d.deviceType], ['Main power', d.mainVolts === null ? '' : num(d.mainVolts, 1) + ' V' + (d.mainOk === false ? ' (low)' : '')], ['Battery', d.batteryVolts === null ? '' : num(d.batteryVolts, 1) + ' V'], ['Signal (CSQ)', d.csq === null ? '' : String(d.csq)],
+    return wrap(kv([['Type', d.deviceType], ['Main power', d.mainVolts === null ? '' : num(d.mainVolts, 1) + ' V' + (d.mainOk === false ? ' (low)' : '')], ['Battery', d.batteryVolts === null ? '' : num(d.batteryVolts, 1) + ' V'], ['Signal (CSQ)', d.csq === null ? '' : String(d.csq)], ...(d.apmOnline ? [['Network operator', d.sim || '']] : []),
       ['GPS', gpsText(d) === '–' ? '' : gpsText(d)], ['Ignition', d.ignition === null ? '' : d.ignition ? 'On' : 'Off'], ['Last packet', when(d.packetAt)], ['APM last data', when(d.apmLastData)], ['TN last data', when(d.tnLastData)]]) +
-      '<p class="fw">Firmware: ' + fwCell(d) + '</p><p><button class="button secondary" data-fu-raw="' + esc(imei) + '">Show raw data</button></p><div id="raw-box"></div>');
+      '<p class="fw">Firmware: ' + fwCell(d) + ' · MCU: ' + (d.mcu ? esc(d.mcu) : '<span class="sub">not read yet</span>') + '</p><p><button class="button secondary" data-fu-raw="' + esc(imei) + '">Show raw data</button></p><div id="raw-box"></div>');
   }
   // My devices: filter by category and by flag, 25 a page.
   const mw = { cat: '', flag: '', page: 1 }, MW_SIZE = 25;
@@ -548,7 +548,7 @@
     const tbl = (h, rows) => '<div class="table-wrap"><table class="compact"><thead><tr>' + h.map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>' + (rows || '<tr><td colspan="' + h.length + '" class="sub">Nothing in this window.</td></tr>') + '</tbody></table></div>';
     const kpi = (n, l) => '<div class="kpi"><strong>' + n + '</strong><span>' + l + '</span></div>';
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Follow-up report</h1><p class="sub">' + (privileged() ? 'Everyone, or pick one person.' : 'Your own follow-up work.') + ' Default: today.</p></div></div>' +
-      '<div class="card"><div class="card-body fu-filters"><label class="sub">From <input type="date" data-rq="from" value="' + esc(rq.from || r.from) + '"></label><label class="sub">To <input type="date" data-rq="to" value="' + esc(rq.to || r.to) + '"></label>' +
+      '<div class="card"><div class="card-body fu-filters"><a class="button secondary" href="/api/followup/my-report.xlsx?' + qs + '" download>Download Excel</a> <label class="sub">From <input type="date" data-rq="from" value="' + esc(rq.from || r.from) + '"></label><label class="sub">To <input type="date" data-rq="to" value="' + esc(rq.to || r.to) + '"></label>' +
       (privileged() ? '<select data-rq="person"><option value="">Everyone</option>' + people.map(p => '<option value="' + p.id + '"' + (String(rq.person) === String(p.id) ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' : '') + '</div></div>' +
       '<div class="kpis kpis3">' + kpi(r.notes, 'notes written') + kpi(r.devices, 'devices followed up') + kpi(r.closed, 'closed') + '</div>' +
       '<div class="fu-grid"><div class="card"><div class="card-head"><h2>By day</h2></div>' + tbl(['Day', 'Notes', 'Devices'], r.byDay.map(x => '<tr><td>' + esc(x.day) + '</td><td>' + x.notes + '</td><td>' + x.devices + '</td></tr>').join('')) + '</div>' +
