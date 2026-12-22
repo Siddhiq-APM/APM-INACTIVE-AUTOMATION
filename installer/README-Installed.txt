@@ -216,3 +216,6 @@ NEW IN VERSION 2.17.3  (found by testing the Support pages)
 
 NEW IN VERSION 2.17.4
   After Check now finishes, the Device data card updates itself with the fresh power, battery, signal and GPS (before, you had to reopen the device).
+
+NEW IN VERSION 2.17.5  (from the Admin and Support audit)
+  My work and the lists now show the device current category; if it changed since you took it, the old one is shown as (was B1). The Users page says clearly when it is opened through the remote link (users are managed on the monitoring PC) instead of loading forever.
