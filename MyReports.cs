@@ -33,7 +33,7 @@ public sealed class MyReports(FollowupDb db)
 
     /// <summary>The same window as an Excel file: one row per person per day (first sign-in, sign-out or last activity, time on the app, counts) and every note written.
     /// The notes sheet has the person's own remarks but never the voice text, and no owner, address or mobile number.</summary>
-    public (byte[] Bytes, string Person) Workbook(Session viewer, DateOnly from, DateOnly to, long? person)
+    public (byte[] Bytes, string Person) Workbook(Session viewer, DateOnly from, DateOnly to, long? person, AppState? state = null)
     {
         if (viewer.Role == Role.Support) { if (person is { } p && p != viewer.UserId) throw new ForbiddenException("You can only see your own report."); person = viewer.UserId; }
         if (to < from) (from, to) = (to, from);
@@ -82,6 +82,35 @@ public sealed class MyReports(FollowupDb db)
             new[] { "Follow-ups closed", closeSum.ToString(CultureInfo.InvariantCulture) }, new[] { "", "" },
             new[] { "Prepared by", who }, new[] { "Signature and date", "" }, new[] { "Reviewed by (team lead)", "" }, new[] { "Signature and date", "" },
         };
-        return (Xlsx.Build([("Report", cover), ("Days", summary), ("Notes", notes)]), who);
+        // devices worked: what each person did, how many went live, what was sent, whether it went offline again or came back by itself, and why it is still inactive
+        var worked = Rows("SELECT f.id, f.imei, f.category, u.display_name, COALESCE(f.final_status, ''), COALESCE(f.closed_at, ''), f.assignee_id FROM followups f JOIN users u ON u.id = f.assignee_id " +
+            "WHERE f.id IN (SELECT e.followup_id FROM followup_entries e WHERE e.at >= $a AND e.at < $b AND ($p IS NULL OR e.by_id = $p)) OR (f.closed_at >= $a AND f.closed_at < $b AND ($p IS NULL OR f.assignee_id = $p)) ORDER BY u.display_name, f.id", 7);
+        var cmds = Rows("SELECT e.followup_id, e.remarks FROM followup_entries e WHERE e.at >= $a AND e.at < $b AND e.remarks LIKE 'Command sent:%' AND ($p IS NULL OR e.by_id = $p) ORDER BY e.at", 2)
+            .ToLookup(x => x[0], x => System.Text.RegularExpressions.Regex.Match(x[1], @"^Command sent: (.*?) to \d{15} -> (.*)$", System.Text.RegularExpressions.RegexOptions.Singleline) is { Success: true } m
+                ? $"{m.Groups[1].Value} -> {(m.Groups[2].Value.Length > 70 ? m.Groups[2].Value[..70] + "…" : m.Groups[2].Value)}" : x[1].Replace("Command sent: ", ""));
+        var relapsed = Rows("SELECT imei, owner_id, ended_at FROM watches WHERE outcome = 'relapsed' AND ended_at >= $a AND ended_at < $b AND ($p IS NULL OR owner_id = $p)", 3).ToLookup(x => (x[0], x[1]), x => T(x[2]));
+        var cameBack = Rows("SELECT imei, owner_id, at FROM device_snapshots WHERE kind = 'online' AND at >= $a AND at < $b AND ($p IS NULL OR owner_id = $p)", 3).ToLookup(x => (x[0], x[1]), x => T(x[2]));
+        string StillInactive(string imei)
+        {
+            if (state is null || state.Status.GetValueOrDefault(imei) is not { } st) return "";
+            var tn = st.Tn.Confirmed == Status.Inactive; var apm = st.Apm.Confirmed == Status.Inactive;
+            if (!tn && !apm) return "No: live now";
+            var cat = state.Categories.TryGetValue(imei, out var open) ? ApmIa.Categories.MainCategory(open.Keys) : null;
+            return $"Yes: {(tn && apm ? "TN and APM" : tn ? "TN" : "APM")} inactive" + (cat is not null ? $" · {cat}: {(FollowupLists.Actions.TryGetValue(cat, out var a) ? a.Rule : "")}" : "");
+        }
+        var devices = new List<string[]> { new[] { "Person", "IMEI", "Category", "Result", "Commands sent", "Went offline again", "Came online by itself", "Still inactive now, and why" } };
+        var people = new Dictionary<string, int[]>(); // devices, made live, offline again, came back, commands, still inactive
+        foreach (var w in worked)
+        {
+            var live = w[4] is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn;
+            var sent = cmds[w[0]].ToList(); var off = relapsed[(w[1], w[6])].ToList(); var back = cameBack[(w[1], w[6])].ToList(); var still = StillInactive(w[1]);
+            devices.Add([w[3], w[1], w[2], w[5].Length == 0 ? "Open" : live ? "Made live: " + w[4] : "Closed: " + w[4], string.Join("; ", sent),
+                off.Count > 0 ? "Yes, " + Hm(off[^1]) + " on " + off[^1].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "", back.Count > 0 ? "Yes, " + Hm(back[^1]) + " on " + back[^1].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "", still]);
+            var p = people.TryGetValue(w[3], out var arr) ? arr : people[w[3]] = new int[6];
+            p[0]++; p[1] += live ? 1 : 0; p[2] += off.Count > 0 ? 1 : 0; p[3] += back.Count > 0 ? 1 : 0; p[4] += sent.Count; p[5] += still.StartsWith("Yes") ? 1 : 0;
+        }
+        var perPerson = new List<string[]> { new[] { "Person", "Devices worked", "Made live", "Went offline again", "Came online by themselves", "Commands sent", "Still inactive now" } };
+        perPerson.AddRange(people.OrderBy(x => x.Key).Select(x => new[] { x.Key }.Concat(x.Value.Select(n => n.ToString(CultureInfo.InvariantCulture))).ToArray()));
+        return (Xlsx.Build([("Report", cover), ("Per person", perPerson), ("Days", summary), ("Devices", devices), ("Notes", notes)]), who);
     }
 }

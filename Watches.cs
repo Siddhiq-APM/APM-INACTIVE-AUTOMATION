@@ -29,6 +29,7 @@ public sealed class WatchService(FollowupDb db, AlertService alerts, UserService
     }
 
     public bool IsWatched(string imei, DateTimeOffset now) => Active(imei, now) is not null;
+    public long? OwnerOf(string imei, DateTimeOffset now) => Active(imei, now) is { } w ? w.Owner : null;
 
     public void OnEvent(MonitorEvent e, DateTimeOffset now)
     {

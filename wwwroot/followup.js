@@ -97,8 +97,8 @@
     checkRun++; voiceDraft = null; if (rec) { rec.abort(); rec = null; }
     const box = startBox();
     const e = encodeURIComponent(imei);
-    const [c, v, people, esc0, hist, cc, dc, cb] = await Promise.all([load(), api('/api/followup/' + e), api('/api/followup/people'), api('/api/followup/escalations'), api('/api/followup/history/' + e), contactCard(imei), deviceCard(imei), commandBlock(imei)]);
-    const causes = esc0.causes, act = activityCard(hist), who = cc + dc + cb;
+    const [c, v, people, esc0, hist, cc, dc, cb, sc] = await Promise.all([load(), api('/api/followup/' + e), api('/api/followup/people'), api('/api/followup/escalations'), api('/api/followup/history/' + e), contactCard(imei), deviceCard(imei), commandBlock(imei), snapshotCard(imei)]);
+    const causes = esc0.causes, act = activityCard(hist), who = cc + dc + sc + cb;
     current = { imei, v };
     const o = v.open;
     const head = (typeof catStale === 'function' ? catStale() : '') + '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + (v.firstInactiveAt ? ' · first seen inactive ' + esc(when(v.firstInactiveAt)) : '') + '</p></div>' +
@@ -221,6 +221,22 @@
     return wrap(kv([['Type', d.deviceType], ['Main power', d.mainVolts === null ? '' : num(d.mainVolts, 1) + ' V' + (d.mainOk === false ? ' (low)' : '')], ['Battery', d.batteryVolts === null ? '' : num(d.batteryVolts, 1) + ' V'], ['Signal (CSQ)', d.csq === null ? '' : String(d.csq)], ...(d.apmOnline ? [['Network operator', d.sim || '']] : []),
       ['GPS', gpsText(d) === '–' ? '' : gpsText(d)], ['Ignition', d.ignition === null ? '' : d.ignition ? 'On' : 'Off'], ['Last packet', when(d.packetAt)], ['APM last data', when(d.apmLastData)], ['TN last data', when(d.tnLastData)]]) +
       '<p class="fw">Firmware: ' + fwCell(d) + ' · MCU: ' + (d.mcu ? esc(d.mcu) : '<span class="sub">not read yet</span>') + '</p><p><button class="button secondary" data-fu-raw="' + esc(imei) + '">Show raw data</button></p><div id="raw-box"></div>');
+  }
+  // Before and after: the packets saved when the device was closed as live, went offline again, or came online by itself, side by side.
+  const SNAP = { live: 'When it was closed as live', offline: 'Just before it went offline', online: 'First data after it came back' };
+  async function snapshotCard(imei) {
+    let list; try { list = await api('/api/followup/snapshots/' + encodeURIComponent(imei)); } catch (x) { return ''; }
+    if (!list.length) return '';
+    const one = s => {
+      const m = s.summary || {};
+      const line = [m.mainVolts != null ? 'Main ' + num(m.mainVolts, 1) + ' V' : '', m.batteryVolts != null ? 'Battery ' + num(m.batteryVolts, 1) + ' V' : '', m.csq != null ? 'CSQ ' + m.csq : '', gpsText(m) !== '–' ? gpsText(m) : '', m.firmware ? 'Firmware ' + m.firmware : ''].filter(Boolean).join(' · ');
+      return '<div class="snap"><h3>' + esc(SNAP[s.kind] || s.kind) + '</h3><p class="sub">Saved ' + esc(when(s.at)) + (line ? ' · ' + esc(line) : '') + '</p>' +
+        (s.packets.length ? '<div class="table-wrap"><table class="compact packets"><thead><tr><th>Time</th><th>Type</th><th>Main V</th><th>Batt V</th><th>CSQ</th><th>GPS</th><th>Raw</th></tr></thead><tbody>' +
+          s.packets.map(p => '<tr><td>' + esc(when(p.at)) + '</td><td>' + esc(p.type) + '</td><td>' + num(p.mainVolts, 1) + '</td><td>' + num(p.batteryVolts, 1) + '</td><td>' + num(p.csq) + '</td><td>' + (p.gpsFixed == null ? '–' : p.gpsFixed ? 'Fixed' : 'No fix') + '</td><td class="rawtxt">' + esc(p.raw) + '</td></tr>').join('') + '</tbody></table></div>' : '<p class="sub">No packets were available.</p>') + '</div>';
+    };
+    const first = list.slice(0, 2), rest = list.slice(2);
+    return '<div class="card"><div class="card-head"><h2>Before and after</h2><span class="sub">Newest two side by side. Raw packets: shown here only, not copied outside the call.</span></div><div class="card-body"><div class="snap-grid">' + first.map(one).join('') + '</div>' +
+      (rest.length ? '<details class="fold"><summary>Earlier (' + rest.length + ')</summary><div class="snap-grid">' + rest.map(one).join('') + '</div></details>' : '') + '</div></div>';
   }
   // My devices: filter by category and by flag, 25 a page.
   const mw = { cat: '', flag: '', page: 1 }, MW_SIZE = 25;

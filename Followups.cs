@@ -6,7 +6,7 @@ namespace ApmIa;
 /// <summary>What a fresh check found (filled by FreshCheckService). Closing a follow-up as live needs one taken in the last 10 minutes.</summary>
 public sealed record FreshCheckResult(DateTimeOffset At, Status Tn, Status Apm, IReadOnlyList<string> CategoriesBefore, IReadOnlyList<string> CategoriesNow,
     string? MainBefore, string? MainNow, bool Changed, string? TnState,
-    DateTimeOffset? StartedAt = null, int ApmSeconds = 0, int TnQueuedSeconds = 0, int TnSeconds = 0);
+    DateTimeOffset? StartedAt = null, int ApmSeconds = 0, int TnQueuedSeconds = 0, int TnSeconds = 0, IReadOnlyList<SnapPacket>? Packets = null);
 
 public sealed record Followup(long Id, string Imei, long AssigneeId, string Category, string Categories, int SopVersion, long OpenedBy, DateTimeOffset OpenedAt,
     DateTimeOffset? ClosedAt, string? FinalStatus, DateOnly? NextFollowup);
@@ -23,7 +23,7 @@ public sealed record FollowupView(Followup? Open, IReadOnlyList<Followup> Histor
 
 /// <summary>One follow-up per device at a time. The owner (or a team lead or admin, who then takes the device over) works the checklist,
 /// writes entries and closes it. Entries and the history are append-only.</summary>
-public sealed class FollowupService(FollowupDb db, AssignmentService assignments, SopService sop, AlertService alerts, StateStore store, WatchService? watches = null)
+public sealed class FollowupService(FollowupDb db, AssignmentService assignments, SopService sop, AlertService alerts, StateStore store, WatchService? watches = null, SnapshotService? snaps = null)
 {
     readonly Audit audit = new(db);
     static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
@@ -377,6 +377,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         else assignments.Release(f.Imei, "closed", now);
         audit.Write(by.UserId, "followup.close", f.Imei, finalStatus, now);
         if (finalStatus == FollowupCodes.SolvedLive) watches?.Start(f.Imei, by.UserId, now);
+        if (finalStatus is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn) snaps?.Save(f.Imei, SnapshotService.Live, by.UserId, check?.Packets, now);
     }
 
     // ---- category changes --------------------------------------------------------------------------------------------------

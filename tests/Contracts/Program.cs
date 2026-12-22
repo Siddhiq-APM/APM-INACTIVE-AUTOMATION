@@ -40,6 +40,7 @@ DeviceTypeTests.Run();
 MyReportTests.Run();
 FollowupDeviceTests.Run();
 FollowupMapTests.Run();
+SnapshotTests.Run();
 CommandTests.Run();
 CommandSendTests.Run();
 VoiceTests.Run();

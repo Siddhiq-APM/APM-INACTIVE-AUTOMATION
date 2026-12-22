@@ -253,3 +253,7 @@ NEW IN VERSION 2.18.3
 NEW IN VERSION 2.18.4
   Live monitor: a "TN report" row. Twice a day (9:00 and 21:00) the app reads TN's own inactive report (Reports > Faulty VLT Report), first only its Last Refreshed time, and reads the list only when TN has refreshed it. The row shows how many TN lists, when TN refreshed it, when we checked, how many are live again since, and turns amber when TN has not refreshed for over 24 hours. Button: Check TN report now.
   Reports: Download status now (Excel): TN and APM counts with how old each reading is, every device, and TN's report set against the app's later readings.
+
+NEW IN VERSION 2.19.0
+  Before and after: when a device is closed as live, the 10 newest packets of that check are saved. If it goes offline on APM again, the last 10 packets before it stopped are saved too, and when it comes online by itself the first 10 after. The follow-up card shows them side by side (Before and after) for whoever holds the device; Lead and Admin can open any. Raw packets are shown only there, never in lists or Excel, and are deleted after 30 days. The holder is told when a held device comes online by itself.
+  Follow-up report for Lead and Admin: new sheets "Per person" (devices worked, made live, went offline again, came online by themselves, commands sent, still inactive now) and "Devices" (result, commands sent by name with the APM answer, offline again, why still inactive). Command text is never shown. Support still gets only their own.

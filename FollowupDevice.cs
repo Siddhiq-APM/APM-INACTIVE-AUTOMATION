@@ -4,7 +4,7 @@ namespace ApmIa;
 
 /// <summary>What a person working a device needs to see: power, battery, signal, GPS, firmware, last data. Held devices only (Lead and Admin: any).
 /// Read from the state already on this PC; no new APM call.</summary>
-public sealed class FollowupDeviceService(StateStore store, AssignmentService assignments, Audit audit, IApmEvidenceSource apm, ApmDetails? details = null)
+public sealed class FollowupDeviceService(StateStore store, AssignmentService assignments, Audit audit, IApmEvidenceSource apm, ApmDetails? details = null, SnapshotService? snaps = null)
 {
     /// <summary>"V1.6.4" and "1.6.4" are the same version.</summary>
     public static string? Clean(string? fw) { var t = (fw ?? "").Trim(); if (t.Length > 0 && (t[0] is 'V' or 'v')) t = t[1..]; return t.Length == 0 ? null : t; }
@@ -54,6 +54,15 @@ public sealed class FollowupDeviceService(StateStore store, AssignmentService as
             return new { at = l.LogAt, type = p.PacketType ?? "other", raw = l.Data, mainVolts = v?.MainVoltage, batteryVolts = v?.BatteryVoltage, csq = v?.Gsm, gpsFixed = v?.GpsFix };
         }).ToList();
         return new { imei, minutes, total = r.Logs.Count, packets, lastHeard = last, olderThanWindow = anchored is not null };
+    }
+
+    /// <summary>The saved before-and-after packets of a device the person holds. Raw packets: audited like Show raw data.</summary>
+    public IReadOnlyList<object> Snapshots(Session by, string imei, DateTimeOffset now)
+    {
+        Allowed(by, imei);
+        var list = snaps?.For(imei) ?? [];
+        if (list.Count > 0) audit.Write(by.UserId, "snapshot.view", imei, null, now);
+        return list;
     }
 
     public object Data(Session by, string imei, DateTimeOffset now) => Snapshot(Allowed(by, imei), imei, details?.Mcu(imei));

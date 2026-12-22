@@ -139,7 +139,7 @@ public static class FollowupApi
             try
             {
                 DateOnly f = D(q["from"], today), to = D(q["to"], today); if (to < f) (f, to) = (to, f);
-                var (bytes, who) = c.RequestServices.GetRequiredService<MyReports>().Workbook(Me(c), f, to, long.TryParse(q["person"], out var p) ? p : null);
+                var (bytes, who) = c.RequestServices.GetRequiredService<MyReports>().Workbook(Me(c), f, to, long.TryParse(q["person"], out var p) ? p : null, c.RequestServices.GetRequiredService<StateStore>().Read());
                 var slug = System.Text.RegularExpressions.Regex.Replace(who, @"[^A-Za-z0-9]+", "_").Trim('_');
                 return Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"{(slug.Length == 0 ? "Report" : slug)}_followup_{f:yyyy-MM-dd}{(f == to ? "" : $"_to_{to:yyyy-MM-dd}")}.xlsx");
             }
@@ -186,6 +186,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/{id:long}/close", (HttpContext c, long id, CloseBody b) => AuthApi.Run(c, () => { var by = Me(c); var imei = followups.ImeiOf(id) ?? throw new ClaimRefused("No such follow-up."); followups.Close(by, id, b.FinalStatus ?? "", Day(b.NextFollowup), c.RequestServices.GetRequiredService<FreshCheckService>().Latest(imei), now()); return Ok(new { closed = true }); }));
         // Support's only poll: three numbers for the top bar, nothing about any device (20 Dec 2026).
         app.MapGet("/api/followup/device/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<FollowupDeviceService>().Data(Me(c), imei, now()))));
+        app.MapGet("/api/followup/snapshots/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<FollowupDeviceService>().Snapshots(Me(c), imei, now()))));
         app.MapGet("/api/followup/device/{imei}/raw", async (HttpContext c, string imei, CancellationToken ct) => await AuthApi.RunAsync(c, async () => Ok(await c.RequestServices.GetRequiredService<FollowupDeviceService>().RawAsync(Me(c), imei, int.TryParse(c.Request.Query["minutes"], out var m) ? m : 120, now(), ct))));
         var commands = app.Services.GetRequiredService<CommandStore>();
         // Support sees the label only: the command text stays with the people who manage the list.

@@ -86,7 +86,7 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
         var nowCodes = now.Keys.ToList();
         string? mainBefore = Categories.MainCategory(before), mainNow = Categories.MainCategory(nowCodes);
         var r = new FreshCheckResult(DateTimeOffset.UtcNow, tnNow, apmNow, before, nowCodes, mainBefore, mainNow, mainBefore != mainNow, tnState,
-            begun, (int)(apmDone - begun).TotalSeconds, queuedFor ?? (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds);
+            begun, (int)(apmDone - begun).TotalSeconds, queuedFor ?? (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, a.Ok ? SnapshotService.Take(a.Logs, true) : null);
         latest[imei] = r;
         return r;
     }

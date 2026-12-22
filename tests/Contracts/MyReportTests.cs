@@ -51,7 +51,7 @@ static class MyReportTests
         var (wb, who) = rep.Workbook(a, day, day, null);
         List<string[]> Sh(int n) { using var z = new System.IO.Compression.ZipArchive(new MemoryStream(wb)); using var s = z.GetEntry($"xl/worksheets/sheet{n}.xml")!.Open();
             System.Xml.Linq.XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"; return [.. System.Xml.Linq.XDocument.Load(s).Descendants(ns + "row").Select(r => r.Descendants(ns + "t").Select(x => x.Value).ToArray())]; }
-        var cover = Sh(1); var days = Sh(2); var notes = Sh(3);
+        var cover = Sh(1); var days = Sh(3); var notes = Sh(5); var devs = Sh(4); var per = Sh(2);
         T.True(cover[1][1] == who && who == a.DisplayName && cover.Any(r => r[0] == "Notes written" && r[1] == "3"), "the report opens with the person's name and the totals");
         T.Equal(2, days.Count, "a header and one day for Sam");
         var ist = TimeSpan.FromHours(5.5);
