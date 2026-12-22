@@ -5,7 +5,7 @@ namespace ApmIa;
 public static class AlertKind
 {
     public const string Claim = "claim", Assigned = "assigned", HandOver = "handover", Reminder = "reminder", Late = "late",
-        Escalation = "escalation", CategoryChanged = "category", Relapse = "relapse", Stopped = "stopped";
+        Escalation = "escalation", CategoryChanged = "category", Relapse = "relapse", Stopped = "stopped", Online = "online";
 }
 
 public sealed record Alert(long Id, long ToUserId, string Kind, string Subject, string? Imei, DateTimeOffset CreatedAt, DateTimeOffset? DueAt, DateTimeOffset? ReadAt);
@@ -37,6 +37,19 @@ public sealed class AlertService(FollowupDb db)
             all.Add(new(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), T(r.GetString(5)), r.IsDBNull(6) ? null : T(r.GetString(6)), r.IsDBNull(7) ? null : T(r.GetString(7))));
         return all;
     }
+
+    /// <summary>What this role should see: team alerts (someone claimed, a reminder gone late) are for leads and admins only, even if the person
+    /// held another role when they were raised; and only the newest "you left devices unfinished" notice is kept, as each one replaces the last.</summary>
+    public static IEnumerable<Alert> ForRole(IEnumerable<Alert> alerts, Role role)
+    {
+        var list = alerts.Where(a => role is Role.Lead or Role.Admin || a.Kind is not (AlertKind.Claim or AlertKind.Late)).ToList();
+        var newestStopped = list.Where(a => a.Kind == AlertKind.Stopped).Select(a => (long?)a.Id).Max();
+        return list.Where(a => a.Kind != AlertKind.Stopped || a.Id == newestStopped);
+    }
+
+    /// <summary>Older alerts name a device by its last digits ("Device 190358"): show the whole IMEI the alert is about.</summary>
+    public static string FullImei(string subject, string? imei) =>
+        imei is { Length: 15 } ? System.Text.RegularExpressions.Regex.Replace(subject, @"(?<!\d)\d{4,14}(?!\d)", m => imei.EndsWith(m.Value) ? imei : m.Value) : subject;
 
     /// <summary>Only the person's own alerts can be marked read.</summary>
     public void MarkRead(long userId, long alertId)

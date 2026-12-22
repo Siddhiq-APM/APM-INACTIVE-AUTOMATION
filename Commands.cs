@@ -48,6 +48,19 @@ public sealed class CommandStore(FollowupDb db, Audit audit)
         using var r = q.ExecuteReader(); return r.Read() ? Row(r) : null;
     }
 
+    /// <summary>Admin only: the one reserved "Custom (admin)" command, set to the text typed. Sending it then goes through the same checks, log and batch as any other command.</summary>
+    public const string CustomLabel = "Custom (admin)";
+    static readonly string[] Dangerous = ["MRESET", "VRESET", "SETDEFAULT", "SETDFTP"];
+    public AllowedCommand SaveCustom(Session s, string? text)
+    {
+        if (s.Role != Role.Admin) throw new ForbiddenException("Only an admin can send a custom command.");
+        text = (text ?? "").Trim();
+        if (CommandText.Check(text) is { } err) throw new ClaimRefused(err);
+        if (Dangerous.Any(d => text.Contains(d, StringComparison.OrdinalIgnoreCase))) throw new ClaimRefused("That command resets or re-programs the device and cannot be sent from here.");
+        var id = List(Role.Admin).FirstOrDefault(x => x.Label == CustomLabel)?.Id ?? 0;
+        return Save(s, new(id, CustomLabel, text, 2, false, true));
+    }
+
     static void RequireManager(Session s) { if (s.Role is not (Role.Lead or Role.Admin)) throw new ForbiddenException("Only a team lead or admin can manage commands."); }
 
     public AllowedCommand Save(Session s, AllowedCommand c)

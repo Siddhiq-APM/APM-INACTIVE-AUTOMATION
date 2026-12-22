@@ -45,6 +45,24 @@ public sealed class ApmDetails(string dataDir)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { return null; }
     }
 
+    readonly ConcurrentDictionary<string, (DateTime Stamp, string? Mcu)> mcuCache = new();
+    /// <summary>The MCU version from the last full APM read (daily), or null. Only the version text is returned, cached until the file changes.</summary>
+    public string? Mcu(string imei)
+    {
+        if (PathOf(imei) is not { } path) return null;
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var stamp = File.GetLastWriteTimeUtc(path);
+            if (mcuCache.TryGetValue(imei, out var c) && c.Stamp == stamp) return c.Mcu;
+            string? mcu = null;
+            if (Read(imei) is { } s && s.Device.ValueKind == JsonValueKind.Object && s.Device.TryGetProperty("device", out var d) && d.ValueKind == JsonValueKind.Object
+                && d.TryGetProperty("mcuVersion", out var m) && m.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(m.GetString())) mcu = m.GetString()!.Trim();
+            mcuCache[imei] = (stamp, mcu); return mcu;
+        }
+        catch (IOException) { return null; }
+    }
+
     public void Delete(string imei)
     {
         nextRead.TryRemove(imei, out _);

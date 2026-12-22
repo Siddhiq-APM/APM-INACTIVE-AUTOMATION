@@ -2,6 +2,7 @@
 StoreTests.Run();
 ImportTests.Run();
 StatusTests.Run();
+TnReportTests.Run();
 TransitionTests.Run();
 ReasonTests.Run();
 ApmTests.Run();
@@ -39,6 +40,7 @@ DeviceTypeTests.Run();
 MyReportTests.Run();
 FollowupDeviceTests.Run();
 FollowupMapTests.Run();
+SnapshotTests.Run();
 CommandTests.Run();
 CommandSendTests.Run();
 VoiceTests.Run();

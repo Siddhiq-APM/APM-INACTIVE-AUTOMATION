@@ -35,14 +35,14 @@ public sealed class ReminderService(FollowupDb db, AlertService alerts, UserServ
         {
             if (!p.Due && p.RemindAt <= now)
             {
-                if (Mark(p.Id, "due_alerted_at", now)) alerts.Raise(p.Owner, AlertKind.Reminder, $"Time to go back to device {p.Imei[^6..]}: {p.Reason}", p.Imei, p.RemindAt);
+                if (Mark(p.Id, "due_alerted_at", now)) alerts.Raise(p.Owner, AlertKind.Reminder, $"Time to go back to device {p.Imei}: {p.Reason}", p.Imei, p.RemindAt);
             }
             if (!p.LateDone && now - p.RemindAt > Late)
             {
                 if (!Mark(p.Id, "late_alerted_at", now)) continue;
                 var who = users.Get(p.Owner)?.DisplayName ?? "someone";
                 foreach (var u in users.List().Where(u => u.Active && (u.Role is Role.Lead or Role.Admin)))
-                    alerts.Raise(u.Id, AlertKind.Late, $"{who} has not gone back to device {p.Imei[^6..]} (reminder was due {p.RemindAt.ToOffset(TimeSpan.FromHours(5.5)):dd MMM HH:mm} IST): {p.Reason}", p.Imei, p.RemindAt);
+                    alerts.Raise(u.Id, AlertKind.Late, $"{who} has not gone back to device {p.Imei} (reminder was due {p.RemindAt.ToOffset(TimeSpan.FromHours(5.5)):dd MMM HH:mm} IST): {p.Reason}", p.Imei, p.RemindAt);
             }
         }
         ReturnHeld(now);
@@ -66,7 +66,7 @@ public sealed class ReminderService(FollowupDb db, AlertService alerts, UserServ
                 using var q = c.CreateCommand(); q.CommandText = "UPDATE assignments SET hold_until = NULL WHERE id = $id AND hold_until IS NOT NULL"; q.Parameters.AddWithValue("$id", d.Id);
                 if (q.ExecuteNonQuery() != 1) continue;
             }
-            alerts.Raise(d.Owner, AlertKind.Reminder, $"Device {d.Imei[^6..]} is due for follow-up today.", d.Imei, null, now);
+            alerts.Raise(d.Owner, AlertKind.Reminder, $"Device {d.Imei} is due for follow-up today.", d.Imei, null, now);
         }
     }
 

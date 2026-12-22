@@ -163,8 +163,10 @@ public sealed class CommandService
         if (cmd.TakesFile)
         {
             var st = store.Read().Settings;
-            var file = DeviceType.Of(imei) == DeviceKind.Neoway ? st.FotaFileNeoway : st.FotaFileQuicktel;
-            if (string.IsNullOrEmpty(file)) throw new ClaimRefused($"No firmware file is set for {DeviceType.Name(imei)} devices. Set it in Settings > Commands.");
+            var gps = text.StartsWith("SETMOTA", StringComparison.OrdinalIgnoreCase); // GPS firmware (MOTA) has its own files; GSM firmware is SETFOTA
+            var neo = DeviceType.Of(imei) == DeviceKind.Neoway;
+            var file = gps ? (neo ? st.MotaFileNeoway : st.MotaFileQuicktel) : (neo ? st.FotaFileNeoway : st.FotaFileQuicktel);
+            if (string.IsNullOrEmpty(file)) throw new ClaimRefused($"No {(gps ? "GPS " : "")}firmware file is set for {DeviceType.Name(imei)} devices. Set it in Settings > Commands.");
             text = text.Replace(CommandText.FileMark, file);
             if (text.Contains("{fota}"))
             {

@@ -6,7 +6,7 @@ namespace ApmIa;
 /// <summary>What a fresh check found (filled by FreshCheckService). Closing a follow-up as live needs one taken in the last 10 minutes.</summary>
 public sealed record FreshCheckResult(DateTimeOffset At, Status Tn, Status Apm, IReadOnlyList<string> CategoriesBefore, IReadOnlyList<string> CategoriesNow,
     string? MainBefore, string? MainNow, bool Changed, string? TnState,
-    DateTimeOffset? StartedAt = null, int ApmSeconds = 0, int TnQueuedSeconds = 0, int TnSeconds = 0);
+    DateTimeOffset? StartedAt = null, int ApmSeconds = 0, int TnQueuedSeconds = 0, int TnSeconds = 0, IReadOnlyList<SnapPacket>? Packets = null);
 
 public sealed record Followup(long Id, string Imei, long AssigneeId, string Category, string Categories, int SopVersion, long OpenedBy, DateTimeOffset OpenedAt,
     DateTimeOffset? ClosedAt, string? FinalStatus, DateOnly? NextFollowup);
@@ -23,7 +23,7 @@ public sealed record FollowupView(Followup? Open, IReadOnlyList<Followup> Histor
 
 /// <summary>One follow-up per device at a time. The owner (or a team lead or admin, who then takes the device over) works the checklist,
 /// writes entries and closes it. Entries and the history are append-only.</summary>
-public sealed class FollowupService(FollowupDb db, AssignmentService assignments, SopService sop, AlertService alerts, StateStore store, WatchService? watches = null)
+public sealed class FollowupService(FollowupDb db, AssignmentService assignments, SopService sop, AlertService alerts, StateStore store, WatchService? watches = null, SnapshotService? snaps = null)
 {
     readonly Audit audit = new(db);
     static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
@@ -163,7 +163,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
             using var r = q.ExecuteReader(); while (r.Read()) mine.Add((r.GetInt64(0), r.GetString(1)));
         }
         foreach (var m in mine)
-            if (Get(m.Imei).Percent < 100) throw new ClaimRefused($"Device {m.Imei[^6..]} still has steps to do. Leave it with a reason and a reminder first, or finish it. (IMEI {m.Imei})");
+            if (Get(m.Imei).Percent < 100) throw new ClaimRefused($"Device {m.Imei} still has steps to do. Leave it with a reason and a reminder first, or finish it. (IMEI {m.Imei})");
     }
 
     public Pause Leave(Session by, long followupId, string reason, DateTimeOffset remindAt, DateTimeOffset now)
@@ -211,7 +211,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     {
         var was = new UserService(db).Get(held.AssigneeId);
         assignments.AssignDevice(by, imei, by.UserId, now, notifyOthers: false);
-        alerts.Raise(held.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} took over device {imei[^6..]} ({held.Category})", imei);
+        alerts.Raise(held.AssigneeId, AlertKind.HandOver, $"{by.DisplayName} took over device {imei} ({held.Category})", imei);
         audit.Write(by.UserId, "followup.takeover", imei, $"from {was?.Username}", now);
     }
 
@@ -305,7 +305,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         if (e.NextFollowup is { } d && d < JournalStore.IstDay(now)) throw new ClaimRefused("The next follow-up date cannot be in the past.");
     }
 
-    public long AddEntry(Session by, long followupId, FollowupEntry entry, DateTimeOffset now)
+    public long AddEntry(Session by, long followupId, FollowupEntry entry, DateTimeOffset now, FreshCheckResult? check = null)
     {
         var f = Mine(by, followupId, now);
         Validate(entry, now);
@@ -322,9 +322,15 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         var (mo, ms) = FollowupMap.FromSub(entry.SubCategory); // what the sub-category already says about the call; the person's own choice always wins
         if (string.IsNullOrEmpty(entry.CallOutcome) && mo is not null || string.IsNullOrEmpty(entry.CustomerSaid) && ms is not null)
             entry = entry with { CallOutcome = string.IsNullOrEmpty(entry.CallOutcome) ? mo : entry.CallOutcome, CustomerSaid = string.IsNullOrEmpty(entry.CustomerSaid) ? ms : entry.CustomerSaid };
+        // A note closes the follow-up when it names a final status, or has a next date after today (then it comes back as pending that day).
+        var future = entry.NextFollowup is { } nd && nd > JournalStore.IstDay(now);
+        string? closeAs = entry.FinalStatus is { Length: > 0 } fs ? (future && fs is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn ? "Follow-up in Progress" : fs) : future ? "Follow-up in Progress" : null;
+        if (closeAs is null && entry.PendingStatus == "No Pending – Closed") throw new ClaimRefused("To close this follow-up choose a final status, or give a next follow-up date.");
+        if (closeAs is not null) CheckLive(closeAs, check, now);
         var id = Insert(f, by.UserId, entry, now);
         var said = string.Join(' ', new[] { entry.CallOutcome, entry.CustomerSaid, entry.DeviceStatus, entry.PendingStatus, entry.FinalStatus }.Where(x => !string.IsNullOrEmpty(x)));
         audit.Write(by.UserId, "followup.entry", f.Imei, ((said + " " + entry.Remarks).Trim() is { Length: > 300 } t ? t[..300] : (said + " " + entry.Remarks).Trim()) + (entry.NextFollowup is { } d ? $" (next {d:yyyy-MM-dd})" : ""), now);
+        if (closeAs is not null) Close(by, followupId, closeAs, entry.NextFollowup, check, now);
         return id;
     }
 
@@ -341,18 +347,23 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         return (long)q.ExecuteScalar()!;
     }
 
+    /// <summary>Closing as live needs a fresh check: TN and APM both live, or for "live on TN" TN live (the device may still be off APM).</summary>
+    static void CheckLive(string status, FreshCheckResult? check, DateTimeOffset now)
+    {
+        if (status != FollowupCodes.SolvedLive && status != FollowupCodes.SolvedLiveTn) return;
+        var tnOnly = status == FollowupCodes.SolvedLiveTn;
+        if (check is null) throw new ClaimRefused(tnOnly ? "Run a fresh check first: closing as live on TN needs TN live right now." : "Run a fresh check first: closing as live needs TN and APM both live right now.");
+        if (now - check.At > FreshFor || check.At > now) throw new ClaimRefused("The check is older than 10 minutes. Run it again.");
+        if (check.Tn != Status.Active || (!tnOnly && check.Apm != Status.Active)) throw new ClaimRefused(tnOnly ? "The fresh check does not show TN live." : "The fresh check does not show both TN and APM live.");
+    }
+
     /// <summary>Closes the follow-up. As live it needs a fresh check (TN and APM both live, under 10 minutes old). With a next follow-up date the device stays with its
     /// owner on hold until that day; otherwise it is released.</summary>
     public void Close(Session by, long followupId, string finalStatus, DateOnly? nextFollowup, FreshCheckResult? check, DateTimeOffset now)
     {
         var f = Mine(by, followupId, now);
         Validate(new(null, null, null, null, finalStatus, null, nextFollowup), now);
-        if (finalStatus == FollowupCodes.SolvedLive)
-        {
-            if (check is null) throw new ClaimRefused("Run a fresh check first: closing as live needs TN and APM both live right now.");
-            if (now - check.At > FreshFor || check.At > now) throw new ClaimRefused("The check is older than 10 minutes. Run it again.");
-            if (check.Tn != Status.Active || check.Apm != Status.Active) throw new ClaimRefused("The fresh check does not show both TN and APM live.");
-        }
+        CheckLive(finalStatus, check, now);
         Insert(f, by.UserId, new(null, null, null, null, finalStatus, "Closed", nextFollowup), now);
         using (var c = db.Open())
         {
@@ -366,6 +377,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         else assignments.Release(f.Imei, "closed", now);
         audit.Write(by.UserId, "followup.close", f.Imei, finalStatus, now);
         if (finalStatus == FollowupCodes.SolvedLive) watches?.Start(f.Imei, by.UserId, now);
+        if (finalStatus is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn) snaps?.Save(f.Imei, SnapshotService.Live, by.UserId, check?.Packets, now);
     }
 
     // ---- category changes --------------------------------------------------------------------------------------------------
@@ -381,7 +393,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
             using var q = c.CreateCommand(); q.CommandText = "UPDATE followups SET category = $c, categories = $cs WHERE id = $id";
             q.Parameters.AddWithValue("$c", main); q.Parameters.AddWithValue("$cs", string.Join(',', seen)); q.Parameters.AddWithValue("$id", f.Id); q.ExecuteNonQuery();
         }
-        alerts.Raise(assignments.OpenFor(imei)?.AssigneeId ?? f.AssigneeId, AlertKind.CategoryChanged, $"Device {imei[^6..]} is now {main} (was {f.Category}). Your ticks are kept; new steps were added.", imei);
+        alerts.Raise(assignments.OpenFor(imei)?.AssigneeId ?? f.AssigneeId, AlertKind.CategoryChanged, $"Device {imei} is now {main} (was {f.Category}). Your ticks are kept; new steps were added.", imei);
         audit.Write(null, "followup.category", imei, $"{f.Category} to {main}", now);
     }
 }

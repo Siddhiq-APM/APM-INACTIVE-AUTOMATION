@@ -90,5 +90,25 @@ static class FollowupMapTests
         T.True(weird, "only A1 to B6 can be confirmed");
         svc.ConfirmCategory(lead, Imei(0), "B1", T0); T.Equal("B1", svc.ConfirmedCategory(Imei(0)), "a lead confirms");
         svc.ConfirmCategory(lead, Imei(0), "B2", T0.AddMinutes(1)); T.Equal("B2", svc.ConfirmedCategory(Imei(0)), "a later confirmation replaces it");
+
+        // ---- a note with a next follow-up date closes the follow-up for now; the device stays with the person, pending ----
+        var openNow = svc.Get(Imei(9)).Open;
+        if (openNow is not null)
+        {
+            svc.AddEntry(b2, openNow.Id, new(null, null, "Inactive", "Pending – Customer", null, "call again", JournalStore.IstDay(T0).AddDays(2)), T0.AddMinutes(30));
+            T.True(svc.Get(Imei(9)).Open is null, "a note with a next date closes the follow-up for now");
+            T.True(assign.OpenOf(b2.UserId).Any(x => x.Imei == Imei(9) && x.HoldUntil is not null), "and the device stays with the person, on hold until that day");
+        }
+        else T.True(false, "the B6 follow-up should still be open for this check");
+
+        // ---- a note with a final status (and no date) closes the follow-up and frees the device; "live on TN" needs a fresh TN-live check ----
+        var f7 = svc.Open(b2, Imei(9), T0.AddHours(2));
+        var closedNo = false; try { svc.AddEntry(b2, f7.Id, new(null, null, null, "No Pending – Closed", null, "x", null), T0.AddHours(2)); } catch (ClaimRefused) { closedNo = true; }
+        T.True(closedNo && svc.Get(Imei(9)).Open is not null, "'No Pending – Closed' without a final status is refused and the follow-up stays open");
+        var needCheck = false; try { svc.AddEntry(b2, f7.Id, new(null, null, null, null, FollowupCodes.SolvedLiveTn, "x", null), T0.AddHours(2)); } catch (ClaimRefused) { needCheck = true; }
+        T.True(needCheck && svc.Get(Imei(9)).Open is not null, "closing as live on TN without a fresh check is refused");
+        var tnLive = new FreshCheckResult(T0.AddHours(2), Status.Active, Status.Inactive, [], [], null, null, false, "done");
+        svc.AddEntry(b2, f7.Id, new(null, null, "Active / Live", null, FollowupCodes.SolvedLiveTn, "live on TN", null), T0.AddHours(2).AddMinutes(1), tnLive);
+        T.True(svc.Get(Imei(9)).Open is null && !assign.OpenOf(b2.UserId).Any(x => x.Imei == Imei(9)), "a note with a final status closes the follow-up and releases the device");
     }
 }

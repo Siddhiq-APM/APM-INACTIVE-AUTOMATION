@@ -29,7 +29,7 @@ builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
 builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>().AddSingleton<AuthFlow>().AddSingleton<AlertService>().AddSingleton<AssignmentService>().AddSingleton<SopService>().AddSingleton<FollowupService>().AddHostedService<ReminderService>().AddSingleton<StoppedService>().AddSingleton<EscalationService>().AddSingleton<WatchService>().AddSingleton<DealerService>().AddSingleton<OverviewService>().AddSingleton<TrackerService>().AddSingleton<TeamService>().AddSingleton<FreshCheckService>(sp => new(sp.GetRequiredService<IApmEvidenceSource>(), sp.GetRequiredService<IReadingSink>(), sp.GetRequiredService<TnQueue>(), sp.GetRequiredService<StateStore>(), sp.GetRequiredService<JournalStore>())).AddSingleton(new ShellKey(dataDir)).AddHostedService<FollowupBackup>(); // accounts (follow-up spec 2026-12-19)
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
-builder.Services.AddSingleton(new ApmDetails(dataDir)).AddSingleton<ContactStore>().AddSingleton<ContactService>().AddSingleton<MyReports>().AddSingleton<FollowupDeviceService>().AddSingleton<CommandStore>().AddSingleton<CommandService>();
+builder.Services.AddSingleton(new ApmDetails(dataDir)).AddSingleton<SnapshotService>().AddSingleton<ContactStore>().AddSingleton<ContactService>().AddSingleton<MyReports>().AddSingleton<FollowupDeviceService>().AddSingleton<CommandStore>().AddSingleton<CommandService>();
 builder.Services.AddSingleton<IProcessRunner, ProcessRunner>().AddSingleton(sp => new WhisperEngine(dataDir, sp.GetRequiredService<IProcessRunner>()))
     .AddSingleton<VoiceInstaller>(_ => new VoiceInstaller(dataDir, new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = true }) { Timeout = TimeSpan.FromHours(2) }));
 // The Testing environment may swap in a canned engine so the page can be tried without the 1.7 GB download.
@@ -47,7 +47,7 @@ builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<Ap
     .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
     .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
     .AddSingleton<IReadingSink>(sp => sp.GetRequiredService<MonitorService>());
-builder.Services.AddSingleton<TnListService>().AddHostedService(sp => sp.GetRequiredService<TnListService>()).AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().AddHostedService<ApmPoller>().AddSingleton<CategoryService>().AddHostedService(sp => sp.GetRequiredService<CategoryService>())
+builder.Services.AddSingleton<TnListService>().AddHostedService(sp => sp.GetRequiredService<TnListService>()).AddSingleton(sp => new TnReportService(sp.GetRequiredService<StateStore>(), sp.GetRequiredService<MonitorService>(), sp.GetRequiredService<TnScheduler>(), sp.GetRequiredService<ITnRunner>(), dataDir, sp.GetRequiredService<ILogger<TnReportService>>())).AddHostedService(sp => sp.GetRequiredService<TnReportService>()).AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().AddHostedService<ApmPoller>().AddSingleton<CategoryService>().AddHostedService(sp => sp.GetRequiredService<CategoryService>())
     .AddHostedService(sp => sp.GetRequiredService<TnScheduler>()).AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var app = builder.Build();
@@ -72,7 +72,7 @@ await app.Services.GetRequiredService<MonitorService>().RequeueSuspectedAsync(Ca
 {
     // A recovered device (watched for a few days) that goes offline again alerts its owner and the leads.
     var watches = app.Services.GetRequiredService<WatchService>();
-    app.Services.GetRequiredService<MonitorService>().EventRaised += e => { try { watches.OnEvent(e, DateTimeOffset.UtcNow); } catch (Exception) { /* follow-up database trouble never stops monitoring */ } };
+    app.Services.GetRequiredService<MonitorService>().EventRaised += e => { try { _ = app.Services.GetRequiredService<SnapshotService>().OnEventAsync(e, DateTimeOffset.UtcNow, CancellationToken.None).ContinueWith(x => { _ = x.Exception; }); watches.OnEvent(e, DateTimeOffset.UtcNow); } catch (Exception) { /* follow-up database trouble never stops monitoring */ } };
 }
 app.Use(async (context, next) =>
 {

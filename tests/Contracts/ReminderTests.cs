@@ -64,6 +64,14 @@ static class ReminderTests
         await rem.TickAsync(T0.AddDays(1));
         T.Equal(1, alerts.For(lead.UserId, false).Count(x => x.Kind == AlertKind.Late), "once only");
         T.Equal(0, alerts.For(a.UserId, false).Count(x => x.Kind == AlertKind.Late), "the owner is not sent the lead's alert");
+        {
+            var n = DateTimeOffset.UtcNow; Alert A(long id, string kind) => new(id, 1, kind, "x", null, n, null, null);
+            var mix = new[] { A(1, AlertKind.Claim), A(2, AlertKind.Late), A(3, AlertKind.Stopped), A(4, AlertKind.Stopped), A(5, AlertKind.Assigned) };
+            T.False(AlertService.ForRole(mix, Role.Support).Any(x => x.Kind is AlertKind.Claim or AlertKind.Late), "support sees no team alerts");
+            T.True(AlertService.ForRole(mix, Role.Support).Any(x => x.Id == 4) && AlertService.ForRole(mix, Role.Support).All(x => x.Id != 3), "only the newest stopped notice");
+            T.Equal(2, AlertService.ForRole(mix, Role.Support).Count(x => x.Kind is AlertKind.Stopped or AlertKind.Assigned), "support keeps the newest stopped and the assigned");
+            T.Equal(4, AlertService.ForRole(mix, Role.Lead).Count(), "a lead sees the team alerts too");
+        }
 
         // survives a restart: a new service over the same database fires what was pending and repeats nothing
         svc.Leave(a, f1.Id, "waiting for customer", T0.AddMinutes(61), T0.AddMinutes(1));
@@ -94,5 +102,7 @@ static class ReminderTests
         await rem.TickAsync(later.AddHours(5));
         T.Equal(1, alerts.For(a.UserId, false).Count(x => x.Kind == AlertKind.Reminder && x.Imei == Imei(2)), "no reminder for a resumed pause");
         SqliteConnection.ClearAllPools();
+        T.Equal("Device 861329081190358 is due for follow-up today.", AlertService.FullImei("Device 190358 is due for follow-up today.", "861329081190358"), "an old alert that names the last digits shows the whole IMEI");
+        T.Equal("Device 861329081190358 is due", AlertService.FullImei("Device 861329081190358 is due", "861329081190358"), "a full IMEI is left alone");
     }
 }

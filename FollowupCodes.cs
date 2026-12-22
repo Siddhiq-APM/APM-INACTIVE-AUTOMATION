@@ -26,10 +26,11 @@ public static class FollowupCodes
     ];
 
     public const string SolvedLive = "Solved – Device Live";
+    public const string SolvedLiveTn = "Solved – Device Live on TN";
 
     public static readonly string[] FinalStatus =
     [
         "Need to Call", "Follow-up in Progress", "Field Visit Required", "Escalated – Technical", "Vehicle Under Service", "Vehicle in Trip",
-        "Device Not Connected in Vehicle", "Unable to Contact", SolvedLive, "Vehicle Sold", "Customer Not Supporting", "Dealer Device Testing - Live", "Return to office for service",
+        "Device Not Connected in Vehicle", "Unable to Contact", SolvedLive, SolvedLiveTn, "Vehicle Sold", "Customer Not Supporting", "Dealer Device Testing - Live", "Return to office for service",
     ];
 }

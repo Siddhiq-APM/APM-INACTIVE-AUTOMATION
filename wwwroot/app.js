@@ -72,7 +72,7 @@ function healthChips(i, withSub = true, lastData) {
   ].join('');
   const old = lastData && new Date(lastData) - new Date(i.at) > 15 * 60000;
   const asOf = !withSub && old ? '<small class="sub" title="The newest power, CSQ and GPS values APM has for this device.">as of ' + esc(date(i.at)) + '</small>' : '';
-  const sub = [i.sim, i.firmware && 'FW ' + i.firmware, 'packet ' + date(i.at)].filter(Boolean).join(' · ');
+  const sub = [i.sim, i.firmware && 'FW ' + i.firmware, i.mcu && 'MCU ' + i.mcu, 'packet ' + date(i.at)].filter(Boolean).join(' · ');
   return '<span class="chips">' + chips + '</span>' + asOf + (withSub ? '<small class="sub">' + esc(sub) + '</small>' : '');
 }
 function srvPill(name, s) {
@@ -253,6 +253,32 @@ function renderMonitor() {
       t('Went offline on ' + name, r.offlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Inactive"', 'k-amber') +
       t('Came online on ' + name, r.onlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Active"', 'k-blue') + '</div>';
   };
+  // Both servers: each device in exactly one box, so the five add up to all devices.
+  const bothRow = (x, total) => {
+    if (!x) return '';
+    const t = (label, n, sub, filter, cls) => '<button class="kpi ' + cls + '" data-action="tile" data-filter="' + filter + '"><strong>' + n + '</strong><em>' + esc(sub) + '</em><span>' + esc(label) + '</span></button>';
+    const net = x.apmOnly - x.tnOnly;
+    return '<div class="srow srow-both"><div class="slab">Both<small>TN + APM</small></div>' +
+      t('Live on both', x.both, 'all good', 'both-live', 'k-green') + t('Live on APM only', x.apmOnly, 'includes category A1', 'apm-only', 'k-amber') + t('Live on TN only', x.tnOnly, 'includes category A3', 'tn-only', 'k-amber') +
+      t('Not live on either', x.neither, 'really inactive', 'neither', 'k-red') + t('One side unknown', x.unclear, 'not checked yet', 'unclear', 'k-gray') + '</div>' +
+      '<p class="sub both-sum">Every device is in one box: ' + [x.both, x.apmOnly, x.tnOnly, x.neither, x.unclear].join(' + ') + ' = ' + total + '. The gap between APM active and TN active is ' + net + ' = ' + x.apmOnly + ' (APM only) minus ' + x.tnOnly + ' (TN only).</p>';
+  };
+  // TN's own inactive report: how old it is, how many it names, how many are live again by the app's later readings.
+  const tnReportRow = (r, remote) => {
+    if (!r) return '';
+    const tile = (n, sub, label, cls) => '<div class="kpi ' + cls + '"><strong>' + n + '</strong><em>' + esc(sub) + '</em><span>' + esc(label) + '</span></div>';
+    const btn = remote ? '' : ' <button class="button secondary" data-action="tn-report-check"' + (r.reading ? ' disabled' : '') + '>' + (r.reading ? 'Checking…' : 'Check TN report now') + '</button>';
+    const lab = '<div class="slab">TN report<small>TN\'s own list</small></div>';
+    if (!r.has) return '<div class="srow srow-rep">' + lab + tile('–', 'twice a day, 9:00 and 21:00', 'Not read yet', 'k-gray') + '</div><p class="sub both-sum">' + esc(r.message || 'TN\'s inactive report has not been read yet.') + btn + '</p>';
+    const amber = r.stale ? 'k-amber' : 'k-gray';
+    return '<div class="srow srow-rep">' + lab +
+      tile(r.inactive.toLocaleString(), 'silent for ' + (r.durationHours ?? '?') + ' hours', 'Inactive in TN\'s report', r.stale ? 'k-amber' : 'k-red') +
+      tile(date(r.refreshedAt), r.stale ? 'TN has not refreshed it for over 24 hours' : 'TN refreshed it', 'TN refreshed', amber) +
+      tile(date(r.checkedAt), 'we last looked', 'We checked', 'k-gray') +
+      tile(r.backLive.toLocaleString(), 'live on TN since that refresh', 'Back live since', 'k-green') +
+      tile(r.stillInactive.toLocaleString(), 'no newer reading says live', 'Still inactive', 'k-red') + '</div>' +
+      '<p class="sub both-sum">' + (r.stale ? 'TN\'s report is old: it is shown for comparison only. ' : '') + r.notInReport.toLocaleString() + ' devices are inactive in the app but not in TN\'s report.' + (r.message ? ' ' + esc(r.message) : '') + btn + '</p>';
+  };
   const k = (label, n, action, filter, cls) => '<button class="kpi ' + cls + '" data-action="' + action + '" data-filter="' + filter + '"><strong>' + n + '</strong><span>' + esc(label) + '</span></button>';
   const tab = (v, label, n) => '<button class="mtab' + (monTab === v ? ' on' : '') + '" data-action="mtab" data-v="' + v + '">' + label + ' <span class="acount">' + n + '</span></button>';
   $('content').innerHTML =
@@ -264,6 +290,7 @@ function renderMonitor() {
     '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only · % of all devices</span></div>' +
     serverRow('TN', s.tn, c.devices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
     serverRow('APM', s.apm, c.devices, 'no APM data yet') +
+    tnReportRow(s.tnReport, s.remote) + bothRow(s.cross, c.devices) +
     '<div class="catstrip"><span class="sub il">Categories now:</span>' + CATS.map(([code, title]) => '<button class="catbtn cat-' + code[0] + '" data-action="tile" data-filter="cat-' + code + '" title="' + esc(title) + '"><b>' + code + '</b> ' + esc(title) + ' <strong>' + ((c.categories || {})[code] ?? 0) + '</strong></button>').join('') + '</div>' +
     '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now', attention ? attention.length : '…') + tab('events', 'Live events today', events.length + catChanges.length) + '</div>' +
     '<div class="mbody">' + (monTab === 'attention' ? renderAttention() : renderEvents()) + '</div></section>';
@@ -291,7 +318,7 @@ function addEvents(list, announce) {
   newest = events[0].confirmedAt;
   if (announce) {
     const tnOff = fresh.filter(e => e.server === 'Tn' && e.direction === 'Inactive');
-    if (tnOff.length) { toast('TN inactive: ' + tnOff.map(e => e.imei).join(', '), true); if (status?.settings?.sound) beep(); }
+    if (tnOff.length && (window.ME || {}).role !== 'Support') { toast('TN inactive: ' + tnOff.map(e => e.imei).join(', '), true); if (status?.settings?.sound) beep(); }
   }
 }
 // TN logged out while monitoring: beep now and every 60 s (if sound is on) and flag the tab title until fixed.
@@ -354,7 +381,7 @@ function renderDevices() {
   $('content').innerHTML = catStale() +
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div>' + (status?.tnList?.on ? '' : '<button class="button" data-action="import">Upload IMEIs</button>') + '</div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="tn-unknown">TN unknown</option><option value="apm-unknown">APM unknown</option>' +
-    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
+    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="both-live">Live on both</option><option value="apm-only">Live on APM only (A1)</option><option value="tn-only">Live on TN only (A3)</option><option value="neither">Not live on either</option><option value="unclear">One side unknown</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
     '<div class="table-wrap"><table class="devtable mtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Categories</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
     '<div class="page-footer"><span id="dev-pages" class="sub"></span><span class="actions"><button class="button secondary" data-action="prev">← Previous</button><button class="button secondary" data-action="next">Next →</button></span></div></div>';
@@ -368,7 +395,7 @@ async function loadDevices(quiet) {
   try {
     const d = await api('/api/devices?filter=' + encodeURIComponent(devFilter) + '&q=' + encodeURIComponent(devQ) + '&page=' + devPage);
     const html = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td class="nowrap"><span class="imei">' + esc(r.imei) + '</span>' + (r.vehicle ? ' <span class="sub il">' + esc(r.vehicle) + '</span>' : '') + '</td>' +
-      '<td>' + srvCell(r.tn, r.notOnTn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + (catChips(r.cats) || '<span class="sub">—</span>') + '</td><td>' + healthChips(r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
+      '<td>' + srvCell(r.tn, r.notOnTn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + (catChips(r.cats) || '<span class="sub">—</span>') + '</td><td>' + healthChips(r.info && r.mcu ? { ...r.info, mcu: r.mcu } : r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
       '<tr><td colspan="6"><div class="empty"><p>' + (!devFilter && !devQ && status?.tnList?.on
         ? 'Waiting for TN\'s device list. ' + esc(tnListNote(status.tnList) || 'Not read yet.') + ' The first read takes about 45 minutes; devices appear when it finishes. Press Start, log in to a worker Chrome, then use Settings → Monitoring → Read TN list now.'
         : 'No devices match.') + '</p></div></td></tr>';
@@ -505,7 +532,7 @@ function renderReports() {
     '<div class="actions"><button class="button secondary" data-action="range" data-r="today">Today</button><button class="button secondary" data-action="range" data-r="yesterday">Yesterday</button><button class="button secondary" data-action="range" data-r="week">Last 7 days</button></div>' +
     '<div class="form-grid"><div class="field"><label for="r-from">From</label><input id="r-from" type="date"></div><div class="field"><label for="r-to">To</label><input id="r-to" type="date"></div></div>' +
     '<p class="range-label" id="r-label"></p><div id="r-preview">Loading…</div>' +
-    '<div class="actions"><button class="button" data-action="dl-xlsx">⬇ Download summary (Excel)</button><button class="button" data-action="dl-cats">⬇ Download category report (Excel)</button><button class="button secondary" data-action="dl-zip">⬇ Download logs (ZIP)</button></div></div></div>';
+    '<div class="actions"><button class="button" data-action="dl-xlsx">⬇ Download summary (Excel)</button><button class="button" data-action="dl-cats">⬇ Download category report (Excel)</button><button class="button" data-action="dl-status">⬇ Download status now (Excel)</button><button class="button secondary" data-action="dl-zip">⬇ Download logs (ZIP)</button></div></div></div>';
   $('r-from').value = rFrom; $('r-to').value = rTo; loadPreview();
 }
 async function loadPreview() {
@@ -584,7 +611,7 @@ async function renderSettings() {
         '<label class="check"><input name="takesFile" type="checkbox"> Firmware command (put {file} where the file name goes)</label><label class="check"><input name="active" type="checkbox"> Switched on</label>' +
         '<button class="button" type="submit">Save command</button> <button class="button secondary" type="reset" id="cmd-reset">New</button></form></div></div>' +
         '<div class="card"><div class="card-head"><h2>Firmware files (FOTA)</h2></div><div class="card-body"><p class="sub">The file name used in a firmware command depends on the device type: Neoway IMEIs start 8618500, all others are Quicktel. The FTP login is saved here, encrypted, and never shown.</p>' +
-        '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div>' +
+        '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div><div class="field"><label for="m-neo">Neoway GPS firmware file (SETMOTA)</label><input id="m-neo" value="' + esc(s.motaFileNeoway || '') + '" placeholder="GPS module file"></div><div class="field"><label for="m-qt">Quicktel GPS firmware file (SETMOTA)</label><input id="m-qt" value="' + esc(s.motaFileQuicktel || '') + '" placeholder="GPS module file"></div>' +
         '<div class="field"><label for="f-host">FTP server address</label><input id="f-host" value="' + esc(s.fotaHost || '') + '"></div><div class="field"><label for="f-port">FTP port</label><input id="f-port" type="number" min="1" max="65535" value="' + (s.fotaPort || 21) + '"></div></div>' +
         '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>',
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
@@ -641,6 +668,7 @@ document.addEventListener('click', async e => {
     else if (a === 'logs' || a === 'details') openDetail(p.imei, p.id);
     else if (a === 'apm-refresh') { t.disabled = true; try { await loadApmFull(p.imei, true); toast('Details read from APM.'); } finally { t.disabled = false; } }
     else if (a === 'import') importDialog();
+    else if (a === 'tn-report-check') { t.disabled = true; try { const r = await api('/api/tn-report/check', {}); toast(r.message); } catch (x) { toast(x.message, true); } finally { t.disabled = false; poll(); } }
     else if (a === 'tn-list-read') {
       t.disabled = true; $('tn-list-note').textContent = 'Reading TN\'s list: about 45 minutes on one Chrome. Checking goes on.';
       try { const r = await api('/api/tn-list/read', {}); $('tn-list-note').textContent = r.ok ? 'Read ' + r.read.toLocaleString() + ' of ' + r.total.toLocaleString() + ': ' + r.added + ' new, ' + r.gone + ' gone, ' + r.back + ' back.' : r.error; }
@@ -656,11 +684,12 @@ document.addEventListener('click', async e => {
     }
     else if (a === 'range') { const day = k => istDay(Date.now() - k * 86400000); if (p.r === 'today') setRange(day(0), day(0)); else if (p.r === 'yesterday') setRange(day(1), day(1)); else setRange(day(6), day(0)); }
     else if (a === 'dl-xlsx') window.location.assign('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-status') window.location.assign('/api/reports/status-now.xlsx');
     else if (a === 'dl-cats') window.location.assign('/api/reports/categories.xlsx?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
-    else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
+    else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), motaFileNeoway: $('m-neo').value.trim(), motaFileQuicktel: $('m-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
     else if (a === 'cat-recalc') { t.disabled = true; const r = await api('/api/categories/recalculate', {}); toast('Categories recalculated for ' + r.devices + ' devices.'); await poll(true); renderDevices(); }
     else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value, remoteLogin: $('rv-login').checked, certSha256: $('rv-pin').value.trim() }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
     else if (a === 'relay-off') { if (!confirm('Turn off the remote viewer? The remote page will show "offline".')) return; await api('/api/relay', { off: true }); toast('Remote viewer turned off.'); renderSettings(); }

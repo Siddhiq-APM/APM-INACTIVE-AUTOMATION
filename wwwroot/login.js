@@ -12,7 +12,13 @@
     for (const kid of kids) e.append(kid);
     return e;
   };
-  const field = (label, name, type, auto) => el('label', {}, label, el('input', { name, type, autocomplete: auto, required: '' }));
+  const field = (label, name, type, auto) => {
+    const input = el('input', { name, type, autocomplete: auto, required: '' });
+    if (type !== 'password') return el('label', {}, label, input);
+    const show = el('button', { type: 'button', class: 'show-pw', text: 'Show', 'aria-label': 'Show ' + label.toLowerCase() });
+    show.addEventListener('click', () => { const on = input.type === 'password'; input.type = on ? 'text' : 'password'; show.textContent = on ? 'Hide' : 'Show'; show.setAttribute('aria-label', (on ? 'Hide ' : 'Show ') + label.toLowerCase()); });
+    return el('label', {}, label, el('span', { class: 'pw-row' }, input, show));
+  };
 
   function form(title, intro, fields, button, onSubmit) {
     const error = el('p', { class: 'gate-error', role: 'alert' });
@@ -63,7 +69,7 @@
     const out = el('button', { class: 'button secondary', type: 'button', text: 'Sign out' });
     out.addEventListener('click', async () => { await send('/api/auth/logout', {}); location.reload(); });
     document.querySelector('.topbar')?.append(el('span', { class: 'who' }, el('b', { text: me.displayName }), ' · ' + me.role + ' ', out));
-    for (const src of ['/followup.js?v=20270105-a', '/app.js?v=20270105-a']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
+    for (const src of ['/followup.js?v=20270115-a', '/app.js?v=20270115-a']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
   }
 
   async function start() {

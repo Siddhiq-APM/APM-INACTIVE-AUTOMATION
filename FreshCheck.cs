@@ -55,6 +55,9 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
 
         // The fresh power, battery, signal and GPS are kept, so Device data shows what Check now just read (the monitor's own pass may be hours behind on a big list).
         if (a.Ok && a.Live is not null) await store.UpdateAsync(s => { if (s.Devices.Any(d => d.Imei == imei)) s.SetLive(imei, a.Live); return 0; }, false, ct);
+        // The firmware version rides in the position packet: keep the newest one APM just returned, or Device data shows the version from the last long pass (a device updated to 1.6.4 stayed at 1.6.2).
+        if (a.Ok && a.Logs.Select(l => Ais140.Info(l.LogAt, l.Data)).FirstOrDefault(p => p is not null) is { } pkt)
+            await store.UpdateAsync(s => { if (s.Devices.Any(d => d.Imei == imei) && (s.Info.GetValueOrDefault(imei) is not { } h || pkt.At > h.At)) s.Info[imei] = Categories.Track(s.Latest(imei), pkt, false, s.Settings); return 0; }, false, ct);
         var apmDone = DateTimeOffset.UtcNow; int? queuedFor = null;
         queue.Request(imei, TnPriority.Followup, begun);
         var until = DateTime.UtcNow + wait; var tnNow = Status.Unknown; var tnState = "failed";
@@ -83,7 +86,7 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
         var nowCodes = now.Keys.ToList();
         string? mainBefore = Categories.MainCategory(before), mainNow = Categories.MainCategory(nowCodes);
         var r = new FreshCheckResult(DateTimeOffset.UtcNow, tnNow, apmNow, before, nowCodes, mainBefore, mainNow, mainBefore != mainNow, tnState,
-            begun, (int)(apmDone - begun).TotalSeconds, queuedFor ?? (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds);
+            begun, (int)(apmDone - begun).TotalSeconds, queuedFor ?? (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, a.Ok ? SnapshotService.Take(a.Logs, true) : null);
         latest[imei] = r;
         return r;
     }

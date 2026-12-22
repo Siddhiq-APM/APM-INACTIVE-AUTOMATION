@@ -26,7 +26,7 @@ public static partial class RelayRules
     {
         "/", "/index.html", "/app.js", "/login.js", "/followup.js", "/styles.css", "/logo.png", "/favicon.ico", "/api/me", "/api/auth/state",
         "/api/status", "/api/attention", "/api/categories", "/api/devices", "/api/events", "/api/health", "/api/issues",
-        "/api/reports/summary.xlsx", "/api/reports/categories.xlsx", "/api/reports/logs.zip", "/api/diagnostics.zip",
+        "/api/reports/summary.xlsx", "/api/reports/categories.xlsx", "/api/reports/status-now.xlsx", "/api/reports/logs.zip", "/api/diagnostics.zip",
     };
 
     [GeneratedRegex(@"^/api/devices/\d{15}$|^/api/events/[A-Za-z0-9-]{1,64}$", RegexOptions.CultureInvariant)]

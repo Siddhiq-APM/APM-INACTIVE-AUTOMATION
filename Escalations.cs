@@ -25,7 +25,7 @@ public sealed class EscalationService(FollowupDb db, AlertService alerts, Follow
         q.Parameters.AddWithValue("$c", cause); q.Parameters.AddWithValue("$m", message.Trim()); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now));
         var id = (long)q.ExecuteScalar()!;
         audit.Write(by.UserId, "escalation.raise", imei, $"to {to.DisplayName} ({cause}): {message.Trim()}", now);
-        if (toUserId != by.UserId) alerts.Raise(toUserId, AlertKind.Escalation, $"{by.DisplayName} needs your help with device {imei[^6..]} ({cause}): {message.Trim()}", imei, null, now);
+        if (toUserId != by.UserId) alerts.Raise(toUserId, AlertKind.Escalation, $"{by.DisplayName} needs your help with device {imei} ({cause}): {message.Trim()}", imei, null, now);
         return id;
     }
 
@@ -44,7 +44,7 @@ public sealed class EscalationService(FollowupDb db, AlertService alerts, Follow
         }
         followups.AddNote(followupId, by.UserId, "Answer to escalation: " + result.Trim(), now);
         audit.Write(by.UserId, "escalation.answer", imei, result.Trim(), now);
-        if (raisedBy != by.UserId) alerts.Raise(raisedBy, AlertKind.Escalation, $"{by.DisplayName} answered your request about device {imei[^6..]}: {result.Trim()}", imei, null, now);
+        if (raisedBy != by.UserId) alerts.Raise(raisedBy, AlertKind.Escalation, $"{by.DisplayName} answered your request about device {imei}: {result.Trim()}", imei, null, now);
     }
 
     /// <summary>Someone outside the app helped (a SIM vendor, a dealer): the owner writes down who and what they said.</summary>

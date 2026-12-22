@@ -112,6 +112,16 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         -- You asked to use the Send command API: the six read commands (no reset, no firmware) are switched on. Admin can still turn any off in Settings.
         UPDATE allowed_commands SET active = 1 WHERE text IN ('GETVSTATUS', 'GETVDETAIL', 'GETVINFO', 'GETSERVERDETAIL', 'GETLOCATION', 'GETOPERATOR');
         """,
+        """
+        -- Two firmware updates, one command format: GSM = SETFOTA, GPS = SETMOTA. Both ship switched off.
+        UPDATE allowed_commands SET label = 'Set GSM firmware (FOTA)' WHERE text = 'SETFOTA{fota},{file}';
+        INSERT INTO allowed_commands(label, text, who, takes_file, active) VALUES('Set GPS firmware (MOTA)', 'SETMOTA{fota},{file}', 1, 1, 0);
+        """,
+        """
+        -- The packets around a device's change (closed as live, went offline again, came online by itself), kept 30 days for the person following it up.
+        CREATE TABLE device_snapshots(id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, owner_id INTEGER, summary TEXT, packets TEXT);
+        CREATE INDEX ix_snap_imei ON device_snapshots(imei, at);
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

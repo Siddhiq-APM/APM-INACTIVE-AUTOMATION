@@ -29,6 +29,7 @@ public sealed class WatchService(FollowupDb db, AlertService alerts, UserService
     }
 
     public bool IsWatched(string imei, DateTimeOffset now) => Active(imei, now) is not null;
+    public long? OwnerOf(string imei, DateTimeOffset now) => Active(imei, now) is { } w ? w.Owner : null;
 
     public void OnEvent(MonitorEvent e, DateTimeOffset now)
     {
@@ -48,7 +49,7 @@ public sealed class WatchService(FollowupDb db, AlertService alerts, UserService
         }
         var owner = users.Get(w.Owner);
         var reopened = owner is { Active: true } && assignments.Reopen(imei, w.Owner, now);
-        var text = $"Device {imei[^6..]} {what} after it was recovered{(owner is null ? "" : $" by {owner.DisplayName}")}.";
+        var text = $"Device {imei} {what} after it was recovered{(owner is null ? "" : $" by {owner.DisplayName}")}.";
         if (reopened) alerts.Raise(w.Owner, AlertKind.Relapse, text + " It is back in your list.", imei, null, now);
         foreach (var u in users.List().Where(u => u.Active && (u.Role is Role.Lead or Role.Admin) && !(reopened && u.Id == w.Owner)))
             alerts.Raise(u.Id, AlertKind.Relapse, text + (reopened ? "" : " Nobody holds it now."), imei, null, now);

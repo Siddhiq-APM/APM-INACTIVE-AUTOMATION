@@ -213,3 +213,47 @@ NEW IN VERSION 2.17.2
 
 NEW IN VERSION 2.17.3  (found by testing the Support pages)
   FIXED: saving a note without dictation failed on every device (the page sent a wrong value for the voice text). Check now now keeps the fresh power, battery, signal and GPS, so Device data matches what it just read. The SOP guide says its device counts are by main category. A refused request now says why.
+
+NEW IN VERSION 2.17.4
+  After Check now finishes, the Device data card updates itself with the fresh power, battery, signal and GPS (before, you had to reopen the device).
+
+NEW IN VERSION 2.17.5  (from the Admin and Support audit)
+  My work and the lists now show the device current category; if it changed since you took it, the old one is shown as (was B1). The Users page says clearly when it is opened through the remote link (users are managed on the monitoring PC) instead of loading forever.
+
+NEW IN VERSION 2.17.6
+  Alerts now show the full 15-digit IMEI (before: the last six digits). Alerts already in the list keep their old text.
+  Earlier follow-ups open on a click and show every note of that follow-up. A note saved with a next follow-up date after today now closes the follow-up for now; the device stays with the person and shows as Pending in My work until that day. Alerts show the full IMEI.
+
+NEW IN VERSION 2.17.7
+  Admin: Send command has a "Custom command..." choice (one device or a list) - type any command without spaces; resets are still refused. Firmware: two commands, GSM (SETFOTA) and GPS (SETMOTA), each with its own firmware file per device type in Settings > Commands; both are off until switched on. The sign-in and password forms have a Show/Hide button.
+
+NEW IN VERSION 2.17.8
+  Fix: times from APM are India time. Before this, Check now, Device data, raw data and the live/not-live decision read APM 5 hours 30 minutes off, so a device that sent new data (for example after a firmware update) kept showing old firmware and old packets. Alerts: Support see only their own work alerts, team alerts stay with leads and admins, and only the newest "you left devices unfinished" notice shows.
+
+NEW IN VERSION 2.17.9
+  Follow-up report: Download Excel (own report for Support, everyone or one person for Lead and Admin) with a Days sheet - first sign-in, sign-out or last activity, time on the app, notes, devices, closed - and a Notes sheet with every note for the dates chosen. Sign-out time is recorded from this version. Device data shows the MCU version and, when the device is online on APM, the network operator. The Devices page shows the MCU version.
+
+NEW IN VERSION 2.18.0
+  Live monitor: a third row "Both" under TN and APM puts every device in one box - live on both, live on APM only, live on TN only, not live on either, one side unknown - and a line shows they add up to all devices and why APM active and TN active differ. Each box opens the Devices list with that filter.
+
+NEW IN VERSION 2.18.1
+  New logo: on the sign-in page, the sidebar, the browser tab, and the app and installer icon.
+
+NEW IN VERSION 2.18.2
+  Fix: the new logo now shows as the icon of the installer and the app (the icon file is rewritten in the older format Windows setup tools read).
+
+NEW IN VERSION 2.18.3
+  Alerts open from any page (the bell in the header), always show the full IMEI, and Support no longer gets the red TN-inactive pop-up.
+  Firmware now follows the newest packet when you press Check now (it stayed at the old version before).
+  My work: Pending devices box and pending first in My devices; TN last data column; table fits the screen.
+  A note with a Final status closes the follow-up; new status "Solved - Device Live on TN".
+  Skip to another device: close the device you are on with a final status and go on.
+  Follow-up report: opens with your name and totals, sign-off lines, and the file name starts with your name.
+
+NEW IN VERSION 2.18.4
+  Live monitor: a "TN report" row. Twice a day (9:00 and 21:00) the app reads TN's own inactive report (Reports > Faulty VLT Report), first only its Last Refreshed time, and reads the list only when TN has refreshed it. The row shows how many TN lists, when TN refreshed it, when we checked, how many are live again since, and turns amber when TN has not refreshed for over 24 hours. Button: Check TN report now.
+  Reports: Download status now (Excel): TN and APM counts with how old each reading is, every device, and TN's report set against the app's later readings.
+
+NEW IN VERSION 2.19.0
+  Before and after: when a device is closed as live, the 10 newest packets of that check are saved. If it goes offline on APM again, the last 10 packets before it stopped are saved too, and when it comes online by itself the first 10 after. The follow-up card shows them side by side (Before and after) for whoever holds the device; Lead and Admin can open any. Raw packets are shown only there, never in lists or Excel, and are deleted after 30 days. The holder is told when a held device comes online by itself.
+  Follow-up report for Lead and Admin: new sheets "Per person" (devices worked, made live, went offline again, came online by themselves, commands sent, still inactive now) and "Devices" (result, commands sent by name with the APM answer, offline again, why still inactive). Command text is never shown. Support still gets only their own.

@@ -93,6 +93,8 @@ public static partial class Api
         if (s.CatMainVoltsBelow is < 1 or > 40) return "Category main power threshold must be 1-40 V.";
         if (FotaFileError(s.FotaFileNeoway) is { } e1) return "Neoway firmware file: " + e1;
         if (FotaFileError(s.FotaFileQuicktel) is { } e2) return "Quicktel firmware file: " + e2;
+        if (FotaFileError(s.MotaFileNeoway) is { } e3) return "Neoway GPS firmware file: " + e3;
+        if (FotaFileError(s.MotaFileQuicktel) is { } e4) return "Quicktel GPS firmware file: " + e4;
         if (s.FotaHost.Length > 200 || s.FotaHost.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ',')) return "FOTA server address cannot contain spaces or commas.";
         if (s.FotaPort is < 1 or > 65535) return "FOTA port must be 1-65535.";
         return null;
@@ -159,7 +161,7 @@ public static partial class Api
             return await journal.ReadEventsAsync(today, today, ct);
         }
 
-        app.MapGet("/api/status", async (HttpRequest req, TnScheduler scheduler, WatchdogService watchdog, TnListService tnList, CancellationToken ct) =>
+        app.MapGet("/api/status", async (HttpRequest req, TnScheduler scheduler, WatchdogService watchdog, TnListService tnList, TnReportService tnReport, CancellationToken ct) =>
         {
             var now = DateTimeOffset.UtcNow;
             var s = store.Read();
@@ -174,7 +176,7 @@ public static partial class Api
                 workers = new { alive = scheduler.ReachableWorkers, configured = Workers.Count(store.Read().Settings) },
                 tnSession = new { ok = monitor.TnSessionError is null, error = monitor.TnSessionError },
                 apmSession = new { ok = monitor.ApmSessionError is null, error = monitor.ApmSessionError },
-                tn = ServerCounts.Of(onTn, today, Server.Tn), apm = ServerCounts.Of(states, today, Server.Apm),
+                tn = ServerCounts.Of(onTn, today, Server.Tn), apm = ServerCounts.Of(states, today, Server.Apm), cross = CrossCounts.Of(states),
                 counts = new
                 {
                     devices = s.Devices.Count,
@@ -188,12 +190,18 @@ public static partial class Api
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
                 tnList = new { on = s.Settings.UseTnList, at = s.TnListAt, total = s.TnListTotal, reading = tnList.Reading, last = tnList.Last, offTn = s.Devices.Count(d => d.OffTn) },
+                tnReport = tnReport.View(s, now),
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
                 tnPass = s.Running ? PassInfo(monitor.Passes, s, states, now) : null,
                 categoryCheck = new { lastPassAt = CategoryService.Health.LastPassAt, error = CategoryService.Health.Error, devices = CategoryService.Health.Devices },
                 alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
             };
         });
+
+        app.MapGet("/api/reports/status-now.xlsx", (TnReportService report) =>
+            Results.File(StatusNow.Workbook(store.Read(), report.Data, DateTimeOffset.UtcNow), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                $"status-now_{DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(5.5)):yyyy-MM-dd_HHmm}.xlsx"));
+        app.MapPost("/api/tn-report/check", async (TnReportService report, CancellationToken ct) => Results.Ok(new { message = await report.CheckNowAsync(ct) }));
 
         app.MapPost("/api/tn-list/read", async (TnListService list, CancellationToken ct) =>
         {
@@ -280,6 +288,7 @@ public static partial class Api
             var perDevice = (await TodayEvents(ct)).GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
             var rows = s.Devices.Select(d => (Device: d, State: s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei))).Where(x => filter switch
             {
+                _ when CrossCounts.Matches(filter, x.State) is { } both => both,
                 _ when ServerCounts.Matches(filter, x.State) is { } own => own, // tn-/apm- active, inactive, unknown: same rule as the tiles
                 "unknown" => x.State.Tn.Confirmed == Status.Unknown || x.State.Apm.Confirmed == Status.Unknown,
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
@@ -294,7 +303,7 @@ public static partial class Api
             {
                 total = rows.Count, page,
                 rows = rows.Skip((page - 1) * PageSize).Take(PageSize).Select(x => new
-                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Latest(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, x.Device.Imei) })
+                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, mcu = details.Mcu(x.Device.Imei), tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Latest(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, x.Device.Imei) })
             };
         });
 

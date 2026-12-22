@@ -2,10 +2,10 @@ namespace ApmIa;
 
 /// <summary>One device of TN's Vehicle List. Owner, address and mobile go only to the ContactStore (followup.db), never into state.json.</summary>
 public sealed record TnTableRow(string Imei, string Vehicle, string Chassis, string Rto, string Class, string Status, string Franchisee,
-    string Owner = "", string Address = "", string Mobile = "");
+    string Owner = "", string Address = "", string Mobile = "", string LastDataText = "", double Hours = 0);
 
 /// <summary>What tn_list.py read. Complete only when it holds as many different IMEIs as TN says it has.</summary>
-public sealed record TnTable(bool Ok, bool NotAuthenticated, string? Error, int Total, string? RefreshedText, IReadOnlyList<TnTableRow> Rows)
+public sealed record TnTable(bool Ok, bool NotAuthenticated, string? Error, int Total, string? RefreshedText, IReadOnlyList<TnTableRow> Rows, double? DurationHours = null)
 {
     public bool Complete => Ok && Total > 0 && Rows.Count == Total;
 }
