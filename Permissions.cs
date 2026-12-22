@@ -30,7 +30,7 @@ public static class Permissions
         ("POST", "/api/followup/{id}/entry", Access.Support), ("POST", "/api/followup/{imei}/confirm-category", Access.Lead), ("POST", "/api/followup/{id}/close", Access.Support),
         ("POST", "/api/followup/assign", Access.Lead), ("POST", "/api/followup/assign-device", Access.Lead),
         // team lead and admin: report downloads
-        ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
+        ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/status-now.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
         // admin only
         ("GET", "/api/users", Access.Admin), ("POST", "/api/users", Access.Admin),
         ("POST", "/api/users/{id}/reset", Access.Admin), ("POST", "/api/users/{id}/deactivate", Access.Admin),
@@ -40,7 +40,7 @@ public static class Permissions
         ("POST", "/api/monitor/start", Access.Admin), ("POST", "/api/monitor/stop", Access.Admin),
         ("POST", "/api/devices/import", Access.Admin), ("POST", "/api/devices/import-xlsx", Access.Admin), ("DELETE", "/api/devices/{imei}", Access.Admin),
         ("GET", "/api/devices/{imei}/apm", Access.Admin), ("POST", "/api/devices/{imei}/apm/refresh", Access.Admin), // holds the owner's data
-        ("POST", "/api/tn-list/read", Access.Admin), ("GET", "/api/diagnostics.zip", Access.Admin), ("GET", "/api/storage", Access.Admin),
+        ("POST", "/api/tn-list/read", Access.Admin), ("POST", "/api/tn-report/check", Access.Admin), ("GET", "/api/diagnostics.zip", Access.Admin), ("GET", "/api/storage", Access.Admin),
         ("POST", "/api/storage/cleanup", Access.Admin), ("POST", "/api/data/clear", Access.Admin), ("POST", "/api/app/exit", Access.Admin),
     ];
 

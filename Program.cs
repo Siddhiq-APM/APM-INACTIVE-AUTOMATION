@@ -47,7 +47,7 @@ builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<Ap
     .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
     .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
     .AddSingleton<IReadingSink>(sp => sp.GetRequiredService<MonitorService>());
-builder.Services.AddSingleton<TnListService>().AddHostedService(sp => sp.GetRequiredService<TnListService>()).AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().AddHostedService<ApmPoller>().AddSingleton<CategoryService>().AddHostedService(sp => sp.GetRequiredService<CategoryService>())
+builder.Services.AddSingleton<TnListService>().AddHostedService(sp => sp.GetRequiredService<TnListService>()).AddSingleton(sp => new TnReportService(sp.GetRequiredService<StateStore>(), sp.GetRequiredService<MonitorService>(), sp.GetRequiredService<TnScheduler>(), sp.GetRequiredService<ITnRunner>(), dataDir, sp.GetRequiredService<ILogger<TnReportService>>())).AddHostedService(sp => sp.GetRequiredService<TnReportService>()).AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().AddHostedService<ApmPoller>().AddSingleton<CategoryService>().AddHostedService(sp => sp.GetRequiredService<CategoryService>())
     .AddHostedService(sp => sp.GetRequiredService<TnScheduler>()).AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var app = builder.Build();

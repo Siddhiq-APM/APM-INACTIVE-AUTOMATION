@@ -263,6 +263,22 @@ function renderMonitor() {
       t('Not live on either', x.neither, 'really inactive', 'neither', 'k-red') + t('One side unknown', x.unclear, 'not checked yet', 'unclear', 'k-gray') + '</div>' +
       '<p class="sub both-sum">Every device is in one box: ' + [x.both, x.apmOnly, x.tnOnly, x.neither, x.unclear].join(' + ') + ' = ' + total + '. The gap between APM active and TN active is ' + net + ' = ' + x.apmOnly + ' (APM only) minus ' + x.tnOnly + ' (TN only).</p>';
   };
+  // TN's own inactive report: how old it is, how many it names, how many are live again by the app's later readings.
+  const tnReportRow = (r, remote) => {
+    if (!r) return '';
+    const tile = (n, sub, label, cls) => '<div class="kpi ' + cls + '"><strong>' + n + '</strong><em>' + esc(sub) + '</em><span>' + esc(label) + '</span></div>';
+    const btn = remote ? '' : ' <button class="button secondary" data-action="tn-report-check"' + (r.reading ? ' disabled' : '') + '>' + (r.reading ? 'Checking…' : 'Check TN report now') + '</button>';
+    const lab = '<div class="slab">TN report<small>TN\'s own list</small></div>';
+    if (!r.has) return '<div class="srow srow-rep">' + lab + tile('–', 'twice a day, 9:00 and 21:00', 'Not read yet', 'k-gray') + '</div><p class="sub both-sum">' + esc(r.message || 'TN\'s inactive report has not been read yet.') + btn + '</p>';
+    const amber = r.stale ? 'k-amber' : 'k-gray';
+    return '<div class="srow srow-rep">' + lab +
+      tile(r.inactive.toLocaleString(), 'silent for ' + (r.durationHours ?? '?') + ' hours', 'Inactive in TN\'s report', r.stale ? 'k-amber' : 'k-red') +
+      tile(date(r.refreshedAt), r.stale ? 'TN has not refreshed it for over 24 hours' : 'TN refreshed it', 'TN refreshed', amber) +
+      tile(date(r.checkedAt), 'we last looked', 'We checked', 'k-gray') +
+      tile(r.backLive.toLocaleString(), 'live on TN since that refresh', 'Back live since', 'k-green') +
+      tile(r.stillInactive.toLocaleString(), 'no newer reading says live', 'Still inactive', 'k-red') + '</div>' +
+      '<p class="sub both-sum">' + (r.stale ? 'TN\'s report is old: it is shown for comparison only. ' : '') + r.notInReport.toLocaleString() + ' devices are inactive in the app but not in TN\'s report.' + (r.message ? ' ' + esc(r.message) : '') + btn + '</p>';
+  };
   const k = (label, n, action, filter, cls) => '<button class="kpi ' + cls + '" data-action="' + action + '" data-filter="' + filter + '"><strong>' + n + '</strong><span>' + esc(label) + '</span></button>';
   const tab = (v, label, n) => '<button class="mtab' + (monTab === v ? ' on' : '') + '" data-action="mtab" data-v="' + v + '">' + label + ' <span class="acount">' + n + '</span></button>';
   $('content').innerHTML =
@@ -274,7 +290,7 @@ function renderMonitor() {
     '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only · % of all devices</span></div>' +
     serverRow('TN', s.tn, c.devices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
     serverRow('APM', s.apm, c.devices, 'no APM data yet') +
-    bothRow(s.cross, c.devices) +
+    tnReportRow(s.tnReport, s.remote) + bothRow(s.cross, c.devices) +
     '<div class="catstrip"><span class="sub il">Categories now:</span>' + CATS.map(([code, title]) => '<button class="catbtn cat-' + code[0] + '" data-action="tile" data-filter="cat-' + code + '" title="' + esc(title) + '"><b>' + code + '</b> ' + esc(title) + ' <strong>' + ((c.categories || {})[code] ?? 0) + '</strong></button>').join('') + '</div>' +
     '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now', attention ? attention.length : '…') + tab('events', 'Live events today', events.length + catChanges.length) + '</div>' +
     '<div class="mbody">' + (monTab === 'attention' ? renderAttention() : renderEvents()) + '</div></section>';
@@ -516,7 +532,7 @@ function renderReports() {
     '<div class="actions"><button class="button secondary" data-action="range" data-r="today">Today</button><button class="button secondary" data-action="range" data-r="yesterday">Yesterday</button><button class="button secondary" data-action="range" data-r="week">Last 7 days</button></div>' +
     '<div class="form-grid"><div class="field"><label for="r-from">From</label><input id="r-from" type="date"></div><div class="field"><label for="r-to">To</label><input id="r-to" type="date"></div></div>' +
     '<p class="range-label" id="r-label"></p><div id="r-preview">Loading…</div>' +
-    '<div class="actions"><button class="button" data-action="dl-xlsx">⬇ Download summary (Excel)</button><button class="button" data-action="dl-cats">⬇ Download category report (Excel)</button><button class="button secondary" data-action="dl-zip">⬇ Download logs (ZIP)</button></div></div></div>';
+    '<div class="actions"><button class="button" data-action="dl-xlsx">⬇ Download summary (Excel)</button><button class="button" data-action="dl-cats">⬇ Download category report (Excel)</button><button class="button" data-action="dl-status">⬇ Download status now (Excel)</button><button class="button secondary" data-action="dl-zip">⬇ Download logs (ZIP)</button></div></div></div>';
   $('r-from').value = rFrom; $('r-to').value = rTo; loadPreview();
 }
 async function loadPreview() {
@@ -652,6 +668,7 @@ document.addEventListener('click', async e => {
     else if (a === 'logs' || a === 'details') openDetail(p.imei, p.id);
     else if (a === 'apm-refresh') { t.disabled = true; try { await loadApmFull(p.imei, true); toast('Details read from APM.'); } finally { t.disabled = false; } }
     else if (a === 'import') importDialog();
+    else if (a === 'tn-report-check') { t.disabled = true; try { const r = await api('/api/tn-report/check', {}); toast(r.message); } catch (x) { toast(x.message, true); } finally { t.disabled = false; poll(); } }
     else if (a === 'tn-list-read') {
       t.disabled = true; $('tn-list-note').textContent = 'Reading TN\'s list: about 45 minutes on one Chrome. Checking goes on.';
       try { const r = await api('/api/tn-list/read', {}); $('tn-list-note').textContent = r.ok ? 'Read ' + r.read.toLocaleString() + ' of ' + r.total.toLocaleString() + ': ' + r.added + ' new, ' + r.gone + ' gone, ' + r.back + ' back.' : r.error; }
@@ -667,6 +684,7 @@ document.addEventListener('click', async e => {
     }
     else if (a === 'range') { const day = k => istDay(Date.now() - k * 86400000); if (p.r === 'today') setRange(day(0), day(0)); else if (p.r === 'yesterday') setRange(day(1), day(1)); else setRange(day(6), day(0)); }
     else if (a === 'dl-xlsx') window.location.assign('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-status') window.location.assign('/api/reports/status-now.xlsx');
     else if (a === 'dl-cats') window.location.assign('/api/reports/categories.xlsx?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');

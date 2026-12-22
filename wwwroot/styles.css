@@ -449,3 +449,4 @@ details>summary{cursor:pointer}details[open]>summary{margin-bottom:8px}
 .table-wrap{overflow-x:auto}.mw-table td,.mw-table th{vertical-align:middle}.mw-act{white-space:nowrap}.mw-act .button{margin-top:4px;display:block}.mw-act .hpill{margin-right:4px}.mw-table td{min-width:64px}
 .alert-panel{position:fixed;top:64px;right:16px;width:min(580px,calc(100vw - 32px));max-height:70vh;overflow:auto;z-index:60;box-shadow:0 12px 32px rgba(0,0,0,.25);background:#fff}.alert-panel .card-head{display:flex;justify-content:space-between;align-items:center}
 #fu-block .inline-form{margin-top:10px}
+.srow-rep{border-top:1px dashed var(--border-strong,#cfe3f1);padding-top:8px;margin-top:2px}div.kpi{cursor:default}.both-sum .button{margin-left:8px}

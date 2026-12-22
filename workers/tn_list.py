@@ -111,12 +111,34 @@ async def refreshed_text(page):
     raise RuntimeError("TN's report shows no Last Refreshed time")
 
 
+async def set_duration(page, hours_wanted):
+    """Types the hours into "Data not received for (Duration)", keeps the unit on Hours and presses Get Details, so TN's list
+    uses the same cutoff as the app. Never raises: returns the hours the page shows afterwards (or None if unreadable)."""
+    try:
+        label = page.get_by_text("Data not received for").first
+        box = label.locator("xpath=following::input[1]")
+        unit = label.locator("xpath=following::select[1]")
+        if float(await box.input_value() or 0) != float(hours_wanted):
+            await box.fill(str(hours_wanted).rstrip("0").rstrip(".") if "." in str(hours_wanted) else str(hours_wanted))
+            try:
+                await unit.select_option(label="Hours")
+            except Exception:
+                pass
+            await page.get_by_role("button", name="Get Details").click()
+            await asyncio.sleep(3)
+            await page.locator("#faultyrpt tbody tr td:nth-child(4)").first.wait_for(state="visible", timeout=60000)
+        return float(await box.input_value())
+    except Exception as e:
+        log(f"[TN] could not set the report duration: {e}")
+        return None
+
+
 def hours(text):
     m = re.search(r"[\d.]+", text or "")
     return float(m.group(0)) if m else 0.0
 
 
-async def read_table(page, what):
+async def read_table(page, what, want_hours=None):
     out = {"ok": False, "notAuthenticated": False, "error": None, "total": 0, "refreshedText": None, "rounds": 0, "rows": []}
     if what != "vehicles":
         await open_table(page, "report")
@@ -124,6 +146,8 @@ async def read_table(page, what):
         if what == "refreshed":
             out["ok"] = True
             return out
+        if what == "report" and want_hours:
+            out["durationHours"] = await set_duration(page, want_hours)
     rounds, done = [], False
     while not done and len(rounds) < ROUNDS:
         if what == "vehicles" and not rounds:
@@ -154,7 +178,7 @@ async def read_table(page, what):
     return out
 
 
-async def run(slot, what, out):
+async def run(slot, what, out, want_hours=None):
     from playwright.async_api import async_playwright
     async with async_playwright() as pw:
         page = await attach(pw, slot)
@@ -166,7 +190,7 @@ async def run(slot, what, out):
                     return
                 out["error"] = None  # TN was loaded again and is logged in
             await close_stale_modal(page)
-            out.update(await read_table(page, what))
+            out.update(await read_table(page, what, want_hours))
         except Exception:
             if any(session_dialog(d) for d in dialogs):
                 await reload_unusable(page, out)
@@ -179,11 +203,12 @@ async def run(slot, what, out):
 def main() -> int:
     out = {"ok": False, "notAuthenticated": False, "error": None, "total": 0, "refreshedText": None, "rows": []}
     try:
-        slot, what = int(sys.argv[1]), sys.argv[2]
+        slot = int(sys.argv[1])
+        what, _, want = sys.argv[2].partition(":")  # "report:2" = list devices silent for 2 hours
         ia_config.exit_with_parent(7500 if what == "vehicles" else 330)  # the server stops it after 120 min / 5 min
         if what not in ("vehicles", "report", "refreshed") or not 0 <= slot < len(ia_config.WORKER_PORTS):
             raise ValueError("usage: tn_list.py <slot> vehicles|report|refreshed")
-        asyncio.run(run(slot, what, out))
+        asyncio.run(run(slot, what, out, float(want) if want else None))
     except Exception as e:
         log(f"[TN] error: {e}")
         out.update(ok=False, error=str(e) or type(e).__name__, rows=[])

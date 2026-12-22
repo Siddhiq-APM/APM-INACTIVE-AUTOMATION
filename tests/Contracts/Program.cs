@@ -2,6 +2,7 @@
 StoreTests.Run();
 ImportTests.Run();
 StatusTests.Run();
+TnReportTests.Run();
 TransitionTests.Run();
 ReasonTests.Run();
 ApmTests.Run();

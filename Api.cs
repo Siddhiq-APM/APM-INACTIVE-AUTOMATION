@@ -161,7 +161,7 @@ public static partial class Api
             return await journal.ReadEventsAsync(today, today, ct);
         }
 
-        app.MapGet("/api/status", async (HttpRequest req, TnScheduler scheduler, WatchdogService watchdog, TnListService tnList, CancellationToken ct) =>
+        app.MapGet("/api/status", async (HttpRequest req, TnScheduler scheduler, WatchdogService watchdog, TnListService tnList, TnReportService tnReport, CancellationToken ct) =>
         {
             var now = DateTimeOffset.UtcNow;
             var s = store.Read();
@@ -190,12 +190,18 @@ public static partial class Api
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
                 tnList = new { on = s.Settings.UseTnList, at = s.TnListAt, total = s.TnListTotal, reading = tnList.Reading, last = tnList.Last, offTn = s.Devices.Count(d => d.OffTn) },
+                tnReport = tnReport.View(s, now),
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
                 tnPass = s.Running ? PassInfo(monitor.Passes, s, states, now) : null,
                 categoryCheck = new { lastPassAt = CategoryService.Health.LastPassAt, error = CategoryService.Health.Error, devices = CategoryService.Health.Devices },
                 alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
             };
         });
+
+        app.MapGet("/api/reports/status-now.xlsx", (TnReportService report) =>
+            Results.File(StatusNow.Workbook(store.Read(), report.Data, DateTimeOffset.UtcNow), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                $"status-now_{DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(5.5)):yyyy-MM-dd_HHmm}.xlsx"));
+        app.MapPost("/api/tn-report/check", async (TnReportService report, CancellationToken ct) => Results.Ok(new { message = await report.CheckNowAsync(ct) }));
 
         app.MapPost("/api/tn-list/read", async (TnListService list, CancellationToken ct) =>
         {

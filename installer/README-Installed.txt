@@ -249,3 +249,7 @@ NEW IN VERSION 2.18.3
   A note with a Final status closes the follow-up; new status "Solved - Device Live on TN".
   Skip to another device: close the device you are on with a final status and go on.
   Follow-up report: opens with your name and totals, sign-off lines, and the file name starts with your name.
+
+NEW IN VERSION 2.18.4
+  Live monitor: a "TN report" row. Twice a day (9:00 and 21:00) the app reads TN's own inactive report (Reports > Faulty VLT Report), first only its Last Refreshed time, and reads the list only when TN has refreshed it. The row shows how many TN lists, when TN refreshed it, when we checked, how many are live again since, and turns amber when TN has not refreshed for over 24 hours. Button: Check TN report now.
+  Reports: Download status now (Excel): TN and APM counts with how old each reading is, every device, and TN's report set against the app's later readings.
