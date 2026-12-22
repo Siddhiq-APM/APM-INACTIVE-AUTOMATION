@@ -17,6 +17,7 @@ public static class FollowupApi
     public sealed record VoiceBegin(string? Imei, string? Lang);
     public sealed record VoiceChunk(int Index, string? Data);
     public sealed record VoiceFinish(int Count);
+    public sealed record CustomBody(string? Text);
     public sealed record SendBody(string? Imei, int CommandId);
     public sealed record ListBody(int CommandId, string[]? Imeis, string? Text, int ConfirmCount);
     public sealed record LeaveBody(string? Reason, DateTimeOffset RemindAt);
@@ -178,6 +179,7 @@ public static class FollowupApi
         app.MapGet("/api/followup/commands", (HttpContext c) => AuthApi.Run(c, () => Ok(commands.List(Me(c).Role, true).Select(x => new { id = x.Id, label = x.Label, takesFile = x.TakesFile }))));
         app.MapGet("/api/followup/commands/all", (HttpContext c) => AuthApi.Run(c, () => Ok(commands.List(Me(c).Role))));
         app.MapPost("/api/followup/commands", (HttpContext c, CommandBody b) => AuthApi.Run(c, () => Ok(commands.Save(Me(c), new(b.Id ?? 0, b.Label ?? "", b.Text ?? "", b.Who ?? 0, b.TakesFile ?? false, b.Active ?? false)))));
+        app.MapPost("/api/followup/commands/custom", (HttpContext c, CustomBody b) => AuthApi.Run(c, () => Ok(new { id = commands.SaveCustom(Me(c), b.Text).Id })));
         app.MapPost("/api/followup/commands/{id:int}/delete", (HttpContext c, int id) => AuthApi.Run(c, () => { commands.Delete(Me(c), id); return Ok(new { deleted = true }); }));
         app.MapPost("/api/followup/commands/{id:int}/active", (HttpContext c, int id, ActiveBody b) => AuthApi.Run(c, () => { commands.SetActive(Me(c), id, b.On); return Ok(new { id, active = b.On }); }));
         var cmdSvc = app.Services.GetRequiredService<CommandService>();

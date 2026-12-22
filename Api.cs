@@ -93,6 +93,8 @@ public static partial class Api
         if (s.CatMainVoltsBelow is < 1 or > 40) return "Category main power threshold must be 1-40 V.";
         if (FotaFileError(s.FotaFileNeoway) is { } e1) return "Neoway firmware file: " + e1;
         if (FotaFileError(s.FotaFileQuicktel) is { } e2) return "Quicktel firmware file: " + e2;
+        if (FotaFileError(s.MotaFileNeoway) is { } e3) return "Neoway GPS firmware file: " + e3;
+        if (FotaFileError(s.MotaFileQuicktel) is { } e4) return "Quicktel GPS firmware file: " + e4;
         if (s.FotaHost.Length > 200 || s.FotaHost.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ',')) return "FOTA server address cannot contain spaces or commas.";
         if (s.FotaPort is < 1 or > 65535) return "FOTA port must be 1-65535.";
         return null;

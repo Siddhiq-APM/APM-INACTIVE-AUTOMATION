@@ -561,18 +561,29 @@
 
   // ---------- Send command (single device block and the bulk page) ----------
   const SENDNOTE = 'The device must be online on APM Connect, or the command is not sent.';
+  // Admin only: type any command (no spaces). It is saved as the one "Custom (admin)" command, so the usual checks, log and bulk send apply.
+  const isAdmin = () => window.ME && window.ME.role === 'Admin';
+  const CUSTOM_OPT = isAdmin() ? '<option value="custom">Custom command…</option>' : '';
+  const CUSTOM_BOX = isAdmin() ? '<label class="wide" hidden data-custom-box>Command text <input name="custom" maxlength="160" placeholder="no spaces, e.g. GETVSTATUS" autocomplete="off"></label> ' : '';
+  async function commandId(f) {
+    if (f.cmd.value !== 'custom') return +f.cmd.value;
+    const text = f.custom.value.trim(); if (!text) throw Error('Type the command first.');
+    return (await api('/api/followup/commands/custom', { text })).id;
+  }
+  document.addEventListener('change', e => { const s = e.target; if (s.name !== 'cmd' || !s.form) return; const b = s.form.querySelector('[data-custom-box]'); if (b) b.hidden = s.value !== 'custom'; });
   async function commandBlock(imei) {
     let list; try { list = await api('/api/followup/commands'); } catch (x) { return ''; }
     return '<div class="card"><div class="card-head"><h2>Send command</h2></div><div class="card-body">' + (list.length
-      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + '</select></label> <button class="button" type="submit">Send</button> <span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-out" class="sub"></p>'
+      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.filter(c => c.label !== 'Custom (admin)').map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label> ' + CUSTOM_BOX + '<button class="button" type="submit">Send</button> <span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-out" class="sub"></p>'
       : '<p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p>') + '</div></div>';
   }
   document.addEventListener('submit', async e => {
     if (e.target.id !== 'cmd-one') return;
-    e.preventDefault(); const f = e.target, out = $('cmd-one-out'), label = f.cmd.options[f.cmd.selectedIndex].text;
+    e.preventDefault(); const f = e.target, out = $('cmd-one-out'), label = f.cmd.value === 'custom' ? f.custom.value.trim() : f.cmd.options[f.cmd.selectedIndex].text;
+    if (f.cmd.value === 'custom' && !label) { out.textContent = 'Type the command first.'; return; }
     if (!confirm('Send "' + label + '" to ' + f.dataset.imei + '?\n\nThe device must be online on APM Connect.')) return;
     f.querySelector('button').disabled = true; out.textContent = 'Sending…';
-    try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: +f.cmd.value }); out.textContent = (r.sent ? 'Sent. ' : 'APM did not accept it. ') + (r.message || ''); }
+    try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: await commandId(f) }); out.textContent = (r.sent ? 'Sent. ' : 'APM did not accept it. ') + (r.message || ''); }
     catch (x) { out.textContent = x.message; } finally { f.querySelector('button').disabled = false; }
   });
 
@@ -582,7 +593,7 @@
     try { list = await api('/api/followup/commands'); } catch (x) { box.innerHTML = '<p>' + esc(x.message) + '</p>'; return; }
     const mine = await api('/api/followup/mine');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Send command</h1><p class="sub">' + SENDNOTE + ' Devices are sent one at a time.</p></div></div>' + (!list.length ? '<div class="card"><div class="card-body"><p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p></div></div>' :
-      '<div class="card"><div class="card-body"><form id="cmd-bulk" class="grid-form"><label>Command <select name="cmd">' + list.map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + '</select></label>' +
+      '<div class="card"><div class="card-body"><form id="cmd-bulk" class="grid-form"><label>Command <select name="cmd">' + list.filter(c => c.label !== 'Custom (admin)').map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label>' + CUSTOM_BOX +
       '<label class="wide">IMEIs <textarea name="text" rows="5" placeholder="Paste IMEIs, one per line or separated by commas"></textarea></label>' +
       '<label>Or upload a .txt / .csv <input type="file" name="file" accept=".txt,.csv"></label>' +
       (mine.length ? '<fieldset class="wide pick"><legend>Or tick devices from My work (' + mine.length + ')</legend><div class="pick-grid">' + mine.map(m => '<label class="check"><input type="checkbox" name="pick" value="' + esc(m.imei) + '"> ' + esc(m.imei) + '</label>').join('') + '</div></fieldset>' : '') +
@@ -595,7 +606,7 @@
       const text = (f.text.value + '\n' + picks.join('\n')).trim();
       if (!text) { toast('Paste, upload or tick some IMEIs first.', true); return; }
       try {
-        const body = { commandId: +f.cmd.value, text };
+        const body = { commandId: await commandId(f), text };
         const p = await api('/api/followup/command/preview', body);
         const will = p.rows.filter(r => r.willSend).length;
         $('cmd-preview').innerHTML = '<div class="card"><div class="card-head"><h2>Check: ' + will + ' of ' + p.rows.length + ' will be sent</h2></div><div class="card-body">' + (p.bad.length ? '<p class="sub">Not an IMEI, left out: ' + esc(p.bad.join(', ')) + '</p>' : '') +

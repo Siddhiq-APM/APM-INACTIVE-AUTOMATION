@@ -443,3 +443,5 @@ details>summary{cursor:pointer}details[open]>summary{margin-bottom:8px}
 #content.busy::before { content: ''; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 50; background: linear-gradient(90deg, transparent, #1b9be0, transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: apm-bar 1s ease-in-out infinite; }
 @keyframes apm-bar { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 @media (prefers-reduced-motion: reduce) { .spin, #content.busy::before { animation-duration: 3s; } }
+
+.pw-row{display:flex;gap:6px;align-items:stretch}.pw-row input{flex:1;min-width:0}.show-pw{background:none;border:1px solid #cfe3f1;border-radius:8px;color:#1a8fc4;padding:0 12px;cursor:pointer;font:inherit;font-size:.85em}.show-pw:hover{background:#eef7fc}

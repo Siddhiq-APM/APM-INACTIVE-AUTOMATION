@@ -223,3 +223,6 @@ NEW IN VERSION 2.17.5  (from the Admin and Support audit)
 NEW IN VERSION 2.17.6
   Alerts now show the full 15-digit IMEI (before: the last six digits). Alerts already in the list keep their old text.
   Earlier follow-ups open on a click and show every note of that follow-up. A note saved with a next follow-up date after today now closes the follow-up for now; the device stays with the person and shows as Pending in My work until that day. Alerts show the full IMEI.
+
+NEW IN VERSION 2.17.7
+  Admin: Send command has a "Custom command..." choice (one device or a list) - type any command without spaces; resets are still refused. Firmware: two commands, GSM (SETFOTA) and GPS (SETMOTA), each with its own firmware file per device type in Settings > Commands; both are off until switched on. The sign-in and password forms have a Show/Hide button.

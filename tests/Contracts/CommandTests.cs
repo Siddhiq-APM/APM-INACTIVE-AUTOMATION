@@ -28,7 +28,16 @@ static class CommandTests
         T.True(store.List(Role.Admin).Where(c => c.Active).All(c => c.Text.StartsWith("GET", StringComparison.Ordinal)), "only the read commands (GET...) are switched on");
         T.True(store.List(Role.Admin).All(c => !c.Text.StartsWith("SET", StringComparison.Ordinal) || !c.Active), "no SET... command (firmware, reset) is switched on");
         T.True(store.List(Role.Admin).Count(c => c.Active) == 6, "the six read commands are on");
-        T.False(store.List(Role.Admin).Any(c => new[] { "MRESET", "SETMRESET", "VRESET", "SETDEFAULT", "SETMOTA", "SETDFTP" }.Any(x => c.Text.Contains(x))), "no dangerous command is seeded");
+        T.False(store.List(Role.Admin).Any(c => new[] { "MRESET", "SETMRESET", "VRESET", "SETDEFAULT", "SETDFTP" }.Any(x => c.Text.Contains(x))), "no dangerous command is seeded");
+        T.True(store.List(Role.Admin).Any(c => c.Text == "SETMOTA{fota},{file}" && c.TakesFile && !c.Active), "GPS firmware (SETMOTA) is seeded, off");
+        T.True(store.List(Role.Admin).Any(c => c.Text == "SETFOTA{fota},{file}" && c.TakesFile && !c.Active), "GSM firmware (SETFOTA) stays off");
+        // admin-only custom command
+        var denyCustom = false; try { store.SaveCustom(lead, "GETVSTATUS"); } catch (ForbiddenException) { denyCustom = true; }
+        T.True(denyCustom, "a lead cannot send a custom command");
+        foreach (var bad in new[] { "GET VSTATUS", "", "SETMRESET", "vreset", "SETDFTP1" }) { var refused = false; try { store.SaveCustom(admin, bad); } catch (ClaimRefused) { refused = true; } T.True(refused, "custom command refused: " + bad); }
+        var cust = store.SaveCustom(admin, "GETVSTATUS"); var cust2 = store.SaveCustom(admin, "GETLOCATION");
+        T.True(cust.Id == cust2.Id && cust2.Text == "GETLOCATION" && cust2.Who == 2 && cust2.Active, "one reserved admin-only custom command, rewritten each time");
+        T.False(store.List(Role.Support).Any(c => c.Id == cust.Id) || store.List(Role.Lead).Any(c => c.Id == cust.Id), "support and lead never see the custom command");
         T.True(store.List(Role.Support).All(c => c.Who == 0), "Support sees only Support commands");
 
         var denied = false; try { store.Save(sup, new(0, "X", "XCMD", 0, false, true)); } catch (ForbiddenException) { denied = true; }
