@@ -66,7 +66,7 @@ public sealed class MonitorService(StateStore store, JournalStore journal, TnQue
         }, false, ct);
         if (u is null) return;
         var (res, settings) = (u.Res, u.Settings);
-        if (res.Transition is not null || res.NeedsConfirm)
+        if (res.Transition is not null) // a first suspicion waits for the routine save: 12,289 devices cannot be rewritten for every check
         {
             // The change is already committed in memory and stays dirty, so the store retries the save on
             // its next update; a locked state file must never cost the confirm request or the event.

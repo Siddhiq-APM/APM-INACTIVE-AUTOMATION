@@ -8,7 +8,7 @@ static class StoreTests
         var dir = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".artifacts", "store-" + Guid.NewGuid().ToString("N"));
         return Path.GetFullPath(dir);
     }
-    static StateStore Make(string dir) => new(Options.Create(new MonitorOptions { DataDirectory = dir }), new TestEnv(dir));
+    static StateStore Make(string dir) => new(Options.Create(new MonitorOptions { DataDirectory = dir }), new TestEnv(dir)) { SaveDelayMs = 2000 };
     static MonitorEvent Ev(string id, DateTimeOffset confirmed) => new(id, "861329084271502", "V", Server.Tn, Status.Inactive,
         confirmed.AddHours(-3), "tn", confirmed.AddMinutes(-2), confirmed, null, null, "No data", [], "");
 
@@ -68,6 +68,51 @@ static class StoreTests
             }
             var onDisk = System.Text.Json.JsonSerializer.Deserialize<AppState>(File.ReadAllText(Path.Combine(dir2, "state.json")), StateStore.Json)!;
             T.True(onDisk.Settings.GsmWeakBelow > 1, "debounce fires during continuous updates");
+        }
+
+        // 12,289 devices: a routine update must not rewrite the state file every few seconds; a flush still saves at once
+        {
+            T.Equal(15000, new StateStore(Options.Create(new MonitorOptions { DataDirectory = dir2 }), new TestEnv(dir2)).SaveDelayMs, "routine saves wait 15 s");
+            var dirBig = Temp();
+            await using var big = Make(dirBig);
+            big.SaveDelayMs = 1000;
+            await big.InitializeAsync(default);
+            await big.UpdateAsync(s =>
+            {
+                for (var i = 0; i < 12289; i++) { var imei = (860000000000000 + i).ToString(); s.Devices.Add(new Device(imei, "V" + i, default)); s.Status[imei] = DeviceState.New(imei); }
+                return 0;
+            }, true, default);
+            var saved = big.Saves;
+            var until = DateTime.UtcNow.AddSeconds(3.5);
+            var k = 0;
+            while (DateTime.UtcNow < until) { var n = ++k; await big.UpdateAsync(s => { s.Settings = s.Settings with { GsmWeakBelow = n % 30 + 1 }; return 0; }, false, default); await Task.Delay(20); }
+            await Task.Delay(1200);
+            T.True(big.Saves - saved is >= 1 and <= 4, "3.5 s of routine updates saved " + (big.Saves - saved) + " times with a 1 s delay");
+            await big.UpdateAsync(s => { s.Running = true; return 0; }, true, default);
+            T.Equal(saved + (big.Saves - saved), big.Saves, "counted");
+            var after = big.Saves;
+            await big.UpdateAsync(s => { s.Running = false; return 0; }, true, default);
+            T.Equal(after + 1, big.Saves, "a flush saves at once");
+        }
+
+        // the device window reads 90 days of events: a second read serves closed days from memory, and a changed file is read again
+        {
+            var dirJ = Temp();
+            await using var js = Make(dirJ);
+            await js.InitializeAsync(default);
+            var jr = new JournalStore(js);
+            var t0 = new DateTimeOffset(2026, 12, 11, 19, 0, 0, TimeSpan.Zero);
+            for (var k = 0; k < 5; k++) await jr.AppendEventAsync(Ev("e" + k, t0.AddDays(k)), default);
+            var days = (new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31));
+            T.Equal(5, (await jr.ReadEventsAsync(days.Item1, days.Item2, default)).Count, "first read finds the events");
+            var parsedOnce = jr.FilesParsed;
+            T.Equal(5, (await jr.ReadEventsAsync(days.Item1, days.Item2, default)).Count, "second read finds them too");
+            T.Equal(parsedOnce, jr.FilesParsed, "a second read parses no file again");
+            await jr.AppendEventAsync(Ev("new", t0.AddDays(2)), default);
+            T.Equal(6, (await jr.ReadEventsAsync(days.Item1, days.Item2, default)).Count, "a file that changed is read again");
+            T.Equal(parsedOnce + 1, jr.FilesParsed, "and only that file");
+            File.Delete(Path.Combine(dirJ, "events", "2026-12-12.jsonl"));
+            T.Equal(5, (await jr.ReadEventsAsync(days.Item1, days.Item2, default)).Count, "a deleted day (one event) is gone from the results");
         }
 
         // a failed save must stay dirty and be retried

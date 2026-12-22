@@ -26,7 +26,15 @@ assert "msiexec.exe" in iss and "/qn /norestart" in iss, "silent Chrome MSI"
 assert "/silent /install" in iss, "silent WebView2"
 assert re.search(r"ResultCode\s*<>\s*0", iss) and "3010" in iss, "exit codes checked (3010 = success, reboot needed)"
 assert "ssInstall" in iss and "InstallPrereqs" in iss, "prerequisites run during install"
-assert re.search(r"^AppVersion=1\.3\.1\s*$", iss, re.M), "version 1.3.1"
+assert re.search(r"^AppVersion=2\.17\.3\s*$", iss, re.M), "version 2.17.3"
+assert "function PrepareToInstall" in iss and "Stop-Process" in iss.split("PrepareToInstall")[1], "setup stops a running copy before replacing files"
+# 24/7 running: the laptop slept on 16 Dec. Setup turns sleep off; lid close on battery is left alone (heat in a bag).
+assert re.search(r'^Name: "keepawake";(?!.*unchecked)', section("Tasks"), re.M), "keep-awake task, ticked by default"
+awake = [l for l in section("Run").splitlines() if "Tasks: keepawake" in l]
+for cmd in ("/change standby-timeout-ac 0", "/change standby-timeout-dc 0", "/change hibernate-timeout-ac 0",
+            "/setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0", "/setactive SCHEME_CURRENT"):
+    assert any(f'Parameters: "{cmd}"' in l and "powercfg.exe" in l and "runhidden" in l for l in awake), cmd
+assert "/setdcvalueindex" not in iss, "lid close on battery unchanged"
 un = section("UninstallRun")
 assert "{tmp}" not in un and "Chrome" not in un.replace("Chrome workers", "") and "WebView2" not in un, "uninstall leaves Chrome/WebView2"
 sup = open(os.path.join(ROOT, "Start-Supervisor.ps1"), encoding="utf-8-sig").read()

@@ -1,7 +1,32 @@
 # APM Inactive Automation – remote viewer relay
 
-Shows the monitoring PC's pages **read-only** at `http://78.46.190.117:50201`: live monitor, devices, events,
-report downloads and the health log. Nothing can be changed from there, and nothing is stored on the server.
+Shows the monitoring PC's pages at `http://78.46.190.117:50201`: live monitor, devices, events,
+report downloads and the health log. Nothing is stored on the server.
+
+## Sign-in needs https
+Since version 2.0.0 every page asks the viewer to sign in with an account made on the monitoring PC. A password must
+never cross the internet in clear text, so **sign-in works only when the relay is reached over https and the PC
+connects with a `wss://` address**. Put a certificate in front of the relay (Caddy or nginx terminating TLS, with
+`APM_IA_RELAY_TRUST_PROXY=1` so the relay trusts the proxy's `X-Forwarded-Proto: https`), then on the monitoring PC
+open Settings, Remote viewer, enter the `wss://` address and tick *Allow sign-in through the relay*. Until then the relay
+only shows the sign-in page and refuses sign-in ("remote login not enabled"); nothing else is visible.
+
+## HTTPS with no domain (internal use)
+No domain or outside certificate is needed. The relay makes its own certificate for the server's IP address, and the monitoring PC trusts
+exactly that certificate through its fingerprint.
+
+1. **Start the relay in this mode.** Windows server: run `Install-RelayTask.ps1 -HostIp 78.46.190.117` (as Administrator). Anywhere else, set
+   `APM_IA_RELAY_TLS=selfsigned`, `APM_IA_RELAY_HOST=<server IP>` and, if you like, `APM_IA_RELAY_CERT_DIR` (default
+   `C:\ProgramData\APM IA Relay` or `/var/lib/apm-ia-relay`). The relay then serves **https** on the same port (50201) and prints
+   `Certificate for <ip>: SHA-256 fingerprint AB:CD:...` at start (also in `relay.log`). No Caddy and no port 80 are needed.
+2. **Monitoring PC:** Settings, Remote viewer: address `wss://<server IP>:50201/relay/connect`, the same key, paste the **fingerprint**,
+   tick *Allow sign-in through the relay*, Save and connect. The PC refuses any relay whose certificate differs.
+3. **Staff browsers:** open `https://<server IP>:50201/relay-certificate.cer` (or take `relay-cert.cer` from the server), double-click the
+   file, *Install Certificate*, *Local Machine* (or *Current User*), *Place all certificates in the following store*, *Trusted Root
+   Certification Authorities*. Restart the browser. Without this the browser shows a warning; they can compare the fingerprint
+   (certificate details, SHA-256) with the one above before clicking through.
+4. Changing the server IP (`APM_IA_RELAY_HOST`) makes a new certificate and a new fingerprint: update the PC and re-install the file.
+   The certificate lasts 10 years. Delete `relay-cert.pfx` in the certificate folder to make a new one.
 
 ## 1. Choose a key
 Any secret of **at least 16 characters**. The same key goes on the server and on the monitoring PC.

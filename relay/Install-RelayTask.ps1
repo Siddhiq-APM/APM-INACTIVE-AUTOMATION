@@ -13,12 +13,19 @@
   The key is never put in this script, a command line or a machine-wide environment variable.
   Output goes to C:\ProgramData\APM IA Relay\relay.log (renamed to relay.log.old at 10 MB).
 
+  HTTPS with no domain (internal use): add  -HostIp <this server's IP>, for example
+      powershell -ExecutionPolicy Bypass -File .\Install-RelayTask.ps1 -HostIp 78.46.190.117
+  The relay then makes its own certificate for that IP, serves https on the port, and prints the certificate's SHA-256 fingerprint
+  (also in relay.log). Put that fingerprint in the monitoring PC's Settings > Remote viewer. Staff install
+  C:\ProgramData\APM IA Relay\relay-cert.cer once (or download it from https://<ip>:<port>/relay-certificate.cer).
+
   Change the key:  run this script again.
   Remove:          powershell -ExecutionPolicy Bypass -File .\Install-RelayTask.ps1 -Uninstall
 #>
 param(
     [switch]$Uninstall,
-    [int]$Port = 50201
+    [int]$Port = 50201,
+    [string]$HostIp = ''
 )
 $ErrorActionPreference = 'Stop'
 $TaskName = 'APM IA relay'
@@ -87,13 +94,21 @@ if (-not $keepKey) {
 & icacls.exe $KeyFile /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-19:R' | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Host 'Could not lock down the key file.' -ForegroundColor Red; exit 1 }
 
+$runnerEnv = if ($HostIp) {
+@"
+`$env:APM_IA_RELAY_TLS = 'selfsigned'
+`$env:APM_IA_RELAY_HOST = '$HostIp'
+`$env:APM_IA_RELAY_CERT_DIR = '$DataDir'
+`$env:APM_IA_RELAY_URLS = 'https://0.0.0.0:$Port'
+"@ } else { "`$env:APM_IA_RELAY_URLS = 'http://0.0.0.0:$Port'" }
+
 # Runner: reads the key into this process's environment only, then runs the relay with output to the log.
 @"
 `$ErrorActionPreference = 'Stop'
 `$log = '$DataDir\relay.log'
 if ((Test-Path `$log) -and (Get-Item `$log).Length -gt 10MB) { Move-Item `$log "`$log.old" -Force }
 `$env:APM_IA_RELAY_KEY = (Get-Content -Raw -LiteralPath '$KeyFile').Trim()
-`$env:APM_IA_RELAY_URLS = 'http://0.0.0.0:$Port'
+$runnerEnv
 & '$InstallDir\apm-ia-relay.exe' *>> `$log
 exit `$LASTEXITCODE
 "@ | Set-Content -Path $Runner -Encoding UTF8
@@ -112,16 +127,23 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Pr
     -Description 'APM Inactive Automation remote viewer relay (read-only pages on port 50201).' | Out-Null
 Start-ScheduledTask -TaskName $TaskName
 
-# Confirm it answers on the port.
+# Confirm it answers on the port: a plain TCP connect works for http and https alike (no certificate or TLS-version trouble in this check).
 $ok = $false
-for ($i = 0; $i -lt 20 -and -not $ok; $i++) {
+for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
     Start-Sleep -Seconds 1
-    try { Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/" -TimeoutSec 3 | Out-Null; $ok = $true }
-    catch { if ($_.Exception.Response) { $ok = $true } } # 503 "monitoring PC is offline" still means it runs
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    try { $tcp.Connect('127.0.0.1', $Port); $ok = $tcp.Connected } catch { } finally { $tcp.Close() }
 }
 if ($ok) {
     Write-Host "APM IA relay installed and running on port $Port. It starts with Windows and restarts if it stops." -ForegroundColor Green
-    Write-Host "Now connect the monitoring PC: Settings > Remote viewer, same key, Save and connect."
+    if ($HostIp) {
+        $line = Select-String -Path (Join-Path $DataDir 'relay.log') -Pattern 'SHA-256 fingerprint' | Select-Object -Last 1
+        if ($line) { Write-Host $line.Line -ForegroundColor Cyan }
+        Write-Host "Monitoring PC: Settings > Remote viewer, address wss://${HostIp}:$Port/relay/connect, same key, paste the fingerprint above, tick Allow sign-in, Save and connect."
+        Write-Host "Staff: install $DataDir\relay-cert.cer once (or open https://${HostIp}:$Port/relay-certificate.cer)."
+    } else {
+        Write-Host "Now connect the monitoring PC: Settings > Remote viewer, same key, Save and connect."
+    }
 } else {
     Write-Host "The task is registered but the relay is not answering on port $Port yet. See $DataDir\relay.log." -ForegroundColor Yellow
     exit 1

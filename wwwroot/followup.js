@@ -1,0 +1,624 @@
+// My work and Follow-up pages. Uses the dashboard's helpers (api, esc, toast, $, setView) and talks only to /api/followup/*.
+// The server decides who may do what; this page only hides what a person cannot use.
+(() => {
+  const TNPOLL = 1500;
+  let codes = null, current = null, checkRun = 0;
+  const role = () => (window.ME && window.ME.role) || 'Support';
+  const privileged = () => role() === 'Admin' || role() === 'Lead';
+  const when = x => x ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(x)) : '';
+  const opts = (items, value, blank) => (blank ? '<option value="">' + esc(blank) + '</option>' : '') +
+    items.map(i => { const v = typeof i === 'string' ? i : i.code, t = typeof i === 'string' ? i : i.code + ' · ' + i.title; return '<option value="' + esc(v) + '"' + (v === value ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('');
+  const load = async () => { codes = codes || await api('/api/followup/codes'); return codes; };
+  const chip = c => '<span class="cat cat-' + esc(String(c)[0]) + '">' + esc(c) + '</span>';
+  const imeiCell = i => '<span class="imei">' + esc(i) + '</span>';
+  // Re-drawing the page you are already on (ticking a step, saving a note) keeps what you see until the new page is ready, and keeps your scroll place. Only a different page shows "Loading".
+  function startBox() {
+    const b = $('content');
+    if (b.classList.contains('fu-page') && b.children.length > 1) {
+      b.classList.add('busy');
+      const y = window.scrollY, mo = new MutationObserver(() => { mo.disconnect(); b.classList.remove('busy'); requestAnimationFrame(() => window.scrollTo(0, y)); }); mo.observe(b, { childList: true }); setTimeout(() => { mo.disconnect(); b.classList.remove('busy'); }, 15000);
+      return b;
+    }
+    b.classList.add('fu-page'); b.innerHTML = '<div class="loading"><span class="spin"></span>Loading…</div>'; return b;
+  }
+  // Puts the follow-up cards in two columns: the work on the left, the checking and the rarer actions (folded away) on the right.
+  function layoutFollowup(box) {
+    const cards = [...box.querySelectorAll(':scope > .card')], head = t => c => (c.querySelector('h2') || {}).textContent?.trim().startsWith(t);
+    const take = t => cards.find(head(t));
+    const main = document.createElement('div'), side = document.createElement('div'); main.className = 'fu-main'; side.className = 'fu-side';
+    ['Checklist', 'Add a note', 'Notes so far', 'Everything done', 'Earlier follow-ups'].forEach(t => { const c = take(t); if (c) main.append(c); });
+    const check = take('Check now'); if (check) side.append(check);
+    [['Close this', true], ['Ask someone', false], ['Hand over', false], ['Leave for now', false]].forEach(([t, open]) => {
+      const c = take(t); if (!c) return;
+      const d = document.createElement('details'); d.className = 'card fold'; d.open = open;
+      const sum = document.createElement('summary'); sum.textContent = c.querySelector('h2').textContent; d.append(sum, c.querySelector('.card-body')); side.append(d); c.remove();
+    });
+    const grid = document.createElement('div'); grid.className = 'fu-grid'; grid.append(main, side);
+    box.append(grid);
+  }
+  const mark = s => s === 'Active' ? '<span class="hpill ok">Live</span>' : s === 'Inactive' ? '<span class="hpill bad">Not live</span>' : '<span class="hpill warn">Unknown</span>';
+
+  // ---------- My work ----------
+  function todoCard(mine, c) {
+    const mineCats = [...new Set(mine.map(m => m.category))].sort();
+    if (!mineCats.length) return '';
+    return '<div class="card"><div class="card-head"><h2>What to do in my categories</h2></div><div class="card-body"><ul class="plain fu-todo">' +
+      mineCats.map(k => { const a = c.actions[k] || {}; const n = mine.filter(m => m.category === k).length; return '<li>' + chip(k) + ' <b>' + esc(a.action || '') + '</b> <span class="sub">' + n + ' with you · ' + esc(a.rule || '') + '</span></li>'; }).join('') + '</ul></div></div>';
+  }
+  async function renderMyWork() {
+    const box = startBox();
+    const c = await load();
+    const stoppedView = await api('/api/followup/stopped'); // first: it raises today's "you left work" alert
+    const [mine, pool, alerts, people, esc2] = await Promise.all([api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : [], api('/api/followup/escalations')]);
+    const freeOf = k => (pool.find(p => p.code === k) || {}).free || 0;
+    const best = c.categories.map(k => k.code).sort((x, y) => freeOf(y) - freeOf(x))[0];
+    const now = Date.now();
+    const rows = mine.map(m => {
+      const held = m.holdUntil && new Date(m.holdUntil).getTime() > now;
+      const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+      const flags = [!m.notes ? 'never' : '', m.next && m.next <= todayIst ? 'callback' : '', m.data.firmwareOlder ? 'fota' : '', m.data.mainOk === false ? 'power' : ''].filter(Boolean).join(' ');
+      return '<tr data-flags="' + flags + '" data-cat="' + esc(m.category) + '"><td>' + imeiCell(m.imei) + '</td><td>' + chip(m.category) + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (m.notes ? esc([m.outcome, m.said, m.bucket].filter(Boolean).map(x => (c.callOutcomes.concat(c.customerSaid).find(k => k.code === x) || { title: x }).title).join(' / ') || m.notes + ' note(s)') : '<span class="hpill warn">Never called</span>') + (m.next ? ' <span class="sub">next ' + esc(m.next) + '</span>' : '') + '</td><td>' + esc(m.data.deviceType) + '</td><td>' + num(m.data.mainVolts, 1) + '</td><td>' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + (held ? '<span class="sub">on hold until ' + esc(when(m.holdUntil)) + '</span>' : '') + '</td>' +
+        '<td><button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
+    }).join('');
+    const al = alerts.map(a => '<li' + (a.imei ? ' class="click" data-fu="show" data-imei="' + esc(a.imei) + '"' : '') + '><b>' + esc(a.subject) + '</b> <span class="sub">' + esc(when(a.at)) + '</span> ' +
+      (a.imei ? '<button class="button secondary" data-fu="show" data-imei="' + esc(a.imei) + '">View</button> ' : '') + '<button class="button secondary" data-fu="read" data-id="' + a.id + '">Dismiss</button></li>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>My work</h1><p class="sub">' + mine.length + ' device' + (mine.length === 1 ? '' : 's') + ' with you' + (mine.length ? ': ' + Object.entries(mine.reduce((m, x) => (m[x.category] = (m[x.category] || 0) + 1, m), {})).sort().map(([k, n]) => k + ' × ' + n).join(' · ') : '') + '.</p></div></div>' +
+      (esc2.open.length ? '<div class="card"><div class="card-head"><h2>Open requests for help</h2></div><div class="card-body"><ul class="plain">' + esc2.open.map(e => '<li><b>' + esc(e.imei) + '</b> · ' + esc(e.cause) + ' · ' + esc(e.raisedBy) + ' → ' + esc(e.to) + '<br>' + esc(e.message) +
+        '<form class="inline-form" data-answer="' + e.id + '"><label class="wide">Your answer <input name="result" maxlength="1000" required></label> <button class="button secondary" type="submit">Answer</button></form></li>').join('') + '</ul></div></div>' : '') +
+      '<div class="card"><div class="card-body"><form id="find-form" class="inline-form"><label class="wide">Find a device <input name="q" placeholder="IMEI, last digits, vehicle or dealer" maxlength="40" autocomplete="off"></label> <button class="button secondary" type="submit">Find</button></form><div id="find-out"></div></div></div>' +
+      (alerts.length ? '<div class="card alert-card"><div class="card-head"><h2>Alerts</h2></div><div class="card-body"><ul class="plain">' + al + '</ul></div></div>' : '') +
+      todoCard(mine, c) +
+      '<div class="card"><div class="card-head"><h2>Take devices</h2></div><div class="card-body"><form id="claim-form" class="inline-form">' +
+      '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (k.code === best ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title + ' (' + freeOf(k.code) + ' free)') + '</option>').join('') + '</select></label> ' +
+      '<label>How many <input name="count" type="number" min="1" max="500" value="50" required></label> ' +
+      '<button class="button" type="submit">Take</button> <span class="sub">Only devices nobody holds can be taken.</span></form>' +
+      (privileged() ? '<form id="assign-form" class="inline-form"><label>Give to <select name="assignee">' + people.map(p => '<option value="' + p.id + '">' + esc(p.name + ' (' + p.role + ')') + '</option>').join('') + '</select></label> ' +
+        '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '">' + esc(k.code) + '</option>').join('') + '</select></label> ' +
+        '<label>How many <input name="count" type="number" min="1" max="500" value="50"></label> <span class="sub">or rows</span> ' +
+        '<label>From <input name="fromRow" type="number" min="1" class="narrow"></label> <label>To <input name="toRow" type="number" min="1" class="narrow"></label> <button class="button secondary" type="submit">Assign</button>' +
+        '<span class="sub">Rows follow the category list, oldest first (row 1 = oldest). If you fill in rows, "how many" is ignored.</span></form>' : '') + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>My devices</h2><span class="mw-tools"><select id="mw-cat"><option value="">All categories</option>' + [...new Set(mine.map(m => m.category))].sort().map(k => '<option value="' + esc(k) + '"' + (mw.cat === k ? ' selected' : '') + '>' + esc(k) + ' (' + mine.filter(m => m.category === k).length + ')</option>').join('') + '</select> <select id="mw-filter"><option value="">All</option><option value="never">Never called</option><option value="callback">Call-back due</option><option value="fota">Older firmware</option><option value="power">Low main power</option></select> <span id="mw-pager" class="sub"></span></span></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th>Last note</th><th>Type</th><th>Main V</th><th>Battery V</th><th>CSQ</th><th>GPS</th><th>Firmware</th><th>APM last data</th><th></th><th></th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="13" class="sub">Nothing yet. Take devices above.</td></tr>') + '</tbody></table></div></div>';
+    applyMw();
+  }
+
+  // ---------- Follow-up ----------
+  async function renderFollowup(imei) {
+    imei = imei || (current && current.imei); if (!imei) return setView('mywork');
+    checkRun++; voiceDraft = null; if (rec) { rec.abort(); rec = null; }
+    const box = startBox();
+    const e = encodeURIComponent(imei);
+    const [c, v, people, esc0, hist, cc, dc, cb] = await Promise.all([load(), api('/api/followup/' + e), api('/api/followup/people'), api('/api/followup/escalations'), api('/api/followup/history/' + e), contactCard(imei), deviceCard(imei), commandBlock(imei)]);
+    const causes = esc0.causes, act = activityCard(hist), who = cc + dc + cb;
+    current = { imei, v };
+    const o = v.open;
+    const head = (typeof catStale === 'function' ? catStale() : '') + '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + (v.firstInactiveAt ? ' · first seen inactive ' + esc(when(v.firstInactiveAt)) : '') + '</p></div>' +
+      '<div>' + (privileged() ? '<select id="confirm-cat" title="Confirm the category">' + ['', ...c.categories.map(k => k.code)].map(k => '<option value="' + esc(k) + '"' + (k === (v.confirmedCategory || '') ? ' selected' : '') + '>' + (k ? 'Confirm ' + esc(k) : 'Confirm category…') + '</option>').join('') + '</select> ' : '') + '<button class="button secondary" data-fu="back">← My work</button></div></div>';
+    if (!o) {
+      box.innerHTML = head + '<div class="card"><div class="card-body"><button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">The device must be with you (or you are a lead or admin).</span></div></div>' + who + historyCard(v.history) + act;
+      return;
+    }
+    const groups = {}; v.steps.forEach(s => (groups[s.category] = groups[s.category] || []).push(s));
+    const steps = Object.entries(groups).map(([cat, list]) => '<h3>' + esc(cat) + '</h3><ul class="plain steps">' + list.map(s => {
+      const who = s.done ? '<span class="sub"> · ' + esc(s.byName || '') + ' ' + esc(when(s.at)) + '</span>' : '';
+      if (s.kind === 'choice') return '<li><label>' + esc(s.text) + ' <select data-fu-choice="' + esc(s.code) + '">' + opts((s.choices || '').split('|'), s.choice, 'Choose…') + '</select></label>' + who + '</li>';
+      return '<li><label><input type="checkbox" data-fu-step="' + esc(s.code) + '"' + (s.done ? ' checked' : '') + '> ' + esc(s.text) + (s.optional ? ' <span class="sub">(optional)</span>' : '') + '</label>' + who + '</li>';
+    }).join('') + '</ul>').join('');
+    const entries = v.entries.map(e => '<tr><td>' + esc(when(e.at)) + '</td><td>' + esc(e.by) + '</td><td>' + esc([e.callOutcome, e.customerSaid].filter(Boolean).join(' / ')) + '</td><td>' + esc([e.deviceStatus, e.pendingStatus, e.finalStatus].filter(Boolean).join(' · ')) + '</td><td>' + ([e.subCategory, e.solution].filter(Boolean).length ? '<div class="sub">' + esc([e.subCategory, e.solution].filter(Boolean).join(' → ')) + '</div>' : '') + esc(e.remarks || '') + '</td><td>' + esc(e.nextFollowup || '') + '</td></tr>').join('');
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    queueMicrotask(() => { const l = $('v-lang'); if (l) l.value = localStorage.getItem('voiceLang') || 'ta'; });
+    box.innerHTML = head + who +
+      '<div class="card"><div class="card-head"><h2>Check now</h2></div><div class="card-body"><button class="button" data-fu="check" data-imei="' + esc(imei) + '">Check now</button> <span id="check-note" class="sub">Reads APM and TN right now and shows the category the device is in today.</span><div id="check-result"></div></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Checklist <span class="hpill ok" id="fu-percent">' + v.percent + '%</span></h2></div><div class="card-body">' +
+      '<div class="meter"><div class="meter-fill" id="fu-meter" data-w="' + v.percent + '"></div></div>' + steps + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>Add a note</h2></div><div class="card-body"><form id="entry-form" class="grid-form">' +
+      '<label>Call outcome <select name="callOutcome">' + opts(c.callOutcomes, '', '—') + '</select></label>' +
+      '<label>Customer said <select name="customerSaid">' + opts(c.customerSaid, '', '—') + '</select></label>' +
+      '<label>Device status <select name="deviceStatus">' + opts(c.deviceStatus, '', '—') + '</select></label>' +
+      '<label>Pending status <select name="pendingStatus">' + opts(c.pendingStatus, '', '—') + '</select></label>' +
+      '<label>Sub-category <select name="subCategory">' + opts((c.subCategories[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
+      '<label>Solution <select name="solution">' + opts((c.solutions[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
+      '<label>Tomorrow category <select name="tomorrowCategory">' + opts(c.categories.map(k => ({ code: k.code, title: k.title })), '', '—') + '</select></label>' +
+      '<label>Action <select name="actionBucket">' + opts(c.actionBuckets.map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
+      (v.open.category === 'B6' ? '<label>Letter <select name="letterStatus">' + opts(c.letterStatuses.map(x => ({ code: x, title: x })), '', '—') + '</select></label><label>Letter date <input name="letterDate" type="date" max="' + today + '"></label>' : '') +
+      '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label>' +
+      '<label class="wide">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>' +
+      '<div class="wide">' + voiceControls() + '</div>' +
+      '<button class="button" type="submit">Save note</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Ask someone for help</h2></div><div class="card-body"><form id="escalate-form" class="inline-form">' +
+      '<label>Who <select name="to">' + people.map(p => '<option value="' + p.id + '">' + esc(p.name + ' (' + p.role + ')') + '</option>').join('') + '</select></label> ' +
+      '<label>About <select name="cause">' + causes.map(x => '<option>' + esc(x) + '</option>').join('') + '</select></label> ' +
+      '<label class="wide">What you need <input name="message" maxlength="1000" required></label> <button class="button secondary" type="submit">Send</button></form>' +
+      '<form id="outside-form" class="inline-form"><label>Someone outside the app <input name="who" maxlength="100" placeholder="e.g. SIM vendor" required></label> <label class="wide">What they said <input name="answer" maxlength="800" required></label> <button class="button secondary" type="submit">Record</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Hand over to someone</h2></div><div class="card-body"><form id="handover-form" class="inline-form"><label>To <select name="to">' + people.map(p => '<option value="' + p.id + '">' + esc(p.name + ' (' + p.role + ')') + '</option>').join('') + '</select></label> <label class="wide">Why <input name="reason" maxlength="500" required></label> <button class="button secondary" type="submit">Hand over</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Leave for now</h2></div><div class="card-body"><form id="leave-form" class="inline-form">' +
+      '<label class="wide">Why are you leaving it? <input name="reason" maxlength="500" required></label> ' +
+      '<label>Remind me <select name="mins"><option value="15">in 15 minutes</option><option value="30">in 30 minutes</option><option value="60">in 1 hour</option><option value="custom">at a time I choose</option></select></label> ' +
+      '<label>Time <input name="at" type="datetime-local"></label> <button class="button secondary" type="submit">Leave</button></form><p class="sub">You must do this before starting another device while steps here are not done. A late reminder (over 2 hours) tells your team lead.</p></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Close this follow-up</h2></div><div class="card-body"><form id="close-form" class="inline-form">' +
+      '<label>Final status <select name="finalStatus" required>' + opts(c.finalStatus, '', 'Choose…') + '</select></label> ' +
+      '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label> ' +
+      '<button class="button" type="submit">Close</button></form><p class="sub">With a next date the device stays with you until that day. “Solved – Device Live” needs a check from the last 10 minutes showing TN and APM both live.</p></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Notes so far</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>Who</th><th>Call</th><th>Status</th><th>Remarks</th><th>Next</th></tr></thead><tbody>' +
+      (entries || '<tr><td colspan="6" class="sub">No notes yet.</td></tr>') + '</tbody></table></div></div>' + historyCard(v.history) + act;
+    layoutFollowup(box);
+    const fill = $('fu-meter'); if (fill) fill.style.width = fill.dataset.w + '%';
+    if (autoChecked !== imei) { autoChecked = imei; runCheck(imei).catch(() => {}); } // opening a device starts its fresh APM + TN check (rule 6)
+  }
+  let autoChecked = null;
+  // Who to call: everything APM and TN say about the owner and the dealer. Shown for the devices you hold (a lead or admin: any).
+  const tel = v => { const n = String(v || '').replace(/[^\d+]/g, ''); return n.length >= 6 ? '<a href="tel:' + esc(n) + '">' + esc(v) + '</a>' : esc(v || ''); };
+  const dl = rows => '<table class="kv"><tbody>' + rows.filter(r => r[1]).map(r => '<tr><th scope="row">' + esc(r[0]) + '</th><td>' + (r[2] ? r[1] : esc(r[1])) + '</td></tr>').join('') + '</tbody></table>';
+  // ---------- Voice notes ----------
+  let voiceDraft = null, rec = null;
+  const voiceControls = () => '<div class="voice-row"><label>Speak <select id="v-lang"><option value="ta">Tamil</option><option value="hi">Hindi</option><option value="en">English</option></select></label> ' +
+    '<button type="button" class="button secondary" id="v-rec">● Dictate</button> <span id="v-status" class="sub">Google Chrome dictation: the words appear in the note as you speak.</span></div>';
+  const vstatus = (x, bad) => { const s = $('v-status'); if (s) { s.textContent = x; s.classList.toggle('bad', !!bad); } };
+  // Dictation uses Chrome's own speech recognition (Google's service: the audio goes to Google, and it needs internet).
+  document.addEventListener('click', e => {
+    const b = e.target.closest('#v-rec'); if (!b || !current) return;
+    if (rec) { rec.stop(); b.textContent = '● Dictate'; vstatus('Stopped.'); return; }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { vstatus('Dictation needs Google Chrome.', true); return; }
+    const lang = $('v-lang').value, recImei = current.imei; localStorage.setItem('voiceLang', lang);
+    const box = document.querySelector('#entry-form textarea[name=remarks]'), base = box ? box.value : '';
+    const r = new SR(); r.lang = { ta: 'ta-IN', hi: 'hi-IN', en: 'en-IN' }[lang] || 'en-IN'; r.continuous = true; r.interimResults = true; rec = r;
+    let said = '';
+    r.onresult = ev => {
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) { const t = ev.results[i][0].transcript; if (ev.results[i].isFinal) said += t + ' '; else interim += t; }
+      if (box) box.value = ((base ? base + '\n' : '') + said + interim).trim().slice(0, 1000);
+    };
+    r.onerror = ev => vstatus(ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? 'Allow the microphone, and open the page with https.' : ev.error === 'network' ? 'Dictation needs internet.' : ev.error === 'no-speech' ? 'Nothing heard. Try again.' : 'Dictation stopped: ' + ev.error, true);
+    r.onend = () => {
+      rec = null; b.textContent = '● Dictate'; if (!said.trim()) vstatus('Stopped. Nothing was heard.');
+      if (said.trim() && current && current.imei === recImei) { voiceDraft = { imei: recImei, en: said.trim(), orig: said.trim(), lang }; vstatus('Done. Check the text, fix it if needed, then save the note.'); }
+    };
+    vstatus('Listening… speak now'); b.textContent = '■ Stop'; r.start();
+  });
+  document.addEventListener('change', e => { if (e.target.id === 'v-lang') localStorage.setItem('voiceLang', e.target.value); });
+
+  // ---------- Commands list (Settings > Commands) ----------
+  document.addEventListener('submit', async e => {
+    if (e.target.getAttribute('id') !== 'cmd-form') return;
+    e.preventDefault(); const f = e.target;
+    try {
+      await api('/api/followup/commands', { id: +f.id.value, label: f.label.value, text: f.text.value, who: +f.who.value, takesFile: f.takesFile.checked, active: f.active.checked });
+      toast('Command saved.'); window.renderSettings && window.renderSettings();
+    } catch (x) { toast(x.message, true); }
+  });
+  document.addEventListener('click', async e => {
+    const ed = e.target.closest('[data-cmd-edit]'), del = e.target.closest('[data-cmd-del]');
+    if (ed) { const f = $('cmd-form'); f.id.value = ed.dataset.cmdEdit; f.label.value = ed.dataset.label; f.text.value = ed.dataset.text; f.who.value = ed.dataset.who; f.takesFile.checked = ed.dataset.file === '1'; f.active.checked = ed.dataset.active === '1'; f.label.focus(); }
+    if (del && confirm('Delete the command "' + del.dataset.label + '"?')) {
+      try { await api('/api/followup/commands/' + del.dataset.cmdDel + '/delete', {}); toast('Command deleted.'); window.renderSettings && window.renderSettings(); } catch (x) { toast(x.message, true); }
+    }
+  });
+  document.addEventListener('click', e => { if (e.target.id === 'cmd-reset') { const f = $('cmd-form'); f.querySelector('input[type=hidden]').value = '0'; } });
+  document.addEventListener('change', async e => {
+    const on = e.target.closest('[data-cmd-on]'); if (!on) return;
+    try { await api('/api/followup/commands/' + on.dataset.cmdOn + '/active', { on: on.checked }); } catch (x) { on.checked = !on.checked; toast(x.message, true); }
+  });
+
+  // ---------- Device data and raw packets ----------
+  const num = (x, d) => (x === null || x === undefined) ? '–' : (typeof x === 'number' ? x.toFixed(d === undefined ? 0 : d) : x);
+  const fwCell = d => d.firmware ? esc(d.firmware) + (d.firmwareOlder ? ' <span class="hpill bad" title="Standard for ' + esc(d.deviceType) + ' is ' + esc(d.firmwareStandard) + '">Older, FOTA required</span>' : '') : '–';
+  const gpsText = d => d.gpsFixed === null || d.gpsFixed === undefined ? '–' : (d.gpsFixed ? 'Fixed' : 'No fix') + (d.sats !== null && d.sats !== undefined ? ', ' + d.sats + ' sats' : '');
+  const kv = rows => '<table class="kv"><tbody>' + rows.map(r => '<tr><th scope="row">' + esc(r[0]) + '</th><td>' + (r[1] === '' || r[1] === null || r[1] === undefined ? '–' : esc(r[1])) + '</td></tr>').join('') + '</tbody></table>';
+  async function deviceCard(imei) {
+    const wrap = body => '<div class="card" id="devcard"><div class="card-head"><h2>Device data</h2></div><div class="card-body">' + body + '</div></div>';
+    let d; try { d = await api('/api/followup/device/' + encodeURIComponent(imei)); } catch (x) { return wrap('<p class="sub">' + esc(x.message) + '</p>'); }
+    return wrap(kv([['Type', d.deviceType], ['Main power', d.mainVolts === null ? '' : num(d.mainVolts, 1) + ' V' + (d.mainOk === false ? ' (low)' : '')], ['Battery', d.batteryVolts === null ? '' : num(d.batteryVolts, 1) + ' V'], ['Signal (CSQ)', d.csq === null ? '' : String(d.csq)],
+      ['GPS', gpsText(d) === '–' ? '' : gpsText(d)], ['Ignition', d.ignition === null ? '' : d.ignition ? 'On' : 'Off'], ['Last packet', when(d.packetAt)], ['APM last data', when(d.apmLastData)], ['TN last data', when(d.tnLastData)]]) +
+      '<p class="fw">Firmware: ' + fwCell(d) + '</p><p><button class="button secondary" data-fu-raw="' + esc(imei) + '">Show raw data</button></p><div id="raw-box"></div>');
+  }
+  // My devices: filter by category and by flag, 25 a page.
+  const mw = { cat: '', flag: '', page: 1 }, MW_SIZE = 25;
+  function applyMw() {
+    const rows = [...document.querySelectorAll('tr[data-flags]')], hit = rows.filter(r => (!mw.cat || r.dataset.cat === mw.cat) && (!mw.flag || r.dataset.flags.split(' ').includes(mw.flag)));
+    const pages = Math.max(1, Math.ceil(hit.length / MW_SIZE)); mw.page = Math.min(Math.max(1, mw.page), pages);
+    const show = new Set(hit.slice((mw.page - 1) * MW_SIZE, mw.page * MW_SIZE));
+    rows.forEach(r => { r.hidden = !show.has(r); });
+    const p = $('mw-pager'); if (p) p.innerHTML = hit.length + ' device' + (hit.length === 1 ? '' : 's') + (pages > 1 ? ' · <button class="button secondary" data-fu="mw-page" data-v="-1"' + (mw.page <= 1 ? ' disabled' : '') + '>‹ Prev</button> page ' + mw.page + ' of ' + pages + ' <button class="button secondary" data-fu="mw-page" data-v="1"' + (mw.page >= pages ? ' disabled' : '') + '>Next ›</button>' : '');
+    const f = $('mw-filter'); if (f) f.value = mw.flag;
+  }
+  document.addEventListener('change', e => {
+    if (e.target.id === 'mw-filter') mw.flag = e.target.value; else if (e.target.id === 'mw-cat') mw.cat = e.target.value; else return;
+    mw.page = 1; applyMw();
+  });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-fu=mw-page]'); if (b) { mw.page += +b.dataset.v; applyMw(); } });
+  document.addEventListener('change', async e => {
+    if (e.target.id !== 'confirm-cat' || !e.target.value || !current) return;
+    try { await api('/api/followup/' + encodeURIComponent(current.imei) + '/confirm-category', { category: e.target.value }); toast('Category confirmed: ' + e.target.value); } catch (x) { toast(x.message); }
+  });
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-fu-raw]'); if (!b) return;
+    const box = $('raw-box'); if (!box) return;
+    if (box.dataset.open) { box.innerHTML = ''; box.dataset.open = ''; b.textContent = 'Show raw data'; return; }
+    b.disabled = true; box.textContent = 'Reading from APM…';
+    try {
+      const r = await api('/api/followup/device/' + encodeURIComponent(b.dataset.fuRaw) + '/raw?minutes=1440');
+      box.dataset.open = '1'; b.textContent = 'Hide raw data';
+      box.innerHTML = '<p class="sub">' + (r.packets.length ? (r.olderThanWindow ? 'Nothing in the last 24 hours. These are the newest ' + r.packets.length + ' packets APM holds, from before the device stopped (last heard ' + when(r.lastHeard) + ').' : 'Newest ' + r.packets.length + ' of ' + r.total + ' packets in the last 24 hours.') : 'APM holds no packets for this device in the last 24 hours, nor in the 14 days before it was last heard' + (r.lastHeard ? ' (' + when(r.lastHeard) + ')' : '') + '.') + '</p>' + (r.packets.length ? '<div class="table-wrap"><table class="compact packets"><thead><tr><th>Time</th><th>Type</th><th>Main V</th><th>Battery V</th><th>CSQ</th><th>GPS</th><th>Raw</th></tr></thead><tbody>' +
+        r.packets.map(p => '<tr><td>' + esc(when(p.at)) + '</td><td>' + esc(p.type) + '</td><td>' + num(p.mainVolts, 1) + '</td><td>' + num(p.batteryVolts, 1) + '</td><td>' + num(p.csq) + '</td><td>' + (p.gpsFixed === null ? '–' : p.gpsFixed ? 'Fixed' : 'No fix') + '</td><td><code class="raw">' + esc(p.raw) + '</code></td></tr>').join('') + '</tbody></table></div>' : '<p class="sub">APM holds no packets for this device in that time.</p>');
+    } catch (x) { box.textContent = x.message; } finally { b.disabled = false; }
+  });
+
+  async function contactCard(imei) {
+    const wrap = body => '<div class="card"><div class="card-head"><h2>Customer and dealer</h2></div><div class="card-body">' + body + '</div></div>';
+    let d; try { d = await api('/api/followup/contact/' + encodeURIComponent(imei)); } catch (x) { return wrap('<p class="sub">' + esc(x.message) + '</p>'); }
+    const a = d.apm, t = d.tn, diff = d.differs || [];
+    const block = (title, sub, rows) => '<div class="sblock"><div class="sblock-head"><b>' + esc(title) + '</b><span class="sub">' + esc(sub) + '</span></div>' + (rows.some(r => r[1]) ? dl(rows) : '<p class="sub">' + (sub.startsWith('read ') ? 'Nothing on record for this device.' : 'Not read yet.') + '</p>') + '</div>';
+    const apmBlock = block('From APM', a ? 'read ' + when(a.readAt) : 'read on the next APM check', a ? [['Owner', a.owner], ['Owner mobile', tel(a.ownerMobile), 1], ['Dealer', a.dealer], ['Sub-distributor', a.subDistributor], ['Distributor', a.distributor],
+      ['Plate', a.plate], ['Chassis', a.chassis], ['Device', a.make], ['RTO', a.rto], ['Purchased', a.purchased], ['Added to APM', a.addedToApm], ['Serial', a.serial]] : []);
+    const tnBlock = block('From TN', t.readAt ? 'read ' + when(t.readAt) : 'read with the TN list', [['Owner', t.owner], ['Owner mobile', tel(t.mobile), 1], ['Address', t.address], ['Dealer (franchisee)', t.dealer], ['Vehicle', t.vehicle],
+      ['Chassis', t.chassis], ['RTO', t.rto], ['Class', t.vehicleClass], ['TN status', t.status]]);
+    const sims = a && a.sims.length ? '<h4 class="apm-h">SIMs in the device</h4><div class="table-wrap"><table class="compact"><thead><tr><th>Slot</th><th>Operator</th><th>Number</th><th>ICCID</th></tr></thead><tbody>' +
+      a.sims.map(r => '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) + '</td><td>' + esc(r[3]) + '</td></tr>').join('') + '</tbody></table></div>' : '';
+    const nice = s => s.replace(/\[(\d+)\]/g, ' $1').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._]/g, ' ').replace(/^./, c => c.toUpperCase());
+    const keep = r => r[1] !== '' && r[1] !== null && !/(^|\.)id$|Id$|\.imei$/.test(r[0]) && !/\[([1-9]\d*)\]/.test(r[0]) && r[0] !== 'imei' && r[0] !== 'found';
+    const groups = {}; (a ? a.all : []).filter(keep).forEach(r => { const p = r[0].split('.'); const g = p.length > 1 ? p[0] : 'general'; (groups[g] = groups[g] || []).push([nice(p.slice(p.length > 1 ? 1 : 0).join('.')), r[1]]); });
+    const all = Object.keys(groups).length ? '<details class="apm-all"><summary>More APM details</summary>' + Object.entries(groups).map(([g, rows]) => '<h4 class="apm-h">' + esc(nice(g)) + '</h4>' + kv(rows)).join('') + '</details>' : '';
+    return wrap((diff.length ? '<p class="hpill warn">APM and TN give different ' + esc(diff.join(', ')) + '. Check which is right when you call.</p>' : '') + '<div class="sblocks">' + apmBlock + tnBlock + '</div>' + sims + all +
+      '<p class="sub">Shown to you for this device only. Opening this is recorded. Do not copy it outside the call.</p>');
+  }
+  const activityCard = rows => '<div class="card"><div class="card-head"><h2>Everything done on this device</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>' +
+    (rows.map(r => '<tr><td>' + esc(when(r.at)) + '</td><td>' + esc(r.by || 'system') + '</td><td>' + esc(r.action.replace(/^[a-z]+\./, '')) + '</td><td>' + esc(r.detail || '') + '</td></tr>').join('') || '<tr><td colspan="4" class="sub">Nothing yet.</td></tr>') + '</tbody></table></div></div>';
+  const historyCard = h => '<div class="card"><div class="card-head"><h2>Earlier follow-ups</h2></div><div class="card-body">' + (h.length ?
+    '<ul class="plain">' + h.map(x => '<li>' + esc(when(x.openedAt)) + ' → ' + esc(when(x.closedAt)) + ' · ' + chip(x.category) + ' · ' + esc(x.finalStatus || '') + '</li>').join('') + '</ul>' : '<p class="sub">None.</p>') + '</div></div>';
+
+  async function runCheck(imei) {
+    const run = ++checkRun, note = $('check-note'), out = $('check-result');
+    const began = new Date(), clock = d => d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', second: '2-digit' }), took = s => s >= 60 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : s + ' s';
+    const r = await api('/api/followup/' + encodeURIComponent(imei) + '/check', {});
+    for (;;) {
+      await new Promise(res => setTimeout(res, TNPOLL));
+      if (run !== checkRun) return;
+      const p = await api('/api/followup/check/' + r.checkId);
+      if (p.result) {
+        const x = p.result;
+        const total = Math.round((new Date(x.at) - new Date(x.startedAt || began)) / 1000);
+        note.textContent = 'Started ' + clock(new Date(x.startedAt || began)) + ' · finished ' + clock(new Date(x.at)) + ' · took ' + took(total) + ' (APM ' + took(x.apmSeconds || 0) + ', TN ' + took(x.tnSeconds || 0) + (x.tnQueuedSeconds > 5 ? ', of which waiting for a free Chrome ' + took(x.tnQueuedSeconds) : '') + ').';
+        out.innerHTML = '<p>TN ' + mark(x.tn) + ' &nbsp; APM ' + mark(x.apm) + (x.tnState === 'failed' ? ' <span class="sub">(TN did not answer; not treated as not live)</span>' : '') + '</p>' +
+          '<p>Category before: ' + (x.categoriesBefore.map(chip).join(' ') || 'none') + ' → now: ' + (x.categoriesNow.map(chip).join(' ') || 'none') + '</p>' +
+          (x.changed ? '<p class="hpill warn">The main category changed (' + esc(x.mainBefore || 'none') + ' → ' + esc(x.mainNow || 'none') + ').</p>' : '');
+        return;
+      }
+      if (p.error) { note.textContent = 'The check failed (' + p.error + '). Try again.'; return; }
+      note.textContent = 'Started ' + clock(began) + ' · ' + took(Math.round((Date.now() - began) / 1000)) + ' so far · ' + (p.stage === 'starting' ? 'starting' : 'checking ' + p.stage) + (p.stage.startsWith('TN') ? ' (TN gives up after 3 min and then says so)' : '') + '…';
+    }
+  }
+
+  document.addEventListener('click', async e => {
+    if (e.target.closest('select')) return;
+    const t = e.target.closest('[data-fu]'); if (!t) return;
+    const a = t.dataset.fu, imei = t.dataset.imei;
+    try {
+      if (a === 'open' || a === 'show') { if (a === 'open') await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); current = { imei }; setView('followup'); }
+      else if (a === 'back') setView('mywork');
+      else if (a === 'tr-bucket') { tr.bucket = t.dataset.v; tr.page = 1; renderTracker(); }
+      else if (a === 'tracker-cat') { tr.category = t.dataset.cat; tr.owner = ''; tr.status = ''; tr.q = ''; tr.page = 1; setView('tracker'); }
+      else if (a === 'tr-page') { tr.page = Math.max(1, tr.page + +t.dataset.d); renderTracker(); }
+      else if (a === 'dealer') showDealer(t.dataset.name);
+      else if (a === 'meeting') { const r = await api('/api/followup/meeting'); const pre = document.getElementById('meeting-text'); pre.textContent = r.text; pre.hidden = false; try { await navigator.clipboard.writeText(r.text); toast('Copied.'); } catch { /* the text stays on screen */ } }
+      else if (a === 'noop') { /* nobody holds it: nothing to open */ }
+      else if (a === 'start') { await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); renderFollowup(imei); }
+      else if (a === 'check') { t.disabled = true; try { await runCheck(imei); } finally { t.disabled = false; } }
+      else if (a === 'reset') { const r = await api('/api/users/' + t.dataset.id + '/reset', {}); shown = { name: t.closest('tr').children[1].textContent, pw: r.oneTimePassword }; renderUsers(); }
+      else if (a === 'deactivate') { const card = $('deact-card'); card.hidden = false; card.querySelector('[name=id]').value = t.dataset.id; card.scrollIntoView(); }
+      else if (a === 'sop-del') t.closest('.sop-row').remove();
+      else if (a === 'sop-add') { const row = document.createElement('div'); row.className = 'sop-row'; row.dataset.code = ''; row.dataset.kind = 'tick'; row.dataset.choices = ''; row.innerHTML = '<input class="sop-text" maxlength="300"> <label><input type="checkbox" class="sop-opt"> optional</label> <button class="button secondary" type="button" data-fu="sop-del">Remove</button>'; document.querySelector('[data-cat="' + t.dataset.cat + '"]').appendChild(row); row.querySelector('input').focus(); }
+      else if (a === 'read') { await api('/api/followup/alerts/' + t.dataset.id + '/read', {}); renderMyWork(); }
+    } catch (x) {
+      // "still has steps" names the device that blocks this one: say it on the page with a button that goes straight there.
+      const m = /IMEI (\d{15})/.exec(x.message || '');
+      if (!m) { toast(x.message, true); return; }
+      document.getElementById('fu-block')?.remove();
+      const bar = document.createElement('div'); bar.id = 'fu-block'; bar.className = 'card'; bar.innerHTML = '<div class="card-body"><p><b>' + esc(x.message.replace(/ \(IMEI \d+\)/, '')) + '</b></p><button class="button" data-fu="show" data-imei="' + m[1] + '">Go to ' + m[1] + '</button></div>';
+      (document.querySelector('.fu-page') || document.getElementById('content')).prepend(bar); window.scrollTo(0, 0);
+    }
+  });
+  document.addEventListener('change', async e => {
+    const step = e.target.dataset && (e.target.dataset.fuStep || e.target.dataset.fuChoice); if (!step || !current || !current.v.open) return;
+    const choice = e.target.dataset.fuChoice, body = choice ? { step, done: !!e.target.value, choice: e.target.value || null } : { step, done: e.target.checked };
+    try { await api('/api/followup/' + current.v.open.id + '/tick', body); renderFollowup(current.imei); } catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; }
+  });
+  document.addEventListener('submit', async e => {
+    const f = e.target; if (!['find-form', 'claim-form', 'assign-form', 'entry-form', 'close-form', 'leave-form', 'escalate-form', 'outside-form', 'user-form', 'deact-form', 'handover-form', 'settings-form', 'sop-form'].includes(f.id) && !f.dataset.answer) return;
+    e.preventDefault(); const d = Object.fromEntries(new FormData(f).entries());
+    const blank = v => (v === '' || v === undefined) ? null : v;
+    try {
+      if (f.id === 'find-form') {
+        const q = (d.q || '').trim(), out = document.getElementById('find-out'); if (!q) return;
+        const r = await api('/api/followup/tracker?q=' + encodeURIComponent(q) + '&page=1&size=8');
+        if (!r.rows.length) { out.innerHTML = '<span class="sub">No device matches “' + esc(q) + '”.</span>'; return; }
+        if (r.rows.length === 1) { current = { imei: r.rows[0].imei }; setView('followup'); return; }
+        out.innerHTML = '<ul class="plain">' + r.rows.map(x => '<li data-fu="show" data-imei="' + esc(x.imei) + '"><b>' + esc(x.imei) + '</b> <span class="sub">' + esc(x.vehicle || '') + '</span></li>').join('') + '</ul>' + (r.total > r.rows.length ? '<span class="sub">' + r.total + ' match. Type more of the IMEI to narrow it.</span>' : '');
+        return;
+      }
+      if (f.id === 'claim-form') { const r = await api('/api/followup/claim', { category: d.category, count: +d.count }); toast('Took ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
+      else if (f.id === 'assign-form') { if (!d.fromRow && !d.toRow && !+d.count) { toast('Fill in how many, or a From row.', true); return; } if (d.toRow && !d.fromRow) { toast('Fill in the From row too.', true); return; } const r = await api('/api/followup/assign', d.fromRow || d.toRow ? { assigneeId: +d.assignee, category: d.category, count: 0, fromRow: +d.fromRow, toRow: +(d.toRow || d.fromRow) } : { assigneeId: +d.assignee, category: d.category, count: +d.count }); toast('Assigned ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
+      else if (f.id === 'entry-form') { const ok = !!(voiceDraft && voiceDraft.imei === current.imei); await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), subCategory: blank(d.subCategory), solution: blank(d.solution), actionBucket: blank(d.actionBucket), tomorrowCategory: blank(d.tomorrowCategory), letterStatus: blank(d.letterStatus), letterDate: blank(d.letterDate), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup), voiceEn: ok ? voiceDraft.en : null, voiceOrig: ok ? voiceDraft.orig : null, voiceLang: ok ? voiceDraft.lang : null }); voiceDraft = null; toast('Note saved.'); renderFollowup(current.imei); }
+      else if (f.dataset.answer) { await api('/api/followup/escalations/' + f.dataset.answer + '/answer', { result: d.result }); toast('Answer sent.'); renderMyWork(); }
+      else if (f.id === 'escalate-form') { await api('/api/followup/escalate', { imei: current.imei, toUserId: +d.to, cause: d.cause, message: d.message }); toast('Sent.'); f.reset(); }
+      else if (f.id === 'outside-form') { await api('/api/followup/' + current.v.open.id + '/outside', { who: d.who, answer: d.answer }); toast('Recorded.'); renderFollowup(current.imei); }
+      else if (f.id === 'user-form') { const r = await api('/api/users', { username: d.username, displayName: d.displayName, role: d.role }); shown = { name: d.displayName, pw: r.oneTimePassword }; renderUsers(); }
+      else if (f.id === 'deact-form') { if (!confirm('Deactivate this person now? They are signed out at once.')) return; await api('/api/users/' + d.id + '/deactivate', { moveTo: d.moveTo ? +d.moveTo : null }); toast('Deactivated.'); renderUsers(); }
+      else if (f.id === 'handover-form') { await api('/api/followup/handover', { imei: current.imei, toUserId: +d.to, reason: d.reason }); toast('Handed over.'); setView('mywork'); }
+      else if (f.id === 'settings-form') { await api('/api/followup/settings', { claimLimit: +d.claimLimit, watchDays: +d.watchDays }); toast('Saved.'); }
+      else if (f.id === 'sop-form') {
+        const steps = []; document.querySelectorAll('#sop-form [data-cat]').forEach(g => {
+          const cat = g.dataset.cat; let n = 0; g.querySelectorAll('.sop-row').forEach(r => { const text = r.querySelector('.sop-text').value.trim(); if (!text) return; n++;
+            let code = r.dataset.code; if (!code) { let k = 1; const used = new Set([...g.querySelectorAll('.sop-row')].map(x => x.dataset.code)); while (used.has(cat + '.' + k) || steps.some(z => z.code === cat + '.' + k)) k++; code = cat + '.' + k; }
+            steps.push({ category: cat, code, text, sort: n, kind: r.dataset.kind, optional: r.querySelector('.sop-opt').checked, choices: r.dataset.choices || null }); }); });
+        await api('/api/followup/sop', { steps, note: d.note || '' }); toast('Published.'); renderSop();
+      }
+      else if (f.id === 'leave-form') {
+        const at = d.mins === 'custom' ? new Date(d.at) : new Date(Date.now() + (+d.mins) * 60000);
+        if (isNaN(at)) throw Error('Choose the time to be reminded.');
+        await api('/api/followup/' + current.v.open.id + '/leave', { reason: d.reason, remindAt: at.toISOString() }); toast('Left. You will be reminded at ' + when(at) + '.'); setView('mywork');
+      }
+      else { await api('/api/followup/' + current.v.open.id + '/close', { finalStatus: d.finalStatus, nextFollowup: blank(d.nextFollowup) }); toast('Follow-up closed.'); renderFollowup(current.imei); }
+    } catch (x) { toast(x.message, true); }
+  });
+
+  // Alert badge in the header: unread count, refreshed every minute; a click opens My work.
+  async function badge() {
+    try {
+      const n = (await api('/api/followup/alerts?unread=1')).length;
+      let b = document.getElementById('alert-badge');
+      if (!b) { b = document.createElement('button'); b.id = 'alert-badge'; b.className = 'hpill'; b.dataset.view = 'mywork'; document.querySelector('.topbar')?.prepend(b); }
+      if (!b) return;
+      b.className = 'hpill ' + (n ? 'warn' : 'idle'); b.textContent = n ? '🔔 ' + n + ' alert' + (n === 1 ? '' : 's') : '🔔 No alerts';
+    } catch (x) { /* signed out or offline: the next tick tries again */ }
+  }
+  setTimeout(badge, 1500); setInterval(badge, 60000);
+
+  // ---------- Team ----------
+  const perfQ = { from: '', to: '', category: '' };
+  async function renderTeam() {
+    const box = startBox();
+    const qs = Object.entries(perfQ).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+    const [t, p, c] = await Promise.all([api('/api/followup/team'), api('/api/followup/performance?' + qs), load()]);
+    const rows = t.rows.map(r => '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.role) + '</td><td>' + r.open + '</td><td>' + r.inProgress + '</td><td>' + r.done + '</td><td>' + r.percent + '%</td><td>' + (r.overdue ? '<span class="hpill bad">' + r.overdue + '</span>' : '0') + '</td><td>' + esc(when(r.lastActivity)) + '</td></tr>').join('');
+    const pool = Object.entries(t.unassigned).map(([k, n]) => '<span class="hpill idle">' + esc(k) + ': ' + n + '</span> ').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Team</h1><p class="sub">' + (privileged() ? 'Everyone, and what nobody holds yet.' : 'Your own numbers.') + '</p></div>' +
+      (privileged() ? '<div><a class="button secondary" href="/api/followup/report.xlsx">Download report</a></div>' : '') + '</div>' +
+      '<div class="card"><div class="table-wrap"><table class="compact"><thead><tr><th>Name</th><th>Role</th><th>Held</th><th>In progress</th><th>Closed today</th><th>Avg done</th><th>Overdue</th><th>Last activity</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      perfCards(p, c) +
+      (privileged() ? '<div class="card"><div class="card-head"><h2>Nobody holds yet</h2></div><div class="card-body">' + pool + '<p class="sub">' + t.openEscalations + ' open request' + (t.openEscalations === 1 ? '' : 's') + ' for help.</p></div></div>' : '');
+  }
+
+  function perfCards(p, c) {
+    const days = p.daily.map(d => '<tr><td>' + esc(d.day) + '</td><td>' + d.closed + '</td><td>' + d.madeLive + '</td></tr>').join('');
+    const people = p.byPerson.map(x => '<tr><td>' + esc(x.name) + '</td><td>' + x.closed + '</td><td>' + x.madeLive + '</td></tr>').join('');
+    const cats = p.byCategory.map(x => '<tr><td>' + chip(x.category) + '</td><td>' + esc(x.name) + '</td><td>' + x.closed + '</td><td>' + x.madeLive + '</td></tr>').join('');
+    const tbl = (h, r) => '<div class="table-wrap"><table class="compact"><thead><tr>' + h.map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>' + (r || '<tr><td colspan="' + h.length + '" class="sub">Nothing in this window.</td></tr>') + '</tbody></table></div>';
+    return '<div class="card"><div class="card-head"><h2>Closed and made live</h2></div><div class="card-body fu-filters">' +
+      '<label class="sub">From <input type="date" data-perf="from" value="' + esc(perfQ.from) + '"></label><label class="sub">To <input type="date" data-perf="to" value="' + esc(perfQ.to) + '"></label>' +
+      '<select data-perf="category"><option value="">All categories</option>' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (perfQ.category === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
+      '<span class="sub">Default: the last 7 days. ' + p.closed + ' closed, ' + p.madeLive + ' made live.</span></div></div>' +
+      '<div class="fu-grid"><div class="card"><div class="card-head"><h2>By day</h2></div>' + tbl(['Day', 'Closed', 'Made live'], days) + '</div>' +
+      '<div class="card"><div class="card-head"><h2>By person</h2></div>' + tbl(['Person', 'Closed', 'Made live'], people) + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>Made live by category</h2></div>' + tbl(['Category', 'Person', 'Closed', 'Made live'], cats) + '</div>' +
+      (privileged() ? '<div class="card"><div class="card-head"><h2>Meeting report</h2></div><div class="card-body"><button class="button secondary" data-fu="meeting">Prepare text for today</button><pre class="fu-pre" id="meeting-text" hidden></pre></div></div>' : '');
+  }
+  document.addEventListener('change', e => { const t = e.target; if (t.dataset && t.dataset.perf !== undefined) { perfQ[t.dataset.perf] = t.value; renderTeam(); } });
+
+  // ---------- Dealers ----------
+  async function renderDealers() {
+    const box = startBox(); const list = await api('/api/followup/dealers');
+    const cards = list.map(d => '<button type="button" class="fu-cat" data-fu="dealer" data-name="' + esc(d.name) + '"><span class="fu-cat-head"><b class="fu-dname">' + esc(d.name) + '</b><b>' + d.devices + '</b></span>' +
+      '<span class="fu-bar"><i data-w="' + (d.devices ? Math.round(100 * d.held / d.devices) : 0) + '"></i></span><span class="fu-cat-nums"><span><b>' + d.held + '</b> held</span><span><b>' + d.inProgress + '</b> in progress</span><span><b>' + d.madeLive + '</b> made live</span></span></button>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Dealers</h1><p class="sub">Devices needing follow-up by dealer, as read from the portal. Click one to see its devices.</p></div></div>' +
+      '<div class="fu-cats">' + (cards || '<p class="sub">No devices need follow-up.</p>') + '</div><div id="dealer-detail"></div>';
+    box.querySelectorAll('[data-w]').forEach(i => { i.style.width = i.dataset.w + '%'; });
+  }
+  async function showDealer(name) {
+    const rows = await api('/api/followup/dealers/detail?name=' + encodeURIComponent(name)); const out = document.getElementById('dealer-detail'); if (!out) return;
+    out.innerHTML = '<div class="card"><div class="card-head"><h2>' + esc(name) + '</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Vehicle</th><th>Category</th><th>Held by</th><th>Status</th></tr></thead><tbody>' +
+      rows.map(r => '<tr><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.vehicle) + '</td><td>' + chip(r.category) + '</td><td>' + esc(r.owner || '—') + '</td><td>' + esc(r.status) + '</td></tr>').join('') + '</tbody></table></div></div>';
+    out.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  // ---------- SOP guide (read-only) ----------
+  async function renderGuide() {
+    const box = startBox(); const [c, s, o] = await Promise.all([load(), api('/api/followup/sop'), api('/api/followup/overview')]);
+    const count = Object.fromEntries(o.categories.map(k => [k.code, k.devices]));
+    const cards = c.categories.map(k => {
+      const steps = s.steps.filter(x => x.category === k.code).map(x => '<li>' + esc(x.text) + '</li>').join('');
+      const list = a => (a || []).map(x => '<li>' + esc(x) + '</li>').join('');
+      return '<details class="card fold"><summary><span class="cat cat-' + esc(k.code[0]) + '">' + esc(k.code) + '</span> <b>' + esc(k.title) + '</b> <span class="sub">' + (count[k.code] || 0) + ' devices now (counted once, under their main category)</span></summary><div class="card-body fu-guide">' +
+        '<div><h3>Steps</h3><ol>' + steps + '</ol></div><div><h3>Sub-categories</h3><ul>' + list(c.subCategories[k.code]) + '</ul></div><div><h3>Solutions</h3><ul>' + list(c.solutions[k.code]) + '</ul></div></div></details>';
+    }).join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>SOP guide</h1><p class="sub">What to do for each category, and the sub-categories and solutions you can pick on a note. Checklist version ' + esc(s.version) + '.</p></div></div>' + cards;
+  }
+
+  // ---------- Users (admin, on the monitoring PC only) ----------
+
+  let shown = null; // a one-time password is shown once, then gone
+  async function renderUsers() {
+    const box = startBox();
+    const list = await api('/api/users');
+    const rows = list.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td><td>' + esc(u.role) + '</td><td>' + (u.active ? 'active' : 'deactivated') + (u.mustChange ? ' · must choose a password' : '') + '</td><td>' +
+      (u.active ? '<button class="button secondary" data-fu="reset" data-id="' + u.id + '">New one-time password</button> <button class="button danger" data-fu="deactivate" data-id="' + u.id + '">Deactivate…</button>' : '') + '</td></tr>').join('');
+    const people = list.filter(u => u.active);
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Users</h1><p class="sub">Each person signs in with their own account.</p></div></div>' +
+      (shown ? '<div class="card alert-card"><div class="card-head"><h2>One-time password for ' + esc(shown.name) + '</h2></div><div class="card-body"><p><code>' + esc(shown.pw) + '</code></p><p class="sub">Shown once. Give it to them privately; they choose their own at first sign-in.</p></div></div>' : '') +
+      '<div class="card"><div class="card-head"><h2>Add a person</h2></div><div class="card-body"><form id="user-form" class="inline-form"><label>User name <input name="username" required></label> <label>Name shown <input name="displayName" required></label> ' +
+      '<label>Role <select name="role"><option>Support</option><option>Lead</option><option>Admin</option></select></label> <button class="button" type="submit">Create</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>People</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>User name</th><th>Name</th><th>Role</th><th>State</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
+      '<div class="card" id="deact-card" hidden><div class="card-head"><h2>Deactivate</h2></div><div class="card-body"><form id="deact-form" class="inline-form"><input type="hidden" name="id"><label>Move their open devices to <select name="moveTo"><option value="">Back to the pool</option>' +
+      people.map(p => '<option value="' + p.id + '">' + esc(p.displayName) + '</option>').join('') + '</select></label> <button class="button danger" type="submit">Deactivate</button></form></div></div>';
+    shown = null;
+  }
+
+  // ---------- Checklist editor and settings (admin) ----------
+  async function renderSop() {
+    const box = startBox();
+    const d = await api('/api/followup/sop'), s = await api('/api/followup/settings');
+    const cats = {}; d.steps.forEach(x => (cats[x.category] = cats[x.category] || []).push(x));
+    const rows = Object.entries(cats).map(([cat, list]) => '<h3>' + esc(cat) + '</h3><div data-cat="' + esc(cat) + '">' + list.map(x =>
+      '<div class="sop-row" data-code="' + esc(x.code) + '" data-kind="' + esc(x.kind || 'tick') + '" data-choices="' + esc(x.choices || '') + '"><input class="sop-text" value="' + esc(x.text) + '" maxlength="300"> <label><input type="checkbox" class="sop-opt"' + (x.optional ? ' checked' : '') + '> optional</label> <button class="button secondary" type="button" data-fu="sop-del">Remove</button></div>').join('') +
+      '</div><button class="button secondary" type="button" data-fu="sop-add" data-cat="' + esc(cat) + '">Add a step</button>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Checklist and settings</h1><p class="sub">Version ' + esc(d.version) + '. Publishing makes a new version for new follow-ups; ones already started keep theirs.</p></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Settings</h2></div><div class="card-body"><form id="settings-form" class="inline-form"><label>Most open devices one person may hold <input name="claimLimit" type="number" min="1" max="1000" value="' + s.claimLimit + '"></label> ' +
+      '<label>Days a recovered device is watched <input name="watchDays" type="number" min="1" max="60" value="' + s.watchDays + '"></label> <button class="button" type="submit">Save</button></form></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Checklist steps</h2></div><div class="card-body"><form id="sop-form">' + rows + '<p><label class="wide">What changed <input name="note" maxlength="300" placeholder="shown in the version history"></label> <button class="button" type="submit">Publish new version</button></p></form></div></div>';
+  }
+
+  window.renderSop = renderSop;
+  window.renderUsers = renderUsers;
+  // ---------- Overview ----------
+  async function renderOverview() {
+    const box = startBox(); const o = await api('/api/followup/overview');
+    const tile = (n, label) => '<div class="fu-tile"><b>' + n + '</b><span>' + label + '</span></div>';
+    const cards = o.categories.map(k => {
+      const pct = k.devices ? Math.round(100 * k.held / k.devices) : 0;
+      return '<button type="button" class="fu-cat cat-' + esc(k.code[0]) + '" data-fu="tracker-cat" data-cat="' + esc(k.code) + '"><span class="fu-cat-head"><span class="cat cat-' + esc(k.code[0]) + '">' + esc(k.code) + '</span><b>' + k.devices + '</b></span>' +
+        '<span class="fu-cat-title">' + esc(k.title) + '</span><span class="fu-bar"><i data-w="' + pct + '"></i></span>' +
+        '<span class="fu-cat-nums"><span><b>' + k.free + '</b> free</span><span><b>' + k.held + '</b> held</span><span><b>' + k.inProgress + '</b> in progress</span><span><b>' + k.madeLive + '</b> live today</span></span></button>';
+    }).join('');
+    const cust = g => { const l = (o.customer || []).filter(x => x.group === g); return l.length ? l.map(x => '<div class="fu-age"><span>' + esc(x.label) + '</span><b>' + x.devices + '</b></div>').join('') : '<p class="sub">No devices yet.</p>'; };
+    const custCard = '<div class="card"><div class="card-head"><h2>Customer category: what the customer told us</h2></div><div class="card-body"><h3>C: Customer reasons</h3>' + cust('C') + '<h3>Z: Waiting / not yet diagnosed</h3>' + cust('Z') + '</div></div>';
+    const max = Math.max(1, ...o.ages.map(a => a.count));
+    const ages = o.ages.map(a => '<div class="fu-age"><span>' + esc(a.label) + '</span><span class="fu-bar"><i data-w="' + Math.round(100 * a.count / max) + '"></i></span><b>' + a.count + '</b></div>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Follow-up overview</h1><p class="sub">Devices with an open category, and how far the team has got. Click a category to see its devices.</p></div></div>' +
+      '<div class="fu-tiles">' + tile(o.totalDevices, 'Devices to follow up') + tile(o.totalFree, 'Free to take') + tile(o.totalHeld, 'Held by someone') + tile(o.totalInProgress, 'In progress') + tile(o.closedToday, 'Closed today') + tile(o.madeLive, 'Made live today') + '</div>' +
+      '<div class="fu-cats">' + cards + '</div>' + custCard +
+      '<div class="card"><div class="card-head"><h2>How long the category has been open</h2></div><div class="card-body">' + ages + '</div></div>';
+    box.querySelectorAll('[data-w]').forEach(i => { i.style.width = i.dataset.w + '%'; });
+  }
+
+  // ---------- Tracker ----------
+  const short = x => new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(x));
+  const tr = { category: '', owner: '', status: '', q: '', dealer: '', outcome: '', said: '', bucket: '', page: 1 };
+  const trQuery = () => Object.entries(tr).filter(([k, v]) => v !== '' && k !== 'page').map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+  const STATUS = { 'not taken': 'idle', taken: 'warn', 'in progress': 'ok', 'on hold': 'warn', watching: 'ok' };
+  async function renderTracker() {
+    const box = startBox();
+    const [d, people, c] = await Promise.all([api('/api/followup/tracker?' + trQuery() + '&page=' + tr.page + '&size=50'), privileged() ? api('/api/followup/people') : [], load()]);
+    const pages = Math.max(1, Math.ceil(d.total / d.pageSize));
+    const rows = d.rows.map(r => '<tr class="click" data-fu="' + (r.ownerId ? 'show' : 'noop') + '" data-imei="' + esc(r.imei) + '"><td class="num">' + r.row + '</td><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.vehicle) + '</td><td>' + esc(r.franchisee) + '</td><td>' + chip(r.category) + '</td><td>' +
+      (privileged() ? '<select data-tr-assign="' + esc(r.imei) + '"><option value="">' + esc(r.owner || 'Nobody') + '</option>' + people.filter(p => p.id !== r.ownerId).map(p => '<option value="' + p.id + '">→ ' + esc(p.name) + '</option>').join('') + '</select>' : esc(r.owner || '—')) +
+      '</td><td><span class="hpill ' + (STATUS[r.status] || 'idle') + '">' + esc(r.status) + '</span></td><td>' + esc(short(r.since)) + '</td></tr>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Tracker</h1><p class="sub">' + d.total + ' device' + (d.total === 1 ? '' : 's') + (privileged() ? '' : ' with you') + '. Click a row to open its follow-up.</p></div>' +
+      (privileged() ? '<div><a class="button secondary" href="/api/followup/tracker.xlsx?' + trQuery() + '">Download sheet</a></div>' : '') + '</div>' +
+      '<div class="card"><div class="card-body fu-filters"><input data-tr="q" placeholder="Search IMEI, vehicle or dealer" value="' + esc(tr.q) + '">' +
+      '<select data-tr="category"><option value="">All categories</option>' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (tr.category === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
+      (privileged() ? '<select data-tr="owner"><option value="">Anyone</option>' + people.map(p => '<option value="' + p.id + '"' + (String(tr.owner) === String(p.id) ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' : '') +
+      '<select data-tr="status"><option value="">Any status</option>' + Object.keys(STATUS).map(s => '<option' + (tr.status === s ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select>' +
+      '<input data-tr="dealer" placeholder="Dealer" value="' + esc(tr.dealer) + '">' +
+      '<select data-tr="outcome"><option value="">Any call outcome</option>' + c.callOutcomes.map(k => '<option value="' + esc(k.code) + '"' + (tr.outcome === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
+      '<select data-tr="said"><option value="">Any customer said</option>' + c.customerSaid.map(k => '<option value="' + esc(k.code) + '"' + (tr.said === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select></div>' +
+      '<div class="card-body fu-chips">' + [['', 'All'], ['Call Follow-Up (Customer / Dealer)', 'Customer calls'], ['SMS Commands', 'SMS & logs'], ['Firmware Command (FOTA)', 'FOTA'], ['Field Service / RMA', 'Field'], ['Escalate to Technical Solutions Head', 'Escalation'], ['Letter to Person', 'Letter']].map(([v, l]) => '<button class="button ' + (tr.bucket === v ? '' : 'secondary ') + 'small" data-fu="tr-bucket" data-v="' + esc(v) + '">' + l + '</button>').join(' ') + '</div>' +
+      '<div class="table-wrap"><table class="compact"><thead><tr><th title="Place in the category list, oldest first. Use it for Assign by rows.">Row</th><th>IMEI</th><th>Vehicle</th><th>Dealer</th><th>Category</th><th>Held by</th><th>Status</th><th>Category since</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="8" class="sub">No devices match.</td></tr>') + '</tbody></table></div>' +
+      '<div class="fu-pager"><button class="button secondary" data-fu="tr-page" data-d="-1"' + (tr.page <= 1 ? ' disabled' : '') + '>Previous</button><span class="sub">Page ' + d.page + ' of ' + pages + '</span><button class="button secondary" data-fu="tr-page" data-d="1"' + (tr.page >= pages ? ' disabled' : '') + '>Next</button></div></div>';
+  }
+  document.addEventListener('change', async e => {
+    const t = e.target; if (!t.dataset) return;
+    if (t.dataset.tr !== undefined) { tr[t.dataset.tr] = t.value; tr.page = 1; renderTracker(); }
+    else if (t.dataset.trAssign) {
+      if (!t.value) return;
+      try { await api('/api/followup/assign-device', { imei: t.dataset.trAssign, assigneeId: +t.value }); toast('Handed to the new holder.'); } catch (x) { toast(x.message, true); }
+      renderTracker();
+    }
+  });
+
+  window.renderDealers = renderDealers;
+  window.renderGuide = renderGuide;
+  window.renderOverview = renderOverview;
+  window.renderTracker = renderTracker;
+  // ---------- Follow-up report (own for Support; everyone, or one person, for Lead and Admin) ----------
+  const rq = { from: '', to: '', person: '' };
+  async function renderFuReport() {
+    const box = startBox();
+    const qs = Object.entries(rq).filter(([, v]) => v).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+    const [r, people] = await Promise.all([api('/api/followup/my-report?' + qs), privileged() ? api('/api/followup/people') : Promise.resolve([])]);
+    const tbl = (h, rows) => '<div class="table-wrap"><table class="compact"><thead><tr>' + h.map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>' + (rows || '<tr><td colspan="' + h.length + '" class="sub">Nothing in this window.</td></tr>') + '</tbody></table></div>';
+    const kpi = (n, l) => '<div class="kpi"><strong>' + n + '</strong><span>' + l + '</span></div>';
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Follow-up report</h1><p class="sub">' + (privileged() ? 'Everyone, or pick one person.' : 'Your own follow-up work.') + ' Default: today.</p></div></div>' +
+      '<div class="card"><div class="card-body fu-filters"><label class="sub">From <input type="date" data-rq="from" value="' + esc(rq.from || r.from) + '"></label><label class="sub">To <input type="date" data-rq="to" value="' + esc(rq.to || r.to) + '"></label>' +
+      (privileged() ? '<select data-rq="person"><option value="">Everyone</option>' + people.map(p => '<option value="' + p.id + '"' + (String(rq.person) === String(p.id) ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>' : '') + '</div></div>' +
+      '<div class="kpis kpis3">' + kpi(r.notes, 'notes written') + kpi(r.devices, 'devices followed up') + kpi(r.closed, 'closed') + '</div>' +
+      '<div class="fu-grid"><div class="card"><div class="card-head"><h2>By day</h2></div>' + tbl(['Day', 'Notes', 'Devices'], r.byDay.map(x => '<tr><td>' + esc(x.day) + '</td><td>' + x.notes + '</td><td>' + x.devices + '</td></tr>').join('')) + '</div>' +
+      '<div class="card"><div class="card-head"><h2>By category</h2></div>' + tbl(['Category', 'Notes', 'Devices'], r.byCategory.map(x => '<tr><td>' + chip(x.category) + '</td><td>' + x.notes + '</td><td>' + x.devices + '</td></tr>').join('')) + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>Call outcomes</h2></div>' + tbl(['Outcome', 'Notes'], r.byOutcome.map(x => '<tr><td>' + esc(x.code === 'none' ? 'No call recorded' : x.code) + '</td><td>' + x.count + '</td></tr>').join('')) + '</div>' +
+      (privileged() ? '<div class="card"><div class="card-head"><h2>By person</h2></div>' + tbl(['Person', 'Notes', 'Devices'], r.people.map(x => '<tr><td>' + esc(x.name) + '</td><td>' + x.notes + '</td><td>' + x.devices + '</td></tr>').join('')) + '</div>' : '');
+  }
+  document.addEventListener('change', e => { const t = e.target; if (t.dataset && t.dataset.rq !== undefined) { rq[t.dataset.rq] = t.value; renderFuReport(); } });
+  window.renderFuReport = renderFuReport;
+
+  // ---------- Send command (single device block and the bulk page) ----------
+  const SENDNOTE = 'The device must be online on APM Connect, or the command is not sent.';
+  async function commandBlock(imei) {
+    let list; try { list = await api('/api/followup/commands'); } catch (x) { return ''; }
+    return '<div class="card"><div class="card-head"><h2>Send command</h2></div><div class="card-body">' + (list.length
+      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + '</select></label> <button class="button" type="submit">Send</button> <span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-out" class="sub"></p>'
+      : '<p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p>') + '</div></div>';
+  }
+  document.addEventListener('submit', async e => {
+    if (e.target.id !== 'cmd-one') return;
+    e.preventDefault(); const f = e.target, out = $('cmd-one-out'), label = f.cmd.options[f.cmd.selectedIndex].text;
+    if (!confirm('Send "' + label + '" to ' + f.dataset.imei + '?\n\nThe device must be online on APM Connect.')) return;
+    f.querySelector('button').disabled = true; out.textContent = 'Sending…';
+    try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: +f.cmd.value }); out.textContent = (r.sent ? 'Sent. ' : 'APM did not accept it. ') + (r.message || ''); }
+    catch (x) { out.textContent = x.message; } finally { f.querySelector('button').disabled = false; }
+  });
+
+  let cmdBatch = null, cmdTimer = 0;
+  async function renderSendCommand() {
+    const box = startBox(); let list = [];
+    try { list = await api('/api/followup/commands'); } catch (x) { box.innerHTML = '<p>' + esc(x.message) + '</p>'; return; }
+    const mine = await api('/api/followup/mine');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Send command</h1><p class="sub">' + SENDNOTE + ' Devices are sent one at a time.</p></div></div>' + (!list.length ? '<div class="card"><div class="card-body"><p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p></div></div>' :
+      '<div class="card"><div class="card-body"><form id="cmd-bulk" class="grid-form"><label>Command <select name="cmd">' + list.map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + '</select></label>' +
+      '<label class="wide">IMEIs <textarea name="text" rows="5" placeholder="Paste IMEIs, one per line or separated by commas"></textarea></label>' +
+      '<label>Or upload a .txt / .csv <input type="file" name="file" accept=".txt,.csv"></label>' +
+      (mine.length ? '<fieldset class="wide pick"><legend>Or tick devices from My work (' + mine.length + ')</legend><div class="pick-grid">' + mine.map(m => '<label class="check"><input type="checkbox" name="pick" value="' + esc(m.imei) + '"> ' + esc(m.imei) + '</label>').join('') + '</div></fieldset>' : '') +
+      '<button class="button" type="submit">Check the list</button></form></div></div><div id="cmd-preview"></div><div id="cmd-progress"></div>');
+    const f = $('cmd-bulk'); if (!f) return;
+    f.file.addEventListener('change', async () => { const t = await f.file.files[0]?.text(); if (t) f.text.value = (f.text.value ? f.text.value + '\n' : '') + t; });
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const picks = [...f.querySelectorAll('input[name=pick]:checked')].map(x => x.value);
+      const text = (f.text.value + '\n' + picks.join('\n')).trim();
+      if (!text) { toast('Paste, upload or tick some IMEIs first.', true); return; }
+      try {
+        const body = { commandId: +f.cmd.value, text };
+        const p = await api('/api/followup/command/preview', body);
+        const will = p.rows.filter(r => r.willSend).length;
+        $('cmd-preview').innerHTML = '<div class="card"><div class="card-head"><h2>Check: ' + will + ' of ' + p.rows.length + ' will be sent</h2></div><div class="card-body">' + (p.bad.length ? '<p class="sub">Not an IMEI, left out: ' + esc(p.bad.join(', ')) + '</p>' : '') +
+          '<div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Result</th></tr></thead><tbody>' + p.rows.map(r => '<tr><td>' + imeiCell(r.imei) + '</td><td>' + (r.willSend ? '<span class="hpill ok">Will send</span>' : '<span class="hpill warn">' + esc(r.reason) + '</span>') + '</td></tr>').join('') + '</tbody></table></div>' +
+          (will ? '<form id="cmd-go" class="inline-form"><label>Type <b>SEND ' + will + '</b> to start <input name="confirm" autocomplete="off" required></label> <button class="button" type="submit">Start</button></form>' : '') + '</div></div>';
+        const go = $('cmd-go');
+        if (go) go.addEventListener('submit', async ev => {
+          ev.preventDefault();
+          if (go.confirm.value.trim() !== 'SEND ' + will) { toast('Type exactly SEND ' + will + '.', true); return; }
+          try { cmdBatch = await api('/api/followup/command/batch', { ...body, confirmCount: will }); go.querySelector('button').disabled = true; trackBatch(); } catch (x) { toast(x.message, true); }
+        });
+      } catch (x) { toast(x.message, true); }
+    });
+  }
+  function drawBatch() {
+    const b = cmdBatch, box = $('cmd-progress'); if (!b || !box) return;
+    box.innerHTML = '<div class="card"><div class="card-head"><h2>Progress: ' + esc(b.state) + ' · ' + b.sent + ' sent · ' + b.skipped + ' not sent</h2>' + (b.state === 'running' ? '<button class="button danger" data-cmd-stop="' + b.id + '">Stop</button>' : '') + '</div><div class="card-body"><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>State</th><th>Message</th></tr></thead><tbody>' +
+      b.rows.map(r => '<tr><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.state) + '</td><td>' + esc(r.message || '') + '</td></tr>').join('') + '</tbody></table></div></div></div>';
+  }
+  function trackBatch() {
+    clearInterval(cmdTimer); drawBatch();
+    cmdTimer = setInterval(async () => {
+      if (!$('cmd-progress')) { clearInterval(cmdTimer); return; }
+      try { cmdBatch = await api('/api/followup/command/batch/' + cmdBatch.id); drawBatch(); if (cmdBatch.state !== 'running') clearInterval(cmdTimer); } catch { clearInterval(cmdTimer); }
+    }, 2000);
+  }
+  document.addEventListener('click', async e => {
+    const s = e.target.closest('[data-cmd-stop]'); if (!s) return;
+    try { cmdBatch = await api('/api/followup/command/batch/' + s.dataset.cmdStop + '/stop', {}); drawBatch(); } catch (x) { toast(x.message, true); }
+  });
+  window.renderSendCommand = renderSendCommand;
+  window.renderTeam = renderTeam;
+  window.renderMyWork = renderMyWork;
+  window.renderFollowup = () => renderFollowup();
+})();

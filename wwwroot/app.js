@@ -47,7 +47,8 @@ async function api(path, body, method) {
   if (method !== 'GET') headers['X-APM-Request'] = 'local';
   const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw Error(data.error || 'The local request failed.');
+  if ((r.status === 401 || r.status === 428) && window.ME) { location.reload(); throw Error(data.error || 'Please sign in again.'); } // session ended or a password change is due
+  if (!r.ok) throw Error(data.error || (data.title ? 'The request was not accepted: ' + data.title : 'The local request failed.'));
   return data;
 }
 function arrayBufferToBase64(buffer) { let b = ''; const u = new Uint8Array(buffer); for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b); }
@@ -59,7 +60,7 @@ const openEv = new Set();
 // ---------- Shared pieces ----------
 const chip = (label, bad, title) => '<span class="chip' + (bad ? ' bad' : '') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + (bad ? '⚠ ' : '') + esc(label) + '</span>';
 // Health chips from the latest APM packet: power, CSQ, GPS, battery; problems in red.
-// lastData: when the packet ($PVT, the only one with power/CSQ/GPS) is 15+ min older, say how old it is.
+// The values come with every APM check. lastData: when they are 15+ min older than the last data, say how old they are.
 function healthChips(i, withSub = true, lastData) {
   if (!i) return '<span class="sub">No APM packet yet</span>';
   const s = status?.settings || {}, weak = s.gsmWeakBelow ?? 10, low = s.batteryLowVolts ?? 3.6;
@@ -70,7 +71,7 @@ function healthChips(i, withSub = true, lastData) {
     i.batteryVolts == null ? '' : chip(i.batteryVolts < low ? 'Battery low ' + i.batteryVolts + ' V' : 'Battery ' + i.batteryVolts + ' V', i.batteryVolts < low),
   ].join('');
   const old = lastData && new Date(lastData) - new Date(i.at) > 15 * 60000;
-  const asOf = !withSub && old ? '<small class="sub" title="Power, CSQ and GPS come only in $PVT packets; this is the newest one.">as of ' + esc(date(i.at)) + '</small>' : '';
+  const asOf = !withSub && old ? '<small class="sub" title="The newest power, CSQ and GPS values APM has for this device.">as of ' + esc(date(i.at)) + '</small>' : '';
   const sub = [i.sim, i.firmware && 'FW ' + i.firmware, 'packet ' + date(i.at)].filter(Boolean).join(' · ');
   return '<span class="chips">' + chips + '</span>' + asOf + (withSub ? '<small class="sub">' + esc(sub) + '</small>' : '');
 }
@@ -93,7 +94,7 @@ function renderHealth(error) {
   if (navSettings && s.remote) navSettings.innerHTML = '<span>⚕</span> Health log';
   box.innerHTML =
     hp(run ? 'ok' : 'bad', run ? '● Monitoring' : '■ Stopped', run ? 'Running since ' + fullDate(s.runningSince) : 'Devices are not being checked') +
-    (s.remote ? hp('warn', '👁 View only', 'Remote view: monitoring is controlled on the monitoring PC') :
+    (s.remote ? hp('warn', '👁 View only', 'View only: monitoring is controlled by an admin') :
     '<button class="hbtn ' + (run ? 'stop' : 'start') + '" data-action="toggle">' + (run ? 'Stop' : '▶ Start monitoring') + '</button>') +
     hp(chrome, 'Chrome ' + w.alive + '/' + w.configured) +
     hp(s.tnSession.ok ? 'ok' : 'bad', 'TN login ' + (s.tnSession.ok ? '✓' : '✗'), s.tnSession.error || '') +
@@ -117,7 +118,7 @@ const CAUSE = {
 const CAUSE_ORDER = Object.keys(CAUSE);
 const PAGE = 15;
 let monTab = 'attention', attCause = 'all', attPage = 1, evPage = 1, catChanges = [];
-const CATS = [['A1', 'APM live, TN not live'], ['A2', 'Intermittent flapping'], ['B1', 'Main power disconnected'], ['B2', 'Internal battery not charging'],
+const CATS = [['A1', 'APM live, TN not live'], ['A2', 'Intermittent flapping'], ['A3', 'Live on TN, APM not live'], ['B1', 'Main power disconnected'], ['B2', 'Internal battery not charging'],
   ['B3', 'Weak signal / low GPS'], ['B4', 'No data / logs on APM'], ['B5', 'Sudden unexplained stoppage'], ['B6', 'Long-term offline']];
 const catTitle = c => (CATS.find(x => x[0] === c) || [c, c])[1];
 // One chip per current category; hover shows title, since and evidence.
@@ -229,13 +230,17 @@ function renderEvents() {
 }
 
 function renderMonitor() {
-  if (!status) { $('content').innerHTML = '<p>Loading…</p>'; return; }
+  if (!status) { $('content').innerHTML = '<div class="loading"><span class="spin"></span>Loading…</div>'; return; }
   const s = status, c = s.counts, ap = s.settings;
   const alerts = (s.alerts || []).filter(a => ['critical', 'high', 'info'].includes(a.severity)).map(a => {
     const login = a.category === 'tn-session' || a.category === 'apm-session';
     return '<div class="mbanner sev-' + esc(a.severity) + '" role="alert"><span>' + (a.severity === 'info' ? 'ℹ ' : '⚠ ') + esc(a.message) + '</span>' +
       (login ? '<button class="button small" data-action="login">Open Chrome login</button>' : '') + '</div>';
   }).join('');
+  // The category check runs about once a minute while monitoring runs; say so when it is behind or hit a problem (old categories would otherwise look right).
+  const cc = s.categoryCheck, ccAge = cc && cc.lastPassAt ? (Date.now() - new Date(cc.lastPassAt).getTime()) / 60000 : null;
+  const ccBanner = s.running && ccAge !== null && ccAge > 5 ? '<div class="mbanner sev-high" role="alert"><span>⚠ Categories were last updated ' + Math.round(ccAge) + ' minutes ago. They may be out of date.</span></div>'
+    : cc && cc.error ? '<div class="mbanner sev-info" role="alert"><span>ℹ Category check: ' + esc(cc.error) + '. Categories are still being updated.</span></div>' : '';
   // One server's row (15 Dec): inactive, active, unknown, went offline / came online today, counting that server only.
   const serverRow = (name, r, total, unknownNote) => {
     const id = name.toLowerCase(), srv = name === 'TN' ? 'Tn' : 'Apm';
@@ -255,6 +260,7 @@ function renderMonitor() {
     (s.tnPass ? ' · TN pass ' + s.tnPass.current + ': ' + s.tnPass.checked + ' / ' + s.tnPass.total + ' checked' +
       (s.tnPass.minutesLeft ? ' (~' + (s.tnPass.minutesLeft >= 60 ? Math.floor(s.tnPass.minutesLeft / 60) + ' h ' : '') + s.tnPass.minutesLeft % 60 + ' min left)' : '') +
       ' · full passes done: <b>' + s.tnPass.done + '</b>' : '') + ' · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</span></div>' + alerts +
+    ccBanner +
     '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only · % of all devices</span></div>' +
     serverRow('TN', s.tn, c.devices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
     serverRow('APM', s.apm, c.devices, 'no APM data yet') +
@@ -298,24 +304,55 @@ function loginAlert() {
 }
 // Re-rendering must not fight the user: skip while a control on the page has focus or text is selected.
 const busy = () => document.activeElement?.matches?.('#content select, #content input, #content textarea') || String(getSelection?.() || '').length > 0;
+// Support gets three numbers and nothing else: no device lists, no status, no events (they are refused for Support anyway).
+function renderPulse(p) {
+  const box = $('healthbar'); if (!box) return;
+  document.body.classList.add('remote');
+  box.innerHTML = hp(p.monitoring ? 'ok' : 'bad', p.monitoring ? '● Monitoring' : '■ Stopped') + hp('ok', 'My open: ' + p.myOpen) +
+    (p.alerts ? hp('warn', '🔔 ' + p.alerts + ' new') : '') + '<span class="hnote">Times in IST</span>';
+}
+let polling = false, pollTick = 0, lastSig = '';
 async function poll(first) {
+  // One poll at a time and none while the tab is hidden: a slow link (the relay) used to pile requests up and make every click wait.
+  if (polling || (document.hidden && !first)) return;
+  polling = true;
+  try { await pollOnce(first); } finally { polling = false; }
+}
+async function pollOnce(first) {
+  const heavy = first || pollTick++ % 6 === 0; // events, attention and categories change slowly: every 30 s, the small status every 5 s
+  const support = window.ME && window.ME.role === 'Support';
   try {
     status = await api('/api/status');
-    loginAlert();
-    const [evs, att, cats] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention), api('/api/categories')]);
-    attention = att; catChanges = cats;
-    addEvents(evs, initialLoaded); initialLoaded = true;
+    if (window.ME && window.ME.role !== 'Admin') status.remote = true; // view only for everyone but the admin; the server refuses the rest anyway
+    if (!support) loginAlert();
+    if (heavy) {
+      const [evs, att, cats] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention), api('/api/categories')]);
+      attention = att; catChanges = cats;
+      addEvents(evs, initialLoaded); initialLoaded = true;
+    }
     renderHealth();
-    if (view === 'monitor' && !busy()) renderMonitor();
-  } catch (x) { renderHealth(true); }
+    if (support) { try { const p = await api('/api/followup/pulse'); $('healthbar').insertAdjacentHTML('beforeend', hp('ok', 'My open: ' + p.myOpen) + (p.alerts ? hp('warn', '🔔 ' + p.alerts + ' new') : '')); } catch { /* the monitor header is enough */ } }
+    const sig = JSON.stringify([view, status, events.length, newest, attention && attention.length, catChanges && catChanges.length]);
+    if (view === 'monitor' && !busy()) { if (sig !== lastSig) { lastSig = sig; renderMonitor(); } }
+    else if (view === 'devices') { if (heavy || sig !== lastSig) { lastSig = sig; loadDevices(true); } } // rows, chips and filter results follow the data; only the table body is replaced
+  } catch (x) { if (support) { try { renderPulse(await api('/api/followup/pulse')); return; } catch { /* fall through */ } } renderHealth(true); }
 }
 setInterval(poll, 5000);
 window.addEventListener('focus', () => poll());
 
 // ---------- Devices ----------
+// Says so when the saved categories may be out of date (monitoring stopped, or the check is behind), with Admin's button to judge every device now.
+function catStale() {
+  const cc = status && status.categoryCheck; if (!cc) return '';
+  const age = cc.lastPassAt ? (Date.now() - new Date(cc.lastPassAt).getTime()) / 60000 : null;
+  const why = !status.running ? 'Monitoring is stopped, so categories show the last check' + (age !== null ? ' (' + Math.round(age) + ' min ago)' : '') + '.'
+    : age === null ? 'Categories have not been checked yet.' : age > 3 ? 'Categories were last updated ' + Math.round(age) + ' minutes ago and may be out of date.' : '';
+  if (!why) return '';
+  return '<div class="mbanner sev-high" role="alert"><span>⚠ ' + esc(why) + '</span>' + (window.ME && window.ME.role === 'Admin' ? '<button class="button small" data-action="cat-recalc">Recalculate now</button>' : '') + '</div>';
+}
 function renderDevices() {
-  $('content').innerHTML =
-    '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div><button class="button" data-action="import">Upload IMEIs</button></div>' +
+  $('content').innerHTML = catStale() +
+    '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div>' + (status?.tnList?.on ? '' : '<button class="button" data-action="import">Upload IMEIs</button>') + '</div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="tn-unknown">TN unknown</option><option value="apm-unknown">APM unknown</option>' +
     '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
@@ -327,15 +364,18 @@ function renderDevices() {
 const srvCell = (s, notOnTn) => notOnTn
   ? badge('Not on TN', 'review') + ' <span class="sub il">not in TN vehicle list · checked ' + esc(date(notOnTn)) + '</span>'
   : stBadge(s.confirmed) + (s.suspected ? ' ' + badge('confirming', 'review') : '') + ' <span class="sub il">' + esc(date(s.lastDataAt)) + '</span>';
-async function loadDevices() {
+async function loadDevices(quiet) {
   try {
     const d = await api('/api/devices?filter=' + encodeURIComponent(devFilter) + '&q=' + encodeURIComponent(devQ) + '&page=' + devPage);
-    $('dev-body').innerHTML = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td class="nowrap"><span class="imei">' + esc(r.imei) + '</span>' + (r.vehicle ? ' <span class="sub il">' + esc(r.vehicle) + '</span>' : '') + '</td>' +
+    const html = d.rows.map(r => '<tr class="row-click" tabindex="0" data-action="details" data-imei="' + esc(r.imei) + '"><td class="nowrap"><span class="imei">' + esc(r.imei) + '</span>' + (r.vehicle ? ' <span class="sub il">' + esc(r.vehicle) + '</span>' : '') + '</td>' +
       '<td>' + srvCell(r.tn, r.notOnTn) + '</td><td>' + srvCell(r.apm) + '</td><td>' + (catChips(r.cats) || '<span class="sub">—</span>') + '</td><td>' + healthChips(r.info) + '</td><td>' + (r.eventsToday ? '<b>' + r.eventsToday + '</b>' : '<span class="sub">0</span>') + '</td></tr>').join('') ||
-      '<tr><td colspan="6"><div class="empty"><p>No devices match.</p></div></td></tr>';
+      '<tr><td colspan="6"><div class="empty"><p>' + (!devFilter && !devQ && status?.tnList?.on
+        ? 'Waiting for TN\'s device list. ' + esc(tnListNote(status.tnList) || 'Not read yet.') + ' The first read takes about 45 minutes; devices appear when it finishes. Press Start, log in to a worker Chrome, then use Settings → Monitoring → Read TN list now.'
+        : 'No devices match.') + '</p></div></td></tr>';
+    const body = $('dev-body'); if (body.dataset.h !== html) { body.innerHTML = html; body.dataset.h = html; } // an unchanged page is not redrawn
     devTotal = d.total; const pages = Math.max(1, Math.ceil(d.total / 25));
     $('dev-count').textContent = d.total + ' device(s)'; $('dev-pages').textContent = 'Page ' + d.page + ' of ' + pages;
-  } catch (x) { toast(x.message, true); }
+  } catch (x) { if (!quiet) toast(x.message, true); }
 }
 
 function importDialog() {
@@ -361,6 +401,7 @@ function srvBlock(name, s) {
     '<dt>' + esc(s.confirmed) + ' since</dt><dd>' + esc(date(s.since)) + '</dd><dt>Last checked</dt><dd>' + esc(date(s.lastCheckedAt)) + '</dd></dl></div>';
 }
 async function openDetail(imei, focusId) {
+  if (window.ME && window.ME.role === 'Support') { toast('Device details are for leads. Take the device from My work to see its data.'); return; }
   try {
     const d = await api('/api/devices/' + encodeURIComponent(imei));
     const evs = d.events.map(e => {
@@ -379,6 +420,7 @@ async function openDetail(imei, focusId) {
       (d.notOnTn ? '<p class="notice-amber">⚠ <b>Not on TN:</b> TN\'s vehicle list has no such IMEI (checked ' + esc(date(d.notOnTn)) + '). Check the IMEI or get it registered on TN.</p>' : '') +
       '<div class="sblocks">' + srvBlock('TN', d.state.tn) + srvBlock('APM', d.state.apm) + '</div>' +
       '<h3 class="details-title">Latest APM packet</h3><div class="dlg-health">' + healthChips(d.info) + '</div>' +
+      (status?.remote ? '' : '<h3 class="details-title">Full details from APM</h3><div id="apm-full" data-imei="' + esc(d.device.imei) + '"><p class="sub">Loading…</p></div>') +
       '<h3 class="details-title">Categories</h3>' + ((d.cats || []).length ? '<div class="catnow">' + d.cats.map(p => '<p>' + catChips([p]) + ' <b>' + esc(catTitle(p.code)) + '</b> ' + (p.pending ? 'confirming, within a minute' : 'since ' + esc(fullDate(p.since))) + '<br><span class="sub il">' + esc(p.evidence) + '</span></p>').join('') + '</div>' : '<p class="sub">No category matches right now.</p>') +
       ((d.catHistory || []).length ? '<div class="table-wrap"><table class="compact"><thead><tr><th>Time</th><th>Category</th><th>Change</th><th>Evidence</th></tr></thead><tbody>' +
         d.catHistory.map(c => '<tr><td class="nowrap">' + esc(fullDate(c.at)) + '</td><td>' + catChips([c]) + ' ' + esc(catTitle(c.code)) + '</td><td>' + (c.change === 'Started' ? 'Started' : 'Cleared (lasted ' + esc(dur(durBetween(c.since, c.at))) + ')') + '</td><td>' + esc(c.evidence) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
@@ -387,8 +429,56 @@ async function openDetail(imei, focusId) {
       '<div class="dlg-danger"><span class="sub">Stop watching this device. Its saved events stay in reports.</span><button class="button danger" data-action="remove" data-imei="' + esc(d.device.imei) + '">Remove device</button></div>';
     $('dialog-toast').hidden = true; if (!$('detail').open) $('detail').showModal();
     $('detail').scrollTop = 0;
+    loadApmFull(d.device.imei).catch(x => { if ($('apm-full')) $('apm-full').innerHTML = '<p class="sub">' + esc(x.message) + '</p>'; });
     const open = $('detail-content').querySelector('details[open]'); if (open) { loadEvidence(open); open.scrollIntoView({ block: 'start' }); }
   } catch (x) { toast(x.message, true); }
+}
+// ---------- Full APM details (this PC only: the remote view has no such route) ----------
+const apmTime = x => typeof x === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+$/.test(x) ? x + 'Z' : x; // APM's times without an offset are UTC
+const isApmTime = x => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(x);
+const isEmpty = v => v == null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'string' && v.startsWith('0001-01-01'));
+function apmValue(v) {
+  if (isEmpty(v)) return '—';
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  return isApmTime(v) ? fullDate(apmTime(v)) : String(v);
+}
+// Every value of the answer as ["item2.runningHours", value], so a field APM adds later shows up by itself.
+function flatten(o, path = '', out = []) {
+  if (o !== null && typeof o === 'object' && Object.keys(o).length) for (const [k, v] of Object.entries(o)) flatten(v, path ? path + '.' + k : k, out);
+  else out.push([path, o]);
+  return out;
+}
+const facts = (title, rows, sub) => '<div class="sblock"><div class="sblock-head"><b>' + esc(title) + '</b>' + (sub ? '<span class="sub">' + esc(sub) + '</span>' : '') + '</div><dl>' +
+  rows.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(apmValue(v)) + '</dd>').join('') + '</dl></div>';
+const smallTable = (head, rows) => '<div class="table-wrap"><table class="compact"><thead><tr>' + head.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+  rows.map(r => '<tr>' + r.map(v => '<td>' + esc(apmValue(v)) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+function apmFullHtml(f, imei) {
+  const button = '<button class="button secondary" data-action="apm-refresh" data-imei="' + esc(imei) + '">Refresh from APM</button>';
+  if (!f.device) return '<div class="apm-bar"><span class="sub">Not read yet. They are read on the first APM check after monitoring starts.</span>' + button + '</div>';
+  const a = f.device, d = a.device || {}, i1 = a.item1 || {}, i2 = a.item2 || {}, info = a.deviceInfo || {}, l = f.live || {};
+  const volts = v => v == null ? null : v + ' V';
+  const history = [...(d.firmwareHistory || []).map(h => ['Firmware', h.firmwareVersion, h.previousVersion, h.firstSeenAt, h.lastSeenAt, h.source]),
+    ...(d.mcuHistory || []).map(h => ['MCU', h.mcuVersion, h.previousVersion, h.firstSeenAt, h.lastSeenAt, h.source])];
+  const all = flatten(a), blank = all.filter(x => isEmpty(x[1])).length;
+  return '<div class="apm-bar"><span class="sub">Read ' + esc(fullDate(f.at)) + '. Live values update on every check; the rest once a day.</span>' + button + '</div>' +
+    '<div class="sblocks">' +
+    facts('Live now', [['Vehicle status', l.vehicleStatus], ['Speed', l.speed == null ? null : l.speed + ' km/h'], ['Ignition', l.ignition == null ? null : l.ignition ? 'On' : 'Off'], ['Main power', volts(l.mainVolts)],
+      ['Internal battery', volts(l.batteryVolts)], ['Signal (CSQ)', l.csq], ['GPS fixed', l.gpsFix]], l.at ? 'APM status · ' + date(l.at) : '') +
+    facts('Vehicle', [['Plate', d.plateNo], ['Chassis', d.chassis], ['Device serial', d.serial], ['Make and model', [i2.deviceMake, i2.deviceModel].filter(Boolean).join(' ')], ['RTO', d.rtoName], ['Purchased', d.dateofUserPurchase], ['Added to APM', d.entryDate]]) +
+    facts('Dealer and owner', [['Distributor', d.distributorName], ['Sub-distributor', d.subDistributorName], ['Dealer', d.dealerName], ['Owner', d.endUserName], ['Owner mobile', info.endUserMobile || d.phoneNumber]], 'This PC only') +
+    facts('Day totals', [['Running', i2.runningHours], ['Idle', i2.idleHours], ['Stopped', i2.stopHours], ['No data', i2.noDataHours], ['Started', i2.workStartAt], ['Last stop', i2.lastStopAt], ['Last stop at', i2.lastStopLocation],
+      ['Position', i1.latitude == null ? null : i1.latitude + ', ' + i1.longitude], ['Odometer', i1.odometer], ['Overspeed', i2.overSpeedCount]], 'when read') +
+    '</div>' +
+    ((info.sims || []).length ? '<h4 class="apm-h">SIMs</h4>' + smallTable(['Slot', 'Operator', 'Number', 'ICCID'], info.sims.map(s => [s.slot, s.vendor, s.number, s.iccid])) : '') +
+    '<h4 class="apm-h">Firmware ' + esc(apmValue(d.firmwareVersion)) + ' · MCU ' + esc(apmValue(d.mcuVersion)) + '</h4>' +
+    (history.length ? smallTable(['Part', 'Version', 'Before', 'First seen', 'Last seen', 'Source'], history) : '<p class="sub">No version history.</p>') +
+    '<details class="apm-all"><summary>All fields (' + all.length + ')</summary><label class="check"><input type="checkbox" id="apm-empty"> Show ' + blank + ' empty fields</label>' +
+    '<div class="table-wrap"><table class="compact"><tbody>' + all.map(([k, v]) => '<tr' + (isEmpty(v) ? ' class="apm-blank"' : '') + '><td class="mono">' + esc(k) + '</td><td>' + esc(apmValue(v)) + '</td></tr>').join('') + '</tbody></table></div></details>';
+}
+async function loadApmFull(imei, refresh) {
+  const box = $('apm-full'); if (!box) return;
+  const f = await api('/api/devices/' + encodeURIComponent(imei) + '/apm' + (refresh ? '/refresh' : ''), refresh ? {} : undefined);
+  if (box.isConnected && box.dataset.imei === imei) box.innerHTML = apmFullHtml(f, imei); // another device may have been opened meanwhile
 }
 const yn = v => v == null ? '—' : v ? 'Yes' : 'No';
 async function loadEvidence(el) {
@@ -440,12 +530,12 @@ function setRange(from, to) { if (!from || !to || to < from) return; rFrom = fro
 // ---------- Settings ----------
 const mask = u => u ? '•'.repeat(Math.max(3, u.length - 3)) + u.slice(-3) : '';
 async function renderSettings() {
-  $('content').innerHTML = '<p>Loading…</p>';
+  $('content').innerHTML = '<div class="loading"><span class="spin"></span>Loading…</div>';
   if (status?.remote) sTab = 'health'; // remote viewers only get the health log
   try {
     const remote = !!status?.remote;
-    const [s, cr, st, iss, rv] = await Promise.all([remote ? {} : api('/api/settings'), remote ? {} : api('/api/credentials'), remote ? { bytes: 0 } : api('/api/storage'),
-      sTab === 'health' ? api('/api/issues?limit=40') : [], sTab === 'remote' ? api('/api/relay') : {}]);
+    const [s, cr, st, iss, rv, cmds] = await Promise.all([remote ? {} : api('/api/settings'), remote ? {} : api('/api/credentials'), remote ? { bytes: 0 } : api('/api/storage'),
+      sTab === 'health' ? api('/api/issues?limit=40') : [], sTab === 'remote' ? api('/api/relay') : {}, sTab === 'commands' ? api('/api/followup/commands/all') : []]);
     settingsCache = s; credsCache = cr;
     const num = (id, label, v, min, max, help) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="number" step="any" min="' + min + '" max="' + max + '" value="' + v + '">' + (help ? '<small class="sub">' + help + '</small>' : '') + '</div>';
     const cred = (id, name) => '<div class="cred-row"><strong>' + name + '</strong><input id="u-' + id + '" autocomplete="off" placeholder="' + esc(cr[id] ? 'Saved: ' + mask(cr[id]) + ' (type to change)' : 'Username') + '" aria-label="' + name + ' username">' +
@@ -458,10 +548,11 @@ async function renderSettings() {
         num('s-apmi', 'APM check every (minutes)', s.apmIntervalSeconds / 60, 1, 60) + num('s-tnr', 'TN re-check at least every (minutes)', s.tnMinRecheckSeconds / 60, 1, 60) +
         num('s-conf', 'Confirm delay (minutes)', s.confirmDelaySeconds / 60, 0.5, 10, 'Second TN check before an inactive alert') + num('s-gsm', 'Weak signal below (CSQ)', s.gsmWeakBelow, 1, 31) + num('s-bat', 'Battery low below (V)', s.batteryLowVolts, 2, 5) +
         num('s-cat-days', 'B6 long-term offline after (days)', s.catOfflineDays ?? 10, 1, 90) + num('s-cat-bat', 'B2 battery not charging after (hours)', s.catBatteryHours ?? 6, 1, 72) +
-        num('s-cat-flap', 'A2 flapping: offline events in 24 h', s.catFlapCount ?? 2, 2, 20) + num('s-cat-csq', 'B3 weak signal: CSQ below', s.catCsqBelow ?? 12, 1, 31) +
+        num('s-cat-flap', 'A2 flapping: offline events in 48 h', s.catFlapCount ?? 3, 2, 20) + num('s-cat-csq', 'B3 weak signal: CSQ below', s.catCsqBelow ?? 12, 1, 31) +
         num('s-cat-sats', 'B3 low GPS: satellites below', s.catSatsBelow ?? 7, 1, 40) + num('s-cat-main', 'B1 main power below (V)', s.catMainVoltsBelow ?? 10, 1, 40) +
         num('s-workers', 'Chrome workers (1–15)', s.workerCount ?? 10, 1, 15, 'Each worker needs its own TN login (CAPTCHA). 10–12 is a safe range. Applies right away.') +
-        '</div><div class="actions"><label class="check"><input id="s-auto" type="checkbox"' + (s.autoStart ? ' checked' : '') + '> Start automatically when Windows signs in</label><label class="check"><input id="s-sound" type="checkbox"' + (s.sound ? ' checked' : '') + '> Sound on TN inactive</label><button class="button" data-action="save-settings">Save settings</button></div></div></div>',
+        '</div><div class="actions"><label class="check"><input id="s-tnlist" type="checkbox"' + (s.useTnList ? ' checked' : '') + '> Use TN\'s device list (no Excel upload)</label><button class="button secondary" data-action="tn-list-read">Read TN list now</button><span id="tn-list-note" class="sub">' + esc(tnListNote(status?.tnList)) + '</span></div>' +
+        '<div class="actions"><label class="check"><input id="s-auto" type="checkbox"' + (s.autoStart ? ' checked' : '') + '> Start automatically when Windows signs in</label><label class="check"><input id="s-sound" type="checkbox"' + (s.sound ? ' checked' : '') + '> Sound on TN inactive</label><button class="button" data-action="save-settings">Save settings</button></div></div></div>',
       storage: '<div class="card"><div class="card-head"><h2>Storage</h2></div><div class="card-body"><p>Used: <b>' + (st.bytes / 1048576).toFixed(1) + ' MB</b> · oldest day kept: ' + esc(st.oldestDay ? prettyDay(st.oldestDay) : 'none') + '</p>' +
         '<p class="sub">Deleting removes saved readings, event logs and evidence files older than the number of days below. Those events will no longer appear in reports or ZIP exports. The device list and logins are kept. This cannot be undone.</p>' +
         '<div class="actions"><label for="s-days">Delete data older than</label><input id="s-days" type="number" min="7" value="90"> days <button class="button danger" data-action="cleanup">Delete old data</button></div></div></div>' +
@@ -476,32 +567,54 @@ async function renderSettings() {
           (i.repeats ? ' <span class="sub">(+' + i.repeats + ' more)</span>' : '') + (i.detail ? '<details><summary class="sub">details</summary><pre class="detail">' + esc(i.detail) + '</pre></details>' : '') + '</td></tr>').join('') + '</tbody></table>'
           : '<p>No problems recorded today or yesterday.</p>') + '</div></div>',
       remote: '<div class="card"><div class="card-head"><h2>Remote viewer</h2><span class="hpill ' + (rv.state === 'Connected' ? 'ok' : rv.state === 'Off' ? 'idle' : 'bad') + '">' + esc(rv.state || '') + '</span></div><div class="card-body">' +
-        '<p class="sub">Shows these pages read-only at the relay server (no login there). Viewers can see the monitor, devices and events and download reports and the health log; they cannot change anything. The key must match APM_IA_RELAY_KEY on the server.</p>' +
+        (rv.problem && rv.state !== 'Connected' ? '<p class="hpill bad wide">' + esc(rv.problem) + '</p>' : '') +
+        '<p class="sub">Shows these pages at the relay server. Viewers sign in with their own account (Support, Team lead or Admin) and see only what that role allows. The key must match APM_IA_RELAY_KEY on the server.</p>' +
         '<div class="set-grid"><div class="field"><label for="rv-addr">Relay address</label><input id="rv-addr" value="' + esc(rv.address || '') + '"></div>' +
-        '<div class="field"><label for="rv-key">Relay key</label><input id="rv-key" type="password" autocomplete="new-password" placeholder="' + (rv.keySet ? 'Saved (type to change)' : 'At least 16 characters') + '"></div></div>' +
+        '<div class="field"><label for="rv-key">Relay key</label><input id="rv-key" type="password" autocomplete="new-password" placeholder="' + (rv.keySet ? 'Saved (type to change)' : 'At least 16 characters') + '"></div>' +
+        '<div class="field wide"><label for="rv-pin">Relay certificate fingerprint (SHA-256)</label><input id="rv-pin" class="mono" value="' + esc((rv.certSha256 || '').replace(/(..)(?!$)/g, '$1:')) + '" placeholder="Only for a relay with its own certificate: copy it from the relay\'s start-up line"></div></div>' +
+        '<p class="sub">With a fingerprint saved, this PC trusts the relay only if its certificate matches it exactly. Leave it empty for a relay with a normal certificate.</p>' +
+        '<label class="check"><input id="rv-login" type="checkbox"' + (rv.remoteLogin ? ' checked' : '') + '> Allow sign-in through the relay <span class="sub">(only with a wss:// address; passwords never travel over plain ws://)</span></label>' +
         '<div class="actions"><button class="button" data-action="save-relay">Save and connect</button>' + (rv.keySet ? '<button class="button secondary" data-action="relay-off">Turn off</button>' : '') + '</div></div></div>',
+      commands: '<div class="card"><div class="card-head"><h2>Commands people may send</h2></div><div class="card-body"><p class="sub">Sent through APM Connect to a device that is online there. A command is one word: no spaces. Support sees only the label. Commands start switched off.</p>' +
+        '<div class="table-wrap"><table class="compact"><thead><tr><th>Label</th><th>Command</th><th>Who</th><th>Firmware</th><th>On</th><th></th></tr></thead><tbody>' +
+        cmds.map(c => '<tr><td>' + esc(c.label) + '</td><td><code>' + esc(c.text) + '</code></td><td>' + ['Support', 'Lead', 'Admin'][c.who] + '</td><td>' + (c.takesFile ? 'yes' : '') + '</td><td><input type="checkbox" data-cmd-on="' + c.id + '"' + (c.active ? ' checked' : '') + ' aria-label="Switch ' + esc(c.label) + '"></td>' +
+          '<td><button class="button secondary" data-cmd-edit="' + c.id + '" data-label="' + esc(c.label) + '" data-text="' + esc(c.text) + '" data-who="' + c.who + '" data-file="' + (c.takesFile ? 1 : 0) + '" data-active="' + (c.active ? 1 : 0) + '">Edit</button> <button class="button danger" data-cmd-del="' + c.id + '" data-label="' + esc(c.label) + '">Delete</button></td></tr>').join('') + '</tbody></table></div>' +
+        '<form id="cmd-form" class="grid-form"><input type="hidden" name="id" value="0"><label>Label <input name="label" maxlength="60" required></label><label>Command <input name="text" maxlength="160" required autocomplete="off" spellcheck="false"></label>' +
+        '<label>Who may send <select name="who"><option value="0">Support, Lead, Admin</option><option value="1">Lead, Admin</option><option value="2">Admin only</option></select></label>' +
+        '<label class="check"><input name="takesFile" type="checkbox"> Firmware command (put {file} where the file name goes)</label><label class="check"><input name="active" type="checkbox"> Switched on</label>' +
+        '<button class="button" type="submit">Save command</button> <button class="button secondary" type="reset" id="cmd-reset">New</button></form></div></div>' +
+        '<div class="card"><div class="card-head"><h2>Firmware files (FOTA)</h2></div><div class="card-body"><p class="sub">The file name used in a firmware command depends on the device type: Neoway IMEIs start 8618500, all others are Quicktel. The FTP login is saved here, encrypted, and never shown.</p>' +
+        '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div>' +
+        '<div class="field"><label for="f-host">FTP server address</label><input id="f-host" value="' + esc(s.fotaHost || '') + '"></div><div class="field"><label for="f-port">FTP port</label><input id="f-port" type="number" min="1" max="65535" value="' + (s.fotaPort || 21) + '"></div></div>' +
+        '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>',
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
     };
     $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (remote ? 'HEALTH' : 'SETTINGS') + '</div><h1>' + (remote ? 'Health log' : 'Settings &amp; connection') + '</h1></div><div class="seg">' +
-      (remote ? '' : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
+      (remote ? '' : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('commands', 'Commands') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
   } catch (x) { $('content').innerHTML = '<p>' + esc(x.message) + '</p>'; }
+}
+function tnListNote(t) {
+  if (!t) return '';
+  if (t.reading) return 'Reading TN\'s list now.';
+  if (t.last && !t.last.ok) return t.last.error || '';
+  return t.at ? t.total.toLocaleString() + ' of ' + t.total.toLocaleString() + ' read, ' + new Date(t.at).toLocaleString() + (t.offTn ? ' · ' + t.offTn + ' no longer on TN' : '') : 'Not read yet.';
 }
 async function saveSettings() {
   const v = id => parseFloat($(id).value);
   // POST replaces the whole record: start from the last GET.
   const next = { ...settingsCache, tnCutoffHours: v('s-tnc'), apmCutoffHours: v('s-apmc'), apmIntervalSeconds: Math.round(v('s-apmi') * 60), tnMinRecheckSeconds: Math.round(v('s-tnr') * 60),
-    confirmDelaySeconds: Math.round(v('s-conf') * 60), gsmWeakBelow: Math.round(v('s-gsm')), batteryLowVolts: v('s-bat'), workerCount: Math.round(v('s-workers')), autoStart: $('s-auto').checked, sound: $('s-sound').checked,
+    confirmDelaySeconds: Math.round(v('s-conf') * 60), gsmWeakBelow: Math.round(v('s-gsm')), batteryLowVolts: v('s-bat'), workerCount: Math.round(v('s-workers')), autoStart: $('s-auto').checked, sound: $('s-sound').checked, useTnList: $('s-tnlist').checked,
     catOfflineDays: Math.round(v('s-cat-days')), catBatteryHours: v('s-cat-bat'), catFlapCount: Math.round(v('s-cat-flap')), catCsqBelow: Math.round(v('s-cat-csq')),
     catSatsBelow: Math.round(v('s-cat-sats')), catMainVoltsBelow: v('s-cat-main') };
   settingsCache = await api('/api/settings', next); toast('Settings saved.'); poll();
 }
 
 // ---------- Navigation and actions ----------
-const titles = { monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings' };
+const titles = { sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', sop: 'Checklist' };
 function setView(v) {
-  view = v; $('breadcrumb').textContent = titles[v];
-  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === v));
-  ({ monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings })[v]();
+  view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page');
+  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === (v === 'followup' ? 'mywork' : v)));
+  ({ sendcmd: () => window.renderSendCommand(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), sop: () => window.renderSop() })[v]();
   if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {
@@ -526,7 +639,13 @@ document.addEventListener('click', async e => {
     else if (a === 'sound') { const s = await api('/api/settings'); await api('/api/settings', { ...s, sound: !s.sound }); toast(s.sound ? 'Alert sound off.' : 'Alert sound on.'); await poll(); }
     else if (a === 'login') { const r = await api('/api/portals/login', {}); toast(r.message || 'Chrome login opened. Sign in to both tabs and leave Chrome open.'); }
     else if (a === 'logs' || a === 'details') openDetail(p.imei, p.id);
+    else if (a === 'apm-refresh') { t.disabled = true; try { await loadApmFull(p.imei, true); toast('Details read from APM.'); } finally { t.disabled = false; } }
     else if (a === 'import') importDialog();
+    else if (a === 'tn-list-read') {
+      t.disabled = true; $('tn-list-note').textContent = 'Reading TN\'s list: about 45 minutes on one Chrome. Checking goes on.';
+      try { const r = await api('/api/tn-list/read', {}); $('tn-list-note').textContent = r.ok ? 'Read ' + r.read.toLocaleString() + ' of ' + r.total.toLocaleString() + ': ' + r.added + ' new, ' + r.gone + ' gone, ' + r.back + ' back.' : r.error; }
+      catch (x) { $('tn-list-note').textContent = x.message; } finally { t.disabled = false; poll(); }
+    }
     else if (a === 'submit-import') await submitImport();
     else if (a === 'prev') { if (devPage > 1) { devPage--; loadDevices(); } }
     else if (a === 'next') { if (devPage * 25 < devTotal) { devPage++; loadDevices(); } }
@@ -541,7 +660,9 @@ document.addEventListener('click', async e => {
     else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
-    else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
+    else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
+    else if (a === 'cat-recalc') { t.disabled = true; const r = await api('/api/categories/recalculate', {}); toast('Categories recalculated for ' + r.devices + ' devices.'); await poll(true); renderDevices(); }
+    else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value, remoteLogin: $('rv-login').checked, certSha256: $('rv-pin').value.trim() }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
     else if (a === 'relay-off') { if (!confirm('Turn off the remote viewer? The remote page will show "offline".')) return; await api('/api/relay', { off: true }); toast('Remote viewer turned off.'); renderSettings(); }
     else if (a === 'save-cred') {
       const id = p.p, username = $('u-' + id).value.trim() || credsCache[id] || '';
@@ -571,10 +692,11 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'ev-filter') { evFilter = e.target.value; evPage = 1; e.target.blur(); renderMonitor(); }
+  else if (e.target.id === 'apm-empty') e.target.closest('.apm-all').classList.toggle('show-empty', e.target.checked);
   else if (e.target.id === 'dev-filter') { devFilter = e.target.value; devPage = 1; loadDevices(); }
   else if (e.target.id === 'r-from' || e.target.id === 'r-to') setRange($('r-from').value, $('r-to').value);
 });
 let qTimer;
 document.addEventListener('input', e => { if (e.target.id === 'dev-q') { clearTimeout(qTimer); qTimer = setTimeout(() => { devQ = e.target.value.trim(); devPage = 1; loadDevices(); }, 250); } });
 
-poll(true).then(() => setView('monitor'));
+poll(true).then(() => setView(window.ME && window.ME.role === 'Support' ? 'mywork' : 'monitor'));

@@ -2,17 +2,30 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>APM Inactive Automation</title><link rel="stylesheet" href="/styles.css?v=20261215-rows">
+  <title>APM Inactive Automation</title><link rel="icon" href="/logo.png"><link rel="stylesheet" href="/styles.css?v=20270105-a">
 </head>
 <body>
   <aside class="sidebar">
-    <a class="brand" href="/"><span class="brand-mark">A</span><span>APM<span class="brand-sub">INACTIVE AUTOMATION</span></span></a>
+    <a class="brand" href="/"><span class="brand-mark"><img src="/logo.png" alt=""></span><span>APM<span class="brand-sub">INACTIVE AUTOMATION</span></span></a>
     <div class="nav-label">MONITORING</div>
     <nav aria-label="Main navigation">
       <button class="nav-item active" data-view="monitor"><span>◉</span> Live monitor</button>
-      <button class="nav-item" data-view="devices"><span>▤</span> Devices</button>
-      <button class="nav-item" data-view="reports"><span>≡</span> Reports</button>
-      <button class="nav-item" data-view="settings"><span>⚙</span> Settings</button>
+      <button class="nav-item lead-only" data-view="devices"><span>▤</span> Devices</button>
+      <button class="nav-item lead-only" data-view="reports"><span>≡</span> Reports</button>
+      <button class="nav-item lead-only" data-view="settings"><span>⚙</span> Settings</button>
+    </nav>
+    <div class="nav-label">FOLLOW-UP</div>
+    <nav aria-label="Follow-up navigation">
+      <button class="nav-item lead-only" data-view="overview"><span>▦</span> Overview</button>
+      <button class="nav-item" data-view="mywork"><span>✔</span> My work</button>
+      <button class="nav-item" data-view="tracker"><span>☷</span> Tracker</button>
+      <button class="nav-item" data-view="team"><span>☰</span> Team</button>
+      <button class="nav-item lead-only" data-view="dealers"><span>▣</span> Dealers</button>
+      <button class="nav-item" data-view="fureport"><span>≡</span> Follow-up report</button>
+      <button class="nav-item" data-view="sendcmd"><span>›</span> Send command</button>
+      <button class="nav-item" data-view="guide"><span>?</span> SOP guide</button>
+      <button class="nav-item admin-only" data-view="users"><span>☺</span> Users</button>
+      <button class="nav-item admin-only" data-view="sop"><span>✓</span> Checklist</button>
     </nav>
     <div class="sidebar-bottom"><div class="local-label"><span class="local-dot"></span> Runs on this PC</div><p>Local storage · 10 Chrome workers</p><span class="version">APM-IA / v0.1</span></div>
   </aside>
@@ -23,6 +36,7 @@
   </div>
   <div id="toast" role="status" aria-live="polite" hidden></div>
   <dialog id="detail"><div id="dialog-toast" role="status" aria-live="polite" hidden></div><div id="detail-content"></div><button id="close-detail" class="button secondary" aria-label="Close">Close</button></dialog>
-  <script src="/app.js?v=20261215-rows" defer></script>
+  <div id="gate" class="gate" hidden></div>
+  <script src="/login.js?v=20270105-a" defer></script>
 </body>
 </html>

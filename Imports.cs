@@ -6,7 +6,7 @@ namespace ApmIa;
 /// <summary>Strict device-list import: IMEIs stay strings and any invalid line rejects the whole paste.</summary>
 public static partial class Imports
 {
-    public const int MaxDevices = 5000;
+    public const int MaxDevices = 20000;
     [GeneratedRegex(@"^\d{15}$", RegexOptions.CultureInvariant)]
     private static partial Regex ImeiPattern();
 

@@ -14,7 +14,7 @@
 [Setup]
 AppId={{9C66D39C-AAEA-4E6C-BD69-B1FC65576B64}
 AppName=APM Inactive Automation
-AppVersion=1.3.1
+AppVersion=2.17.3
 AppPublisher=APM
 DefaultDirName={autopf}\APM Inactive Automation
 DefaultGroupName=APM Inactive Automation
@@ -36,6 +36,7 @@ UsedUserAreasWarning=no
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
 Name: "startup"; Description: "Start automatically at login"; GroupDescription: "Startup:"
+Name: "keepawake"; Description: "Keep this PC awake for 24/7 monitoring (no sleep; closing the lid does nothing while plugged in)"; GroupDescription: "Power:"
 
 [Dirs]
 Name: "{app}\data"; Permissions: users-modify
@@ -52,6 +53,12 @@ Name: "{group}\APM Inactive Automation"; Filename: "{app}\APM-IA.exe"; WorkingDi
 Name: "{autodesktop}\APM Inactive Automation"; Filename: "{app}\APM-IA.exe"; WorkingDir: "{app}"; IconFilename: "{app}\APM-IA.exe"; Tasks: desktopicon
 
 [Run]
+; Lid close on battery keeps its own setting: a running laptop in a bag overheats. Not undone by uninstall (see README).
+Filename: "{sys}\powercfg.exe"; Parameters: "/change standby-timeout-ac 0"; Flags: runhidden; Tasks: keepawake
+Filename: "{sys}\powercfg.exe"; Parameters: "/change standby-timeout-dc 0"; Flags: runhidden; Tasks: keepawake
+Filename: "{sys}\powercfg.exe"; Parameters: "/change hibernate-timeout-ac 0"; Flags: runhidden; Tasks: keepawake
+Filename: "{sys}\powercfg.exe"; Parameters: "/setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0"; Flags: runhidden; Tasks: keepawake
+Filename: "{sys}\powercfg.exe"; Parameters: "/setactive SCHEME_CURRENT"; Flags: runhidden; Tasks: keepawake
 Filename: "{app}\APM-IA.exe"; Description: "Launch APM Inactive Automation"; Flags: nowait postinstall skipifsilent unchecked
 
 [UninstallRun]
@@ -113,6 +120,18 @@ begin
     MsgBox('These required programs could not be installed:' + Failed + #13#10#13#10 +
       'APM Inactive Automation is installed, but needs them. Install them manually (Google Chrome from google.com/chrome, ' +
       'WebView2 from Microsoft), or run this setup again.', mbError, MB_OK);
+end;
+
+// An upgrade over a running copy: stop this install's supervisor, server and window first (matched by install path only), or Windows
+// refuses to replace ApmIa.dll ("Access is denied"). Chrome workers are left alone. Monitoring restarts when the app is launched again.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var ResultCode: Integer; Cmd: String;
+begin
+  Cmd := '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$a=''' + RemoveBackslash(WizardDirValue) + '''; ' +
+    'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like (''*''+$a+''\Start-Supervisor.ps1*'') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; ' +
+    'Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like ($a+''\server\*'') -or $_.ExecutablePath -like ($a+''\runtime\*'') -or $_.ExecutablePath -eq ($a+''\APM-IA.exe'') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 2"';
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

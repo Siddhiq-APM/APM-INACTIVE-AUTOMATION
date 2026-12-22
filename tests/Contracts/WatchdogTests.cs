@@ -47,10 +47,9 @@ static class WatchdogTests
         T.Equal("1,9", string.Join(",", WatchdogService.SlotsLoggedInAgain(status, [0, 1, 2, 9])), "slots logged in again");
         T.Equal(0, WatchdogService.SlotsLoggedInAgain("""{"tn": true, "workers": {}}""", [0, 1]).Length, "any-worker tn flag ignored");
         T.Equal(0, WatchdogService.SlotsLoggedInAgain("""{"tn": true}""", [0]).Length, "no workers map");
-        // 14 Dec 18:38: workers 6 and 7 froze; the login monitor could not attach and called them logged out, so
-        // they sat parked waiting for a CAPTCHA nobody could type. Unknown (null) releases them for a tab reset.
-        T.Equal("5,6", string.Join(",", WatchdogService.SlotsLoggedInAgain("""{"workers": {"6": null, "7": null, "3": false}}""", [2, 5, 6])), "unreachable workers released");
-        T.True(TnScheduler.TabResetAllowed("""{"workers":{"6":null}}""", 5), "unreachable worker's frozen tab may be replaced");
+        // null = the login monitor could not attach. That is no proof of a login: released on it, a worker was given a
+        // check that loaded over its login form. Parked workers repair themselves every 30 s instead.
+        T.Equal(0, WatchdogService.SlotsLoggedInAgain("""{"workers": {"6": null, "7": null, "3": false}}""", [2, 5, 6]).Length, "unknown never releases");
         T.Equal(0, WatchdogService.SlotsLoggedInAgain("", [0]).Length, "unreadable file");
         T.Equal(0, WatchdogService.SlotsLoggedInAgain("{\"workers\":{\"1\":tr", [0]).Length, "torn file");
 
@@ -101,13 +100,6 @@ static class UsageTests
         T.Equal(0, Health.Usage(100, 10, 50, 0, 0, 200, 0, 0, Now, tnAlerting: true).Count, "TN alert cleared at 10%");
         T.Equal("apm-errors", Health.Usage(100, 0, 50, 6, 0, 200, 0, 0, Now, apmAlerting: true).Single().Category, "APM alert held at 12%");
 
-        // A tab is never replaced on a worker that is logged out: that closed the page where the CAPTCHA was being typed.
-        T.False(TnScheduler.TabResetAllowed("""{"workers":{"1":true,"2":false}}""", 1), "logged-out worker keeps its tab");
-        T.True(TnScheduler.TabResetAllowed("""{"workers":{"1":true,"2":false}}""", 0), "logged-in worker may be reset");
-        T.True(TnScheduler.TabResetAllowed("""{"workers":{"1":true}}""", 5), "unknown worker may be reset");
-        T.True(TnScheduler.TabResetAllowed(null, 0), "no login status file: old behaviour");
-        T.True(TnScheduler.TabResetAllowed("not json", 0), "unreadable status: old behaviour");
-
         // 14 Dec: TN's newest last-seen across all 1650 devices stuck at 11:08 IST while 33 were live on APM.
         // That is TN not receiving, not 1638 devices going offline: one critical alert says so.
         var tnStuck = Enumerable.Repeat<DateTimeOffset?>(Now.AddHours(-6), 50).Append(Now.AddHours(-5.9)).Append(null).ToList();
@@ -133,5 +125,57 @@ static class UsageTests
         s.Add(Now, Server.Tn, "Timeout 30000ms exceeded waiting for IMEI 861850061674566");
         T.Equal("2× Timeout #ms exceeded waiting for IMEI #", s.TopErrors(Server.Tn, Now.AddMinutes(-5)).Single(), "grouped TN reasons");
         T.Equal(0, s.TopErrors(Server.Tn, Now.AddMinutes(-0.5)).Count - 1, "window respected");
+    }
+}
+
+/// <summary>16 Dec: "Read page error" hung five tabs; the workers were parked as logged out and never came back.</summary>
+static class TabRepairTests
+{
+    /// <summary>Loopback WebSocket server: answers the first message, or accepts and stays silent like a hung tab.</summary>
+    static async Task<bool> Probe(bool answer)
+    {
+        var port = FreePort();
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/"); listener.Start();
+        var serve = Task.Run(async () =>
+        {
+            var ws = (await (await listener.GetContextAsync()).AcceptWebSocketAsync(null)).WebSocket;
+            var buffer = new byte[1024];
+            await ws.ReceiveAsync(buffer, CancellationToken.None);
+            if (answer) await ws.SendAsync("{\"id\":1,\"result\":{}}"u8.ToArray(), System.Net.WebSockets.WebSocketMessageType.Text, true, CancellationToken.None);
+            try { await ws.ReceiveAsync(buffer, CancellationToken.None); } catch (Exception) { }
+        });
+        return await TnScheduler.TabAnswersAsync($"ws://127.0.0.1:{port}/", TimeSpan.FromSeconds(1), CancellationToken.None);
+    }
+
+    static int FreePort()
+    {
+        var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); l.Start();
+        var port = ((System.Net.IPEndPoint)l.LocalEndpoint).Port; l.Stop(); return port;
+    }
+
+    public static void Run()
+    {
+        T.True(Probe(true).GetAwaiter().GetResult(), "a tab that answers is alive");
+        T.False(Probe(false).GetAwaiter().GetResult(), "a silent tab is hung");
+        T.False(TnScheduler.TabAnswersAsync($"ws://127.0.0.1:{FreePort()}/", TimeSpan.FromSeconds(1), CancellationToken.None).GetAwaiter().GetResult(), "refused connection");
+
+        var t = new WorkerTrust();
+        t.RepairFailed(2); t.RepairFailed(2);
+        T.Equal(2, t.FailedRepairs(2), "failed repairs counted per worker"); T.Equal(0, t.FailedRepairs(1), "other workers unaffected");
+        t.RepairOk(2);
+        T.Equal(0, t.FailedRepairs(2), "an attach resets the count");
+
+        // Restarting Chrome can cost a CAPTCHA: only after 3 failed repairs, never while TN is down, at most every 30 min.
+        var now = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero);
+        T.True(WatchdogService.RestartDue(3, true, null, now), "3 failed repairs");
+        T.False(WatchdogService.RestartDue(2, true, null, now), "2 is not enough");
+        T.False(WatchdogService.RestartDue(3, false, null, now), "TN down: keep the session");
+        T.False(WatchdogService.RestartDue(3, true, now.AddMinutes(-29), now), "at most one per 30 min");
+        T.True(WatchdogService.RestartDue(3, true, now.AddMinutes(-30), now), "30 min later");
+
+        // 16 Dec: 44 min of silence at 17:15 because the laptop slept.
+        T.Null(WatchdogService.SleptFor(now.AddSeconds(-60), now), "a slow minute is not sleep");
+        T.Equal(TimeSpan.FromMinutes(44), WatchdogService.SleptFor(now.AddMinutes(-44), now), "44 min asleep");
     }
 }

@@ -27,17 +27,27 @@ builder.WebHost.ConfigureKestrel(server =>
 });
 builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
+builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>().AddSingleton<AuthFlow>().AddSingleton<AlertService>().AddSingleton<AssignmentService>().AddSingleton<SopService>().AddSingleton<FollowupService>().AddHostedService<ReminderService>().AddSingleton<StoppedService>().AddSingleton<EscalationService>().AddSingleton<WatchService>().AddSingleton<DealerService>().AddSingleton<OverviewService>().AddSingleton<TrackerService>().AddSingleton<TeamService>().AddSingleton<FreshCheckService>(sp => new(sp.GetRequiredService<IApmEvidenceSource>(), sp.GetRequiredService<IReadingSink>(), sp.GetRequiredService<TnQueue>(), sp.GetRequiredService<StateStore>(), sp.GetRequiredService<JournalStore>())).AddSingleton(new ShellKey(dataDir)).AddHostedService<FollowupBackup>(); // accounts (follow-up spec 2026-12-19)
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
+builder.Services.AddSingleton(new ApmDetails(dataDir)).AddSingleton<ContactStore>().AddSingleton<ContactService>().AddSingleton<MyReports>().AddSingleton<FollowupDeviceService>().AddSingleton<CommandStore>().AddSingleton<CommandService>();
+builder.Services.AddSingleton<IProcessRunner, ProcessRunner>().AddSingleton(sp => new WhisperEngine(dataDir, sp.GetRequiredService<IProcessRunner>()))
+    .AddSingleton<VoiceInstaller>(_ => new VoiceInstaller(dataDir, new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = true }) { Timeout = TimeSpan.FromHours(2) }));
+// The Testing environment may swap in a canned engine so the page can be tried without the 1.7 GB download.
+if (builder.Environment.IsEnvironment("Testing") && Environment.GetEnvironmentVariable("APM_IA_FAKE_VOICE") == "1") builder.Services.AddSingleton<IVoiceEngine, CannedVoiceEngine>();
+else builder.Services.AddSingleton<IVoiceEngine>(sp => sp.GetRequiredService<WhisperEngine>());
+builder.Services.AddSingleton(sp => new VoiceService(sp.GetRequiredService<FollowupDb>(), sp.GetRequiredService<AssignmentService>(), sp.GetRequiredService<IVoiceEngine>(), dataDir));
 builder.Services.AddSingleton(new RelayConfig(dataDir))
     .AddSingleton(sp => new RelayAgentService(sp.GetRequiredService<RelayConfig>(), issues, new Uri($"http://127.0.0.1:{listenPort}/")))
     .AddHostedService(sp => sp.GetRequiredService<RelayAgentService>());
 builder.Services.AddHttpClient<ApmClient>()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
+builder.Services.AddHttpClient<ApmCommandApi>().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
+builder.Services.AddSingleton<IApmCommandApi>(sp => sp.GetRequiredService<ApmCommandApi>());
 builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<ApmClient>())
     .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
     .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
     .AddSingleton<IReadingSink>(sp => sp.GetRequiredService<MonitorService>());
-builder.Services.AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().AddHostedService<ApmPoller>().AddSingleton<CategoryService>().AddHostedService(sp => sp.GetRequiredService<CategoryService>())
+builder.Services.AddSingleton<TnListService>().AddHostedService(sp => sp.GetRequiredService<TnListService>()).AddSingleton<TnScheduler>().AddSingleton<WatchdogService>().AddHostedService<ApmPoller>().AddSingleton<CategoryService>().AddHostedService(sp => sp.GetRequiredService<CategoryService>())
     .AddHostedService(sp => sp.GetRequiredService<TnScheduler>()).AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var app = builder.Build();
@@ -49,8 +59,21 @@ app.Lifetime.ApplicationStopped.Register(() => { issues.Write("server", "info", 
 var requestLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Requests");
 var store = app.Services.GetRequiredService<StateStore>();
 await store.InitializeAsync(CancellationToken.None);
+if (app.Services.GetRequiredService<FollowupDb>().TryMigrate()) try { app.Services.GetRequiredService<SopService>().EnsureSeed(); } catch (Microsoft.Data.Sqlite.SqliteException) { }
+else issues.Write("followup", "error", app.Services.GetRequiredService<FollowupDb>().Problem!); // never stops monitoring
+// Test builds only: the harness passes a one-off admin password in the environment. Production never reads it, and there is no default.
+if (app.Environment.IsEnvironment("Testing") && Environment.GetEnvironmentVariable("APM_IA_TEST_ADMIN_PASSWORD") is { Length: >= 12 } seeded)
+{
+    var accounts = app.Services.GetRequiredService<UserService>();
+    if (!accounts.AnyAdmin()) accounts.ChangePassword(accounts.Create("test-admin", "Test admin", Role.Admin, seeded).Id, seeded);
+}
 if (store.Read().Running) app.Services.GetRequiredService<SleepGuard>().Enable();
 await app.Services.GetRequiredService<MonitorService>().RequeueSuspectedAsync(CancellationToken.None);
+{
+    // A recovered device (watched for a few days) that goes offline again alerts its owner and the leads.
+    var watches = app.Services.GetRequiredService<WatchService>();
+    app.Services.GetRequiredService<MonitorService>().EventRaised += e => { try { watches.OnEvent(e, DateTimeOffset.UtcNow); } catch (Exception) { /* follow-up database trouble never stops monitoring */ } };
+}
 app.Use(async (context, next) =>
 {
     context.Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
@@ -70,6 +93,7 @@ app.Use(async (context, next) =>
         if (context.Request.Method != "GET" && context.Request.Headers["X-APM-Request"] != "local")
         { context.Response.StatusCode = 403; await context.Response.WriteAsJsonAsync(new { error = "Local request header required." }); return; }
     }
+    if (!await context.RequestServices.GetRequiredService<AuthGuard>().HandleAsync(context, DateTimeOffset.UtcNow)) return; // follow-up spec rule 14: roles are enforced here
     try { await next(context); }
     catch (BadHttpRequestException)
     { context.Response.StatusCode = 400; await context.Response.WriteAsJsonAsync(new { error = "Invalid request body." }); }
@@ -96,5 +120,7 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 app.MapGet("/api/health", () => new { status = "ok", application = "APM-INACTIVE-AUTOMATION" });
+AuthApi.Map(app);
+FollowupApi.Map(app);
 Api.Map(app);
 app.Run();

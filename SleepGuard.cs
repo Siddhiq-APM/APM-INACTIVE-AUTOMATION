@@ -17,6 +17,13 @@ public sealed class SleepGuard
         { IsBackground = true, Name = "SleepGuard" }.Start();
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct PowerStatus { public byte AcLine, BatteryFlag, BatteryPercent, SystemStatus; public int LifeTime, FullLifeTime; }
+    [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out PowerStatus status);
+
+    /// <summary>On battery Windows limits the request below and may sleep anyway. Unknown (255) counts as plugged in.</summary>
+    public static bool OnBattery => OperatingSystem.IsWindows() && GetSystemPowerStatus(out var s) && s.AcLine == 0;
+
     public void Enable() => requests.Add(Continuous | SystemRequired);
     public void Disable() => requests.Add(Continuous);
 }

@@ -150,6 +150,8 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
     DateTimeOffset nextSlowCheck;
     int churnPairs, orphans;
     DateTimeOffset nextLoginStart, runningSince;
+    readonly DateTimeOffset?[] lastRestart = new DateTimeOffset?[Slots];
+    bool woke;
     int passesDone;
     string lastSignature = "";
 
@@ -157,8 +159,16 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
+        DateTimeOffset? lastTick = null;
         while (!ct.IsCancellationRequested)
         {
+            if (lastTick is { } t && SleptFor(t, DateTimeOffset.UtcNow) is { } slept)
+            {
+                woke = true;
+                string Ist(DateTimeOffset at) => at.ToOffset(TimeSpan.FromMinutes(330)).ToString("HH:mm", CultureInfo.InvariantCulture);
+                issues?.Write("watchdog/sleep", "high", $"The PC was asleep from {Ist(t)} to {Ist(DateTimeOffset.UtcNow)} ({(int)slept.TotalMinutes} min); checking every Chrome worker");
+            }
+            lastTick = DateTimeOffset.UtcNow; // start to start: sleep can begin mid-tick, and a slow tick stays under 2 min
             try { await TickAsync(ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex) { log.LogWarning(ex, "Watchdog tick failed."); }
@@ -167,12 +177,25 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         try { if (loginMonitor is { HasExited: false }) loginMonitor.Kill(); } catch { } // Chrome children survive by design
     }
 
+    /// <summary>The login monitor is about to open Chromes: give it 3 minutes before relaunching any it has not opened yet,
+    /// or both open the same worker.</summary>
+    void ForgetChromes() { Array.Clear(seen); Array.Clear(misses); }
+
+    /// <summary>How long the PC was suspended between two ticks, or null.</summary>
+    public static TimeSpan? SleptFor(DateTimeOffset lastTick, DateTimeOffset now) =>
+        now - lastTick > TimeSpan.FromMinutes(2) ? now - lastTick : null;
+
+    /// <summary>Chrome answers but its tabs stay hung after repeated repairs. A restart can lose the TN login, so it
+    /// waits for TN to be reachable and runs at most once per 30 minutes per worker.</summary>
+    public static bool RestartDue(int failedRepairs, bool tnReachable, DateTimeOffset? lastRestart, DateTimeOffset now) =>
+        failedRepairs >= 3 && tnReachable && (lastRestart is not { } at || now - at >= TimeSpan.FromMinutes(30));
+
     async Task TickAsync(CancellationToken ct)
     {
         var o = options.Value;
         var now = DateTimeOffset.UtcNow;
         var running = monitor.Running;
-        if (!running) runningSince = default; else if (runningSince == default) runningSince = now;
+        if (!running) runningSince = default; else if (runningSince == default) { runningSince = now; ForgetChromes(); }
         if (running && store.Read() is { } st) // keeps counting TN passes while no dashboard is open
         {
             var (done, _) = monitor.Passes.Update(st.RunningSince ?? now, [.. st.Devices.Select(d => st.Status.GetValueOrDefault(d.Imei)?.Tn.LastCheckedAt)], now);
@@ -190,12 +213,29 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
             for (var s = 0; s < count; s++)
             {
                 if (up[s]) { seen[s] = true; misses[s] = 0; continue; }
-                if (!running || !seen[s] || ++misses[s] < 3 || now < retryAfter[s] || recoveries[s] is { IsCompleted: false }) continue;
+                // Never seen yet: the login monitor may still be opening it, so wait 3 minutes instead of 45 s.
+                if (!running || ++misses[s] < (seen[s] ? 3 : 12) || now < retryAfter[s] || recoveries[s] is { IsCompleted: false }) continue;
                 retryAfter[s] = now.AddMinutes(2);
-                recoveries[s] = RecoverAsync(s, ct);
+                recoveries[s] = RecoverAsync(s, false, ct);
             }
             var net = await Task.WhenAll(new[] { "https://stavlts.tn.gov.in/", ApmBase(o.ApmApiUrl) }.Select(u => Reachable(u, ct, false)));
             network = net.All(x => !x);
+            for (var s = 0; s < count; s++)
+            {
+                // Failures while TN is down, or from a Chrome that is gone, are not this Chrome's fault.
+                if (!net[0] || !up[s]) trust.RepairOk(s);
+                if (!running || !up[s] || recoveries[s] is { IsCompleted: false } || !RestartDue(trust.FailedRepairs(s), net[0], lastRestart[s], now)) continue;
+                lastRestart[s] = now;
+                trust.RepairOk(s);
+                recoveries[s] = RecoverAsync(s, true, ct);
+                break; // one at a time, so a mistake costs one CAPTCHA and not fifteen
+            }
+            if (woke && !network) // after a wake Wi-Fi can take a while; repairs before that would only fail
+            {
+                woke = false;
+                RestartLoginMonitor();
+                trust.ProbeAll();
+            }
             // Chrome opens only once monitoring is started (or via Settings > Open Chrome login), never on app startup.
             if (running) await EnsureLoginMonitorAsync(now, ct);
             await ClearSessionIfLoggedInAsync(count, ct);
@@ -207,6 +247,8 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
             monitor.LastUsefulTnAt, monitor.LastUsefulApmAt, since, monitor.DeviceCount, dims, network, now).ToList();
         if (running)
         {
+            if (SleepGuard.OnBattery)
+                alerts.Add(new("battery", "critical", "The laptop is running on battery. Connect the charger, or Windows may put it to sleep.", now));
             if (now >= nextSlowCheck) { nextSlowCheck = now.AddMinutes(5); (churnPairs, orphans) = (await ChurnPairsAsync(now, ct), await OrphansAsync(ct)); }
             var stats = ReadingStats.Shared;
             var (tnT, tnE) = stats.Counts(Server.Tn, now.AddMinutes(-5));
@@ -308,17 +350,17 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         return () => { lock (tail) return IssueLog.Tail(tail.ToString()); };
     }
 
-    async Task RecoverAsync(int slot, CancellationToken ct)
+    async Task RecoverAsync(int slot, bool force, CancellationToken ct)
     {
         try
         {
-            using var p = Process.Start(Python(Path.Combine(env.ContentRootPath, "workers", "worker_recovery.py"),
-                "--slot", (slot + 1).ToString(), "--portal", "tn-suraksha")) ?? throw new InvalidOperationException("Could not start worker recovery.");
+            using var p = Process.Start(Python([Path.Combine(env.ContentRootPath, "workers", "worker_recovery.py"),
+                "--slot", (slot + 1).ToString(CultureInfo.InvariantCulture), "--portal", "tn-suraksha", .. force ? (string[])["--force"] : []])) ?? throw new InvalidOperationException("Could not start worker recovery.");
             var errors = Drain(p);
             await p.WaitForExitAsync(ct);
-            await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "worker-recovery", slot, exitCode = p.ExitCode }, ct);
+            await journal.AppendWatchdogAsync(new { at = DateTimeOffset.UtcNow, kind = "worker-recovery", slot, force, exitCode = p.ExitCode }, ct);
             issues?.Write("worker/recovery", p.ExitCode == 0 ? "info" : "high",
-                $"Chrome worker {slot + 1} stopped responding; recovery {(p.ExitCode == 0 ? "relaunched it" : $"failed (exit code {p.ExitCode})")}", p.ExitCode == 0 ? null : errors());
+                $"Chrome worker {slot + 1} {(force ? "kept hanging" : "stopped responding")}; recovery {(p.ExitCode == 0 ? "relaunched it" : $"failed (exit code {p.ExitCode})")}", p.ExitCode == 0 ? null : errors());
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) { log.LogWarning(ex, "Chrome worker {Slot} recovery failed.", slot + 1); }
@@ -328,6 +370,7 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
     /// workers beyond the new count are closed. Runs in the background so the settings save returns at once.</summary>
     public void WorkerCountChanged(int before, int after)
     {
+        ForgetChromes();
         RestartLoginMonitor();
         for (var slot = after + 1; slot <= before; slot++)
         {
@@ -436,10 +479,10 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
             using var doc = JsonDocument.Parse(loginStatusJson);
             if (doc.RootElement.ValueKind != JsonValueKind.Object ||
                 !doc.RootElement.TryGetProperty("workers", out var w) || w.ValueKind != JsonValueKind.Object) return [];
-            // null = the login monitor could not attach (a frozen Chrome): release it so its next check finds the
-            // frozen tab and the tab is replaced; parked, it waited for a CAPTCHA nobody could type.
+            // Only a proven login releases. null (the monitor could not attach) does not: the worker's own repair,
+            // every 30 s, replaces a hung tab and releases it.
             return [.. brokenSlots.Where(s => w.TryGetProperty((s + 1).ToString(CultureInfo.InvariantCulture), out var v)
-                && v.ValueKind is JsonValueKind.True or JsonValueKind.Null)];
+                && v.ValueKind == JsonValueKind.True)];
         }
         catch (JsonException) { return []; }
     }

@@ -1,0 +1,105 @@
+using System.Security.Cryptography;
+
+namespace ApmIa;
+
+/// <summary>An HTTP-shaped answer without HTTP: status, JSON body, and (login/setup only) the raw session token for the cookie.</summary>
+public sealed record Outcome(int Status, object Body, string? Token = null);
+
+/// <summary>What the login endpoints do, kept apart from routing so the rules can be tested directly (follow-up spec rules 14 and 15).</summary>
+public sealed class AuthFlow(UserService users, SessionService sessions, Audit audit)
+{
+    static readonly object SetupLock = new();
+    const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"; // no 0/O, 1/l/I: read aloud or typed from paper
+    const string WrongLogin = "Wrong user name or password.";
+
+    public static bool PasswordOk(string username, string? password) =>
+        password is { Length: >= 6 } && !password.Equals(username.Trim(), StringComparison.OrdinalIgnoreCase);
+    static Outcome Bad(string message, int status = 400) => new(status, new { error = message });
+    const string PolicyText = "Use at least 6 characters, and not the user name.";
+
+    public Outcome State() => new(200, new { setupNeeded = !users.AnyAdmin() });
+
+    /// <summary>The very first admin. Refused from the relay, and once any admin exists.</summary>
+    public Outcome Setup(string username, string displayName, string password, bool remote, DateTimeOffset now)
+    {
+        if (remote) return Bad("First-time setup is done on the monitoring PC itself.", 403);
+        if (!PasswordOk(username, password)) return Bad(PolicyText);
+        lock (SetupLock)
+        {
+            if (users.AnyAdmin()) return Bad("Setup is already done.", 409);
+            User admin;
+            try { admin = users.Create(username, displayName, Role.Admin, password); }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return Bad(e.Message); }
+            users.ChangePassword(admin.Id, password); // they chose it themselves, so nothing to change
+            audit.Write(admin.Id, "setup", null, "first admin");
+            return Signed(admin.Id, now);
+        }
+    }
+
+    Outcome Signed(long userId, DateTimeOffset now)
+    {
+        var u = users.Get(userId)!;
+        return new(200, new { username = u.Username, role = u.Role.ToString(), displayName = u.DisplayName, mustChange = u.MustChange }, sessions.Start(userId, now));
+    }
+
+    public Outcome Login(string username, string password, DateTimeOffset now)
+    {
+        if (users.IsLocked(username, now)) return Bad("Too many wrong attempts. Try again in 15 minutes.", 429);
+        var user = users.Authenticate(username, password, now);
+        if (user is null) return Bad(WrongLogin, 401); // the same words for an unknown name and a wrong password
+        audit.Write(user.Id, "login", null, null, now);
+        return Signed(user.Id, now);
+    }
+
+    public void Logout(string token) => sessions.End(token);
+
+    public Outcome Me(Session s) => new(200, new { username = s.Username, role = s.Role.ToString(), displayName = s.DisplayName, mustChange = s.MustChange, version = typeof(AuthFlow).Assembly.GetName().Version?.ToString(3) });
+
+    public Outcome ChangePassword(Session s, string current, string next, DateTimeOffset now)
+    {
+        if (users.Authenticate(s.Username, current, now) is null) return Bad("The current password is not right.", 401);
+        if (!PasswordOk(s.Username, next)) return Bad(PolicyText);
+        users.ChangePassword(s.UserId, next);
+        return new(200, new { changed = true });
+    }
+
+    public Outcome List() => new(200, users.List().Select(u => new { id = u.Id, username = u.Username, displayName = u.DisplayName, role = u.Role.ToString(), active = u.Active, mustChange = u.MustChange }).ToList());
+
+    static string OneTime() => RandomNumberGenerator.GetString(Alphabet, 16);
+
+    public Outcome CreateUser(Session admin, string username, string displayName, string roleText)
+    {
+        var role = Enum.GetNames<Role>().FirstOrDefault(n => n.Equals(roleText, StringComparison.OrdinalIgnoreCase));
+        if (role is null) return Bad("Role must be Support, Lead or Admin.");
+        var once = OneTime();
+        try
+        {
+            var u = users.Create(username, displayName, Enum.Parse<Role>(role), once);
+            audit.Write(admin.UserId, "user.created_by", null, $"user {u.Id}");
+            return new(200, new { id = u.Id, username = u.Username, oneTimePassword = once });
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return Bad(e.Message); }
+    }
+
+    public Outcome ResetUser(Session admin, long id)
+    {
+        var once = OneTime();
+        try { users.ResetPassword(id, once); }
+        catch (KeyNotFoundException) { return Bad("No such user.", 404); }
+        audit.Write(admin.UserId, "user.reset_by", null, $"user {id}");
+        return new(200, new { id, oneTimePassword = once });
+    }
+
+    /// <param name="beforeDeactivate">Runs after the checks and before the account is switched off (open work is moved here).</param>
+    public Outcome DeactivateUser(Session admin, long id, Action<long>? beforeDeactivate = null)
+    {
+        if (id == admin.UserId) return Bad("You cannot deactivate yourself.");
+        var target = users.Get(id);
+        if (target is null) return Bad("No such user.", 404);
+        if (target.Active && target.Role == Role.Admin && users.List().Count(u => u.Role == Role.Admin && u.Active) <= 1) return Bad("That is the last active admin.");
+        beforeDeactivate?.Invoke(id);
+        users.Deactivate(id);
+        audit.Write(admin.UserId, "user.deactivated_by", null, $"user {id}");
+        return new(200, new { id, active = false });
+    }
+}

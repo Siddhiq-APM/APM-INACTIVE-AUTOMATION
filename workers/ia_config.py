@@ -3,6 +3,13 @@ MAX_WORKERS = 15  # matches Workers.Max in Models.cs
 WORKER_PORTS = tuple(9323 + i for i in range(MAX_WORKERS))
 ENV_PREFIX = "APM_IA_"
 TN_HOST = "stavlts.tn.gov.in"
+TN_URL = f"https://{TN_HOST}/"
+
+
+def is_tn_tab(url) -> bool:
+    """Worker Chromes open only TN, so an error page (TN or the network was down) is a TN tab that needs loading again."""
+    url = (url or "").lower()
+    return TN_HOST in url or url.startswith("chrome-error://")
 
 
 def exit_with_parent(max_seconds: float | None = None) -> None:

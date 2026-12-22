@@ -29,6 +29,11 @@ static class ApiTests
             T.True(Api.ValidateSettings(new MonitorSettings(ApmIntervalSeconds: 1), true) is null, "Testing allows 1 s");
             T.True(Api.ValidateSettings(new MonitorSettings(ApmIntervalSeconds: 1), false) is not null, "production rejects 1 s");
             T.True(Api.ValidateSettings(new MonitorSettings(TnCutoffHours: 100), true) is not null, "cutoff 100 rejected");
+            T.True(Api.ValidateSettings(new MonitorSettings(FotaFileNeoway: "NEO_1.6.3.bin", FotaFileQuicktel: "qt162.BIN"), false) is null, "plain .bin names are fine");
+            foreach (var badFile in new[] { "fw", "my fw.bin", "..\\fw.bin", "a/b.bin", "a\\b.bin", "x,y.bin", ".bin" })
+                T.True(Api.ValidateSettings(new MonitorSettings(FotaFileNeoway: badFile), false) is not null, "refused firmware file: " + badFile);
+            T.True(Api.ValidateSettings(new MonitorSettings(FotaHost: "10.0.0.1 "), false) is not null, "host with a space refused");
+            T.True(Api.ValidateSettings(new MonitorSettings(FotaPort: 0), false) is not null, "port 0 refused");
             T.True(Api.ValidateSettings(new MonitorSettings(WorkerCount: 15), false) is null, "15 workers allowed");
             T.True(Api.ValidateSettings(new MonitorSettings(WorkerCount: 16), false) is not null, "16 workers rejected");
             T.True(Api.ValidateSettings(new MonitorSettings(WorkerCount: 0), false) is not null, "0 workers rejected");

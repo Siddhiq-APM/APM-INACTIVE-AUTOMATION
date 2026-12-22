@@ -2,7 +2,15 @@ namespace ApmIa;
 
 public enum Server { Tn, Apm }
 public enum Status { Unknown, Active, Inactive }
-public sealed record Device(string Imei, string Vehicle, DateTimeOffset AddedAt);
+/// <summary>TnMissed counts complete reads of TN's own list that did not contain the device, in a row; TN details are
+/// filled from that list (owner, address and mobile are never read).</summary>
+public sealed record Device(string Imei, string Vehicle, DateTimeOffset AddedAt, string Chassis = "", string Rto = "",
+    string Class = "", string TnStatus = "", string Franchisee = "", int TnMissed = 0)
+{
+    public bool OffTn => TnMissed >= 2;
+    /// <summary>TN's list has contained it: an uploaded device TN never listed is "Not on TN", not "gone".</summary>
+    public bool ListedByTn => TnStatus.Length > 0;
+}
 public sealed record ServerState(Status Confirmed, DateTimeOffset? Since, DateTimeOffset? LastDataAt,
     DateTimeOffset? LastCheckedAt, Status LastReading, bool Suspected, int? SuspectSlot, DateTimeOffset? SuspectedAt)
 { public static ServerState New() => new(Status.Unknown, null, null, null, Status.Unknown, false, null, null); }
@@ -10,13 +18,15 @@ public sealed record DeviceState(string Imei, ServerState Tn, ServerState Apm)
 { public static DeviceState New(string imei) => new(imei, ServerState.New(), ServerState.New()); }
 /// <summary>Latest device details from an APM packet: CSQ, main/internal battery volts, SIM operator, firmware.</summary>
 public sealed record DeviceInfo(DateTimeOffset At, int? Csq, double? MainVolts, double? BatteryVolts, string? Sim, string? Firmware, bool? GpsFix = null,
-    int? Sats = null, DateTimeOffset? BatteryLowSince = null, DateTimeOffset? OtaAt = null);
+    int? Sats = null, DateTimeOffset? BatteryLowSince = null, DateTimeOffset? OtaAt = null,
+    bool? Ignition = null, double? Speed = null, string? VehicleStatus = null);
 public sealed record Reading(string Imei, Server Server, Status Status, DateTimeOffset? LastDataAt,
     DateTimeOffset CheckedAt, int? WorkerSlot, bool Popup, string? Error, string? Raw);
 public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffHours = 2,
     int ApmIntervalSeconds = 300, int TnMinRecheckSeconds = 300, int ConfirmDelaySeconds = 120,
     int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true, int WorkerCount = 10,
-    int CatOfflineDays = 10, double CatBatteryHours = 6, int CatFlapCount = 2, int CatCsqBelow = 12, int CatSatsBelow = 7, double CatMainVoltsBelow = 10);
+    int CatOfflineDays = 10, double CatBatteryHours = 6, int CatFlapCount = 3, int CatCsqBelow = 12, int CatSatsBelow = 7, double CatMainVoltsBelow = 10,
+    bool UseTnList = false, string FirmwareNeoway = "1.6.3", string FirmwareQuicktel = "1.6.2", string FotaFileNeoway = "", string FotaFileQuicktel = "", string FotaHost = "", int FotaPort = 21);
 /// <summary>Chrome TN workers: ports 9323.. one per slot. Arrays are sized for Max; only the first Count are used.</summary>
 public static class Workers
 {
@@ -60,12 +70,30 @@ public sealed class AppState
     public Dictionary<string, DeviceState> Status { get; set; } = [];
     public MonitorSettings Settings { get; set; } = new();
     public Dictionary<string, DeviceInfo> Info { get; set; } = [];
+    /// <summary>Power, battery, signal and GPS from the last APM check. Info holds the last $PVT packet, which can be hours older.</summary>
+    public Dictionary<string, DeviceInfo> Live { get; set; } = [];
+    /// <summary>Saves a check's live values, carrying on how long the battery has been low.</summary>
+    public void SetLive(string imei, DeviceInfo l) => Live[imei] = ApmIa.Categories.Track(Latest(imei), l, false, Settings);
+    /// <summary>The newest values for a device: the live ones when newer, else the last packet. Their readings are never
+    /// mixed, or an old power value would get a new time; only what live values lack by nature comes from the packet.</summary>
+    public DeviceInfo? Latest(string imei)
+    {
+        var i = Info.GetValueOrDefault(imei);
+        if (Live.GetValueOrDefault(imei) is not { } l) return i;
+        if (i is null) return l;
+        if (l.At <= i.At || (l.MainVolts is null && l.BatteryVolts is null)) return i;
+        return l with { Sim = i.Sim, Firmware = i.Firmware, Sats = l.At - i.At <= TimeSpan.FromHours(1) ? i.Sats : null,
+            OtaAt = i.OtaAt > l.OtaAt || l.OtaAt is null ? i.OtaAt : l.OtaAt };
+    }
     /// <summary>IMEIs TN's vehicle list does not contain, with when TN last said so. Cleared on any real TN reading.</summary>
     public Dictionary<string, DateTimeOffset> NotOnTn { get; set; } = [];
     /// <summary>Open category periods per IMEI (code -> since, evidence). History is in data/categories.</summary>
     public Dictionary<string, Dictionary<string, CategoryPeriod>> Categories { get; set; } = [];
     public bool Running { get; set; }
     public DateTimeOffset? RunningSince { get; set; }
+    /// <summary>The last COMPLETE read of TN's Vehicle List, and the total TN said it had then.</summary>
+    public DateTimeOffset? TnListAt { get; set; }
+    public int TnListTotal { get; set; }
 }
 public sealed record Result<T>(T? Value, string? Error)
 {

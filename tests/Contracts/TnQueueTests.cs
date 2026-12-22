@@ -14,6 +14,29 @@ static class TnQueueTests
         T.Null(q.Take(0, 3, now, Array.Empty<string>(), none, five), "avoid slot 0");
         T.Equal("A", q.Take(1, 3, now, Array.Empty<string>(), none, five)?.Imei, "slot 1 takes");
 
+        // follow-up checks: after a confirmation, before everything else, two at a time, never held back by minRecheck
+        q = new TnQueue();
+        var recent = (Func<string, DateTimeOffset?>)(_ => now.AddSeconds(-5));
+        q.Request("R", TnPriority.ApmChanged, now);
+        q.Request("F", TnPriority.Followup, now);
+        q.Request("C", TnPriority.Confirm, now);
+        T.Equal("C", q.Take(0, 3, now, Array.Empty<string>(), recent, five)?.Imei, "followup_priority_after_confirm_before_rest: confirm first");
+        T.Equal("F", q.Take(1, 3, now, Array.Empty<string>(), recent, five)?.Imei, "then the follow-up check, even though TN was read 5 s ago");
+        T.Equal("R", q.Take(2, 3, now, Array.Empty<string>(), none, five)?.Imei, "then the rest");
+
+        q = new TnQueue();
+        foreach (var i in new[] { "F1", "F2", "F3" }) q.Request(i, TnPriority.Followup, now);
+        T.Equal("F1", q.Take(0, 3, now, Array.Empty<string>(), none, five)?.Imei, "first fresh check");
+        T.Equal("F2", q.Take(1, 3, now, Array.Empty<string>(), none, five)?.Imei, "second fresh check");
+        T.Null(q.Take(2, 3, now, Array.Empty<string>(), none, five), "cap_two_fresh_checks_at_once_third_is_queued: no third");
+        T.Equal(1, q.FollowupPosition("F3"), "third waits at position 1");
+        T.Equal(0, q.FollowupPosition("F1"), "a running one is position 0");
+        T.Null(q.FollowupPosition("nobody"), "unknown device has no position");
+        q.Request("K", TnPriority.Confirm, now, isCanary: true);
+        T.Equal("K", q.Take(2, 3, now, Array.Empty<string>(), none, five)?.Imei, "confirm_and_canary_never_wait_for_fresh_checks");
+        q.Done("F1");
+        T.Equal("F3", q.Take(2, 3, now, Array.Empty<string>(), none, five)?.Imei, "a finished check frees the place");
+
         q = new TnQueue();
         q.Request("A", TnPriority.Confirm, now, avoidSlot: 0);
         T.Equal("A", q.Take(0, 1, now, Array.Empty<string>(), none, five)?.Imei, "alive 1 ignores avoid");
@@ -87,5 +110,33 @@ static class TnQueueTests
         T.False(t.Trusted(0, now.AddMinutes(11)), "untrusted +11");
         t.MarkBroken(0); T.True(t.Broken(0), "broken");
         t.ClearBroken(0); T.False(t.Broken(0), "cleared");
-    }
+            // TakeFrom: the same order and avoid rules, only for the devices on one TN page
+        {
+            var qa = new TnQueue();
+            Func<string, DateTimeOffset?> last = i => i == "A" ? now : null;
+            T.Equal("B", qa.TakeFrom(0, 2, now, ["A", "B"], last, five)?.Imei, "only due devices on the page");
+            qa.Done("B");
+            qa = new TnQueue();
+            qa.Request("B", TnPriority.Rotation, now);
+            T.Equal("B", qa.TakeFrom(0, 2, now, ["B"], none, five)?.Imei, "a device on the page is taken");
+            T.Null(qa.TakeFrom(1, 2, now, ["B"], none, five), "a device in another Chrome's hands is skipped");
+            qa = new TnQueue();
+            qa.Request("C", TnPriority.Confirm, now, avoidSlot: 0);
+            T.Null(qa.TakeFrom(0, 2, now, ["C"], none, five), "a confirmation avoids the Chrome that suspected it");
+            T.Equal("C", qa.TakeFrom(1, 2, now, ["C"], none, five)?.Imei, "and goes to another");
+            qa = new TnQueue();
+            qa.Request("D", TnPriority.OnReport, now);
+            T.Equal("D", qa.TakeFrom(0, 2, now, ["A", "D"], none, five)?.Imei, "devices on TN's report come first");
+            qa = new TnQueue();
+            qa.Request("D", TnPriority.Confirm, now);
+            T.Null(qa.TakeFrom(0, 2, now, ["A"], i => now, five), "a request for a device on another page waits for that page");
+            T.Equal("D", qa.Take(0, 2, now, ["D"], none, five)?.Imei, "and is still there for a search");
+            qa = new TnQueue();
+            qa.Request("E", TnPriority.WasInactive, now);
+            T.Null(qa.Take(0, 2, now, ["A", "E"], i => now, five, TnPriority.ApmChanged), "an urgent-only take leaves slower work alone");
+            qa.Request("F", TnPriority.ApmChanged, now);
+            T.Equal("F", qa.Take(0, 2, now, ["A", "E"], none, five, TnPriority.ApmChanged)?.Imei, "and takes urgent work");
+            T.True(TnPriority.OnReport > TnPriority.ApmChanged && TnPriority.OnReport < TnPriority.WasInactive, "priority order");
+        }
+}
 }

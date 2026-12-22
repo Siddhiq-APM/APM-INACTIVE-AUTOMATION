@@ -11,7 +11,7 @@ public sealed record XlsxImportRequest(string? ContentBase64);
 public sealed record CredentialRequest(string? PortalId, string? Username, string? Password);
 public sealed record PortalRequest(string? PortalId);
 public sealed record CleanupRequest(int OlderThanDays);
-public sealed record RelayRequest(string? Address, string? Key, bool? Off);
+public sealed record RelayRequest(string? Address, string? Key, bool? Off, bool? RemoteLogin = null, string? CertSha256 = null);
 public sealed record ClearDataRequest(string? Confirm);
 
 /// <summary>"Clear all data": start a new device set with its own reports. Every device, its status and its history
@@ -32,7 +32,10 @@ public static class DataReset
             try { if (isDir) Directory.Move(path, target); else File.Move(path, target, true); }
             catch (IOException) { } // a file being written this instant stays; it only holds rows for devices now gone
         }
-        s.Devices.Clear(); s.Status.Clear(); s.Info.Clear(); s.NotOnTn.Clear(); s.Categories.Clear();
+        var details = Path.Combine(dataDir, ApmDetails.Folder);
+        try { if (Directory.Exists(details)) Directory.Move(details, Path.Combine(backup, ApmDetails.Folder)); }
+        catch (IOException) { } // as above
+        s.Devices.Clear(); s.Status.Clear(); s.Info.Clear(); s.Live.Clear(); s.NotOnTn.Clear(); s.Categories.Clear();
         s.Running = false; s.RunningSince = null;
         return backup;
     }
@@ -60,6 +63,9 @@ public static partial class Api
     }
 
     /// <summary>Error message for invalid settings, else null. Timing minimums drop to 1 s in the Testing environment.</summary>
+    /// <summary>The one answer to "is this device in this category" for the filter and the counts: the same confirmed-plus-pending set its chips show.</summary>
+    static bool HasCat(AppState s, string imei, string code) =>
+        s.Categories.GetValueOrDefault(imei)?.ContainsKey(code) == true || CategoryService.LastPass.GetValueOrDefault(imei)?.ContainsKey(code) == true;
     // Confirmed categories, plus pending ones (seen on the last pass, confirmed on the next, within 60 s).
     static IEnumerable<object> Cats(AppState s, string imei)
     {
@@ -85,8 +91,17 @@ public static partial class Api
         if (s.CatCsqBelow is < 1 or > 31) return "Category CSQ threshold must be 1-31.";
         if (s.CatSatsBelow is < 1 or > 40) return "Category satellite threshold must be 1-40.";
         if (s.CatMainVoltsBelow is < 1 or > 40) return "Category main power threshold must be 1-40 V.";
+        if (FotaFileError(s.FotaFileNeoway) is { } e1) return "Neoway firmware file: " + e1;
+        if (FotaFileError(s.FotaFileQuicktel) is { } e2) return "Quicktel firmware file: " + e2;
+        if (s.FotaHost.Length > 200 || s.FotaHost.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ',')) return "FOTA server address cannot contain spaces or commas.";
+        if (s.FotaPort is < 1 or > 65535) return "FOTA port must be 1-65535.";
         return null;
     }
+
+    /// <summary>A firmware file name for the device: empty (not set yet), or a plain name ending .bin.</summary>
+    public static string? FotaFileError(string name) =>
+        name.Length == 0 ? null : name.Length > 80 || !name.EndsWith(".bin", StringComparison.OrdinalIgnoreCase) || name.Length == 4 || name.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch is '/' or '\\' or ',' or ':') || name.Contains("..")
+            ? "use a plain file name ending in .bin, with no spaces or folders." : null;
 
     // Findings for events recorded before findings existed, worked out once from their evidence file.
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Finding[]> OldFindings = new();
@@ -130,6 +145,7 @@ public static partial class Api
         var env = app.Environment;
         var testing = env.IsEnvironment("Testing");
         var store = app.Services.GetRequiredService<StateStore>();
+        var details = app.Services.GetRequiredService<ApmDetails>();
         var journal = app.Services.GetRequiredService<JournalStore>();
         var monitor = app.Services.GetRequiredService<MonitorService>();
         var options = app.Services.GetRequiredService<IOptions<MonitorOptions>>().Value;
@@ -143,37 +159,46 @@ public static partial class Api
             return await journal.ReadEventsAsync(today, today, ct);
         }
 
-        app.MapGet("/api/status", async (HttpRequest req, TnScheduler scheduler, WatchdogService watchdog, CancellationToken ct) =>
+        app.MapGet("/api/status", async (HttpRequest req, TnScheduler scheduler, WatchdogService watchdog, TnListService tnList, CancellationToken ct) =>
         {
             var now = DateTimeOffset.UtcNow;
             var s = store.Read();
             var states = s.Devices.Select(d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList();
             var today = await TodayEvents(ct);
             var remote = req.Headers["X-ApmIa-Remote"] == "1"; // asked through the remote viewer relay: the page shows view only
-            var ages = states.Where(d => d.Tn.LastCheckedAt is not null).Select(d => (now - d.Tn.LastCheckedAt!.Value).TotalMinutes).ToList();
+            var onTn = s.Devices.Where(d => !d.OffTn).Select(d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList(); // a device TN no longer lists is not a TN device
+            var ages = onTn.Where(d => d.Tn.LastCheckedAt is not null).Select(d => (now - d.Tn.LastCheckedAt!.Value).TotalMinutes).ToList();
             return new
             {
                 running = s.Running, runningSince = s.RunningSince, remote,
                 workers = new { alive = scheduler.ReachableWorkers, configured = Workers.Count(store.Read().Settings) },
                 tnSession = new { ok = monitor.TnSessionError is null, error = monitor.TnSessionError },
                 apmSession = new { ok = monitor.ApmSessionError is null, error = monitor.ApmSessionError },
-                tn = ServerCounts.Of(states, today, Server.Tn), apm = ServerCounts.Of(states, today, Server.Apm),
+                tn = ServerCounts.Of(onTn, today, Server.Tn), apm = ServerCounts.Of(states, today, Server.Apm),
                 counts = new
                 {
                     devices = s.Devices.Count,
-                    tnActive = states.Count(d => d.Tn.Confirmed == Status.Active), tnInactive = states.Count(d => d.Tn.Confirmed == Status.Inactive),
+                    tnActive = onTn.Count(d => d.Tn.Confirmed == Status.Active), tnInactive = onTn.Count(d => d.Tn.Confirmed == Status.Inactive),
                     apmActive = states.Count(d => d.Apm.Confirmed == Status.Active), apmInactive = states.Count(d => d.Apm.Confirmed == Status.Inactive),
                     unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
                     notOnTn = s.Devices.Count(d => s.NotOnTn.ContainsKey(d.Imei)),
-                    tnNotChecked = states.Count(d => d.Tn.LastCheckedAt is null),
-                    categories = Categories.All.ToDictionary(c => c.Code, c => s.Devices.Count(d => s.Categories.GetValueOrDefault(d.Imei)?.ContainsKey(c.Code) == true)),
+                    tnNotChecked = onTn.Count(d => d.Tn.LastCheckedAt is null),
+                    categories = Categories.All.ToDictionary(c => c.Code, c => s.Devices.Count(d => HasCat(s, d.Imei, c.Code))),
                     offlineToday = today.Where(e => e.Direction == Status.Inactive).Select(e => e.Imei).Distinct().Count(),
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
+                tnList = new { on = s.Settings.UseTnList, at = s.TnListAt, total = s.TnListTotal, reading = tnList.Reading, last = tnList.Last, offTn = s.Devices.Count(d => d.OffTn) },
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
                 tnPass = s.Running ? PassInfo(monitor.Passes, s, states, now) : null,
+                categoryCheck = new { lastPassAt = CategoryService.Health.LastPassAt, error = CategoryService.Health.Error, devices = CategoryService.Health.Devices },
                 alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
             };
+        });
+
+        app.MapPost("/api/tn-list/read", async (TnListService list, CancellationToken ct) =>
+        {
+            if (!store.Read().Settings.UseTnList) return Bad("Turn on \"Use TN's device list\" in Settings first.");
+            return Results.Ok(await list.ReadNowAsync(ct));
         });
 
         app.MapPost("/api/monitor/start", async (CancellationToken ct) => { await monitor.StartAsync(ct); return new { running = monitor.Running }; });
@@ -220,11 +245,28 @@ public static partial class Api
             finally { try { File.Delete(input); File.Delete(output); } catch (IOException) { } }
         });
 
-        app.MapDelete("/api/devices/{imei}", async (string imei, CancellationToken ct) =>
+        app.MapDelete("/api/devices/{imei}", async (string imei, AssignmentService assignments, CancellationToken ct) =>
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
-            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
+            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.Live.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
+            if (removed) { details.Delete(imei); try { app.Services.GetRequiredService<ContactStore>().Delete(imei); } catch (Microsoft.Data.Sqlite.SqliteException) { } try { assignments.ReleaseMissing(DateTimeOffset.UtcNow); } catch (Microsoft.Data.Sqlite.SqliteException) { } } // a removed device cannot stay assigned
             return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
+        });
+
+        // Everything APM sends about a device, owner included: this PC only (not on the relay's allow list).
+        object Full(string imei) => details.Read(imei) is var d ? new { at = d?.At, device = d?.Device, live = store.Read().Live.GetValueOrDefault(imei) } : null!;
+        bool Known(string imei) => Imports.IsImei(imei) && store.Read().Devices.Any(d => d.Imei == imei);
+        app.MapGet("/api/devices/{imei}/apm", (string imei) => Known(imei) ? Results.Ok(Full(imei)) : Results.NotFound(new { error = "Device not found." }));
+        app.MapPost("/api/devices/{imei}/apm/refresh", async (string imei, ApmClient apm, CancellationToken ct) =>
+        {
+            if (!Known(imei)) return Results.NotFound(new { error = "Device not found." });
+            var now = DateTimeOffset.UtcNow;
+            var r = (await apm.GetManyAsync([imei], now.AddMinutes(-30), now, false, true, ct))[imei];
+            if (!r.Ok) return Bad(r.Error ?? "APM did not answer.");
+            if (r.Json is null) return Bad("APM does not have this IMEI.");
+            details.Save(imei, r.Json, now);
+            if (r.Live is not null) await store.UpdateAsync(s => { if (s.Devices.Any(d => d.Imei == imei)) s.SetLive(imei, r.Live); return 0; }, false, ct);
+            return Results.Ok(Full(imei));
         });
 
         app.MapGet("/api/devices", async (HttpRequest req, CancellationToken ct) =>
@@ -243,7 +285,7 @@ public static partial class Api
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
                 "not-on-tn" => s.NotOnTn.ContainsKey(x.Device.Imei),
-                _ when filter.StartsWith("cat-", StringComparison.Ordinal) => s.Categories.GetValueOrDefault(x.Device.Imei)?.ContainsKey(filter[4..]) == true,
+                _ when filter.StartsWith("cat-", StringComparison.Ordinal) => HasCat(s, x.Device.Imei, filter[4..]),
                 _ => true
             }).Where(x => q.Length == 0 || x.Device.Imei.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Device.Vehicle.Contains(q, StringComparison.OrdinalIgnoreCase))
                 // Most recently updated first: the newer of TN and APM last data; never-seen devices last.
@@ -252,7 +294,7 @@ public static partial class Api
             {
                 total = rows.Count, page,
                 rows = rows.Skip((page - 1) * PageSize).Take(PageSize).Select(x => new
-                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Info.GetValueOrDefault(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, x.Device.Imei) })
+                { imei = x.Device.Imei, vehicle = x.Device.Vehicle, tn = x.State.Tn, apm = x.State.Apm, eventsToday = perDevice.GetValueOrDefault(x.Device.Imei), info = s.Latest(x.Device.Imei), notOnTn = s.NotOnTn.TryGetValue(x.Device.Imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, x.Device.Imei) })
             };
         });
 
@@ -262,7 +304,7 @@ public static partial class Api
             return s.Devices.Select(d =>
             {
                 var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
-                var info = s.Info.GetValueOrDefault(d.Imei);
+                var info = s.Latest(d.Imei);
                 if (Cause(st, info, s.Settings) is not { } c) return null;
                 var since = new[] { st.Tn.Confirmed == Status.Inactive ? st.Tn.LastDataAt ?? st.Tn.Since : null,
                     st.Apm.Confirmed == Status.Inactive ? st.Apm.LastDataAt ?? st.Apm.Since : null }.Where(t => t is not null).Min();
@@ -280,7 +322,7 @@ public static partial class Api
             var events = (await journal.ReadEventsAsync(today.AddDays(-90), today, ct)).Where(e => e.Imei == imei).OrderByDescending(e => e.ConfirmedAt).ToList();
             var readings = (await journal.RecentReadingsAsync(imei, 20, ct)).AsEnumerable().Reverse().ToList();
             var catHistory = (await journal.ReadCategoryChangesAsync(today.AddDays(-90), today, ct)).Where(c => c.Imei == imei).OrderByDescending(c => c.At).ToList();
-            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Info.GetValueOrDefault(imei), notOnTn = s.NotOnTn.TryGetValue(imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, imei), catHistory });
+            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Latest(imei), notOnTn = s.NotOnTn.TryGetValue(imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, imei), catHistory });
         });
 
         app.MapGet("/api/events", async (HttpRequest req, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>
@@ -309,7 +351,7 @@ public static partial class Api
                 var full = e with { Findings = await FindingsFor(e, journal, snapshot.Settings, ct) };
                 var node = System.Text.Json.JsonSerializer.SerializeToNode(full, json.Value.SerializerOptions)!.AsObject();
                 node["now"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Status.GetValueOrDefault(e.Imei) ?? DeviceState.New(e.Imei), json.Value.SerializerOptions);
-                node["info"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Info.GetValueOrDefault(e.Imei), json.Value.SerializerOptions);
+                node["info"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Latest(e.Imei), json.Value.SerializerOptions);
                 list.Add(node);
             }
             return Results.Ok(list);
@@ -326,6 +368,13 @@ public static partial class Api
         });
 
         // Category starts/clears in an IST day range (default today), newest first, with titles.
+        // Admin: judge every device again now (twice, so a category seen is confirmed) instead of waiting for the next minute.
+        app.MapPost("/api/categories/recalculate", async (CategoryService cats, CancellationToken ct) =>
+        {
+            await cats.PassAsync(DateTimeOffset.UtcNow, ct);
+            await cats.PassAsync(DateTimeOffset.UtcNow, ct);
+            return Results.Ok(new { at = CategoryService.Health.LastPassAt, devices = CategoryService.Health.Devices, changes = CategoryService.Health.Changes, error = CategoryService.Health.Error });
+        });
         app.MapGet("/api/categories", async (HttpRequest req, CancellationToken ct) =>
         {
             if (ReportRange(req, out var from, out var to) is { } bad) return Bad(bad);
@@ -349,6 +398,7 @@ public static partial class Api
             var data = Reports.SummaryData(range, history, snapshot, from, to, today, catChanges, null, loops);
             if (categoriesOnly) data = Reports.CategoryData(data);
             data = Reports.ForDownload(data);
+            if (!categoriesOnly) data = data with { Sheets = [.. data.Sheets, ("Device details", Reports.DetailRows(snapshot, details.Read))] };
             return Results.File(await Reports.RenderAsync(data, options.PythonExecutable, env.ContentRootPath, ct),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-{(categoriesOnly ? "categories" : "summary")}_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
         }
@@ -373,7 +423,7 @@ public static partial class Api
             (await vault.ReadAsync(ct)).ToDictionary(x => x.Key, x => x.Value.Username));
         app.MapPost("/api/credentials", async (CredentialRequest r, CredentialVault vault, WatchdogService watchdog, CancellationToken ct) =>
         {
-            if (r.PortalId is not ("tn-suraksha" or "apmconnect") ||
+            if (r.PortalId is not ("tn-suraksha" or "apmconnect" or "fota-ftp") ||
                 string.IsNullOrWhiteSpace(r.Username) || r.Username.Length > 200 ||
                 string.IsNullOrWhiteSpace(r.Password) || r.Password.Length > 500)
                 return Bad("Enter a username and password for a supported portal.");
@@ -381,7 +431,7 @@ public static partial class Api
             saved[r.PortalId] = new PortalCredential(r.Username.Trim(), r.Password);
             await vault.SaveAsync(saved, ct);
             if (r.PortalId == "apmconnect") monitor.ApmSessionError = null;
-            else watchdog.RestartLoginMonitor(); // the login monitor gets credentials only through its start environment
+            else if (r.PortalId == "tn-suraksha") watchdog.RestartLoginMonitor(); // the login monitor gets credentials only through its start environment
             return Results.Ok(new { saved = true, portalId = r.PortalId });
         });
 
@@ -427,7 +477,7 @@ public static partial class Api
         {
             RelaySettings? r = null;
             try { r = cfg.Read(); } catch (Exception e) when (e is IOException or System.Text.Json.JsonException or System.Security.SecurityException) { }
-            return Results.Ok(new { address = r?.Address ?? "ws://78.46.190.117:50201/relay/connect", keySet = r is not null, state = agent.State });
+            return Results.Ok(new { address = r?.Address ?? "ws://78.46.190.117:50201/relay/connect", keySet = r is not null, state = agent.State, problem = agent.LastError, remoteLogin = r?.RemoteLogin ?? false, certSha256 = r?.CertSha256 ?? "" });
         });
         app.MapPost("/api/relay", (RelayRequest body, RelayConfig cfg, RelayAgentService agent) =>
         {
@@ -435,7 +485,15 @@ public static partial class Api
             try { old = cfg.Read(); } catch (Exception e) when (e is IOException or System.Text.Json.JsonException or System.Security.SecurityException) { }
             if (body.Off == true) { cfg.Delete(); agent.Changed(); IssueLog.Current?.Write("relay", "info", "Remote viewer turned off"); return Results.Ok(new { state = "Off" }); }
             if (RelayConfig.Validate(body.Address, body.Key, old is not null) is { } error) return Bad(error);
-            cfg.Save(new RelaySettings(body.Address!.Trim(), string.IsNullOrEmpty(body.Key) ? old!.Key : body.Key));
+            if (RelayConfig.ValidatePin(body.CertSha256) is { } badPin) return Bad(badPin);
+            var pin = body.CertSha256 is null ? old?.CertSha256 ?? "" : RelayCert.Normalize(body.CertSha256); // null keeps it, empty clears it
+            var remoteLogin = body.RemoteLogin ?? old?.RemoteLogin ?? false;
+            if (RelayConfig.ValidateRemoteLogin(body.Address, remoteLogin) is { } gate)
+            {
+                if (body.RemoteLogin == true) return Bad(gate); // asked for it on a ws:// address: refuse
+                remoteLogin = false;                            // address moved off wss://: the old switch cannot stay on
+            }
+            cfg.Save(new RelaySettings(body.Address!.Trim(), string.IsNullOrEmpty(body.Key) ? old!.Key : body.Key, remoteLogin, pin));
             agent.Changed();
             return Results.Ok(new { state = "Connecting" });
         });
@@ -520,6 +578,8 @@ public static partial class Api
             await monitor.StopAsync(ct);
             await app.Services.GetRequiredService<WatchdogService>().CloseWorkersAsync(ct);
             var backup = await store.UpdateAsync(s => DataReset.Clear(store.DirectoryPath, s, DateTimeOffset.UtcNow), true, ct);
+            details.Forget();
+            try { app.Services.GetRequiredService<ContactStore>().Clear(); } catch (Microsoft.Data.Sqlite.SqliteException) { }
             IssueLog.Current?.Write("server", "info", "All device data cleared by the operator", "Backup: " + backup);
             return Results.Ok(new { backup });
         });

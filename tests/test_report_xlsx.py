@@ -8,7 +8,7 @@ import report_xlsx
 A, B = "861329084271502", "861329084271503"
 VISIBLE = ["Summary", "Device timeline", "Devices", "Category summary", "Category changes", "Offline events", "Online events", "Currently offline"]
 HIDDEN = ["_events_by_time", "_categories_now", "_category_starts", "_top_reasons"]
-CODES = ["A1", "A2", "B1", "B2", "B3", "B4", "B5", "B6"]
+CODES = ["A1", "A2", "A3", "B1", "B2", "B3", "B4", "B5", "B6"]
 
 def sample(empty=False):
     def rows(header, *data): return [header] + ([] if empty else [list(r) for r in data])

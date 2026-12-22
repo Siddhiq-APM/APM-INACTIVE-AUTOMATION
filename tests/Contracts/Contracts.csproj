@@ -7,6 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="apm-v2.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\..\ApmIa.csproj" />
   </ItemGroup>
 </Project>

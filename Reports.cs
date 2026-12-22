@@ -131,7 +131,7 @@ public static class Reports
         {
             var ds = state.Status.GetValueOrDefault(o.Imei);
             var other = ds is null ? "" : o.Server == Server.Tn ? $"APM {ds.Apm.Confirmed}" : $"TN {ds.Tn.Confirmed}";
-            var i = state.Info.GetValueOrDefault(o.Imei);
+            var i = state.Latest(o.Imei);
             return new[] { o.Imei, o.Vehicle, Srv(o.Server), o.Since is { } s ? Time(s) : "", o.Reason, other,
                 i is null ? "" : Time(i.At), i?.Csq is { } c ? N(c) : "", Num(i?.MainVolts), Num(i?.BatteryVolts), i?.Sim ?? "", i?.Firmware ?? "", CatsNow(state, o.Imei) };
         }));
@@ -237,7 +237,7 @@ public static class Reports
 
     /// <summary>The dashboard's cause label for a device now.</summary>
     static string CauseLabel(AppState state, string imei) =>
-        Api.Cause(state.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), state.Info.GetValueOrDefault(imei), state.Settings)?.Key switch
+        Api.Cause(state.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), state.Latest(imei), state.Settings)?.Key switch
         {
             null => "No issue now", "tn-server" => "TN not receiving", "apm-server" => "APM not receiving", "power" => "Power cut",
             "signal" => "Weak signal", "gps" => "No GPS", "battery" => "Battery low", _ => "No data anywhere",
@@ -261,7 +261,7 @@ public static class Reports
         foreach (var d in state.Devices)
         {
             var st = state.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
-            var info = state.Info.GetValueOrDefault(d.Imei);
+            var info = state.Latest(d.Imei);
             var open = state.Categories.GetValueOrDefault(d.Imei) ?? [];
             var perLoop = loops.Select(l => l.Open.GetValueOrDefault(d.Imei) ?? []).ToList();
             // Start: what the first loop saw, else what is open now.
@@ -293,6 +293,39 @@ public static class Reports
             rows.Add((MainCode(open.Keys), [.. row]));
         }
         return [[.. header], .. rows.OrderBy(r => r.Main is null).ThenBy(r => r.Main, StringComparer.Ordinal).ThenBy(r => r.Row[0], StringComparer.Ordinal).Select(r => r.Row)];
+    }
+
+    /// <summary>What APM knows about each device, one row each. The owner's name and mobile are left out on purpose: reports get shared.</summary>
+    public static IReadOnlyList<string[]> DetailRows(AppState state, Func<string, ApmDetails.Saved?> read)
+    {
+        var rows = new List<string[]> { new[] { "IMEI", "Plate", "Chassis", "Serial", "RTO", "Firmware", "Firmware last seen (IST)", "MCU", "MCU last seen (IST)",
+            "SIM 1 number", "SIM 1 ICCID", "SIM 1 operator", "SIM 2 number", "SIM 2 ICCID", "SIM 2 operator", "SIM 3 number", "SIM 3 ICCID", "SIM 3 operator",
+            "Distributor", "Sub-distributor", "Dealer", "Purchased on", "Added to app (IST)", "Details read at (IST)" } };
+        foreach (var d in state.Devices.OrderBy(d => d.Imei, StringComparer.Ordinal))
+        {
+            var saved = read(d.Imei);
+            string At(params object[] path)
+            {
+                if (saved is null) return "";
+                var e = saved.Device;
+                foreach (var p in path)
+                    if (p is string name ? e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out e)
+                        : e.ValueKind != JsonValueKind.Array || (int)p >= e.GetArrayLength() || (e = e[(int)p]).ValueKind == JsonValueKind.Undefined) return "";
+                return e.ValueKind switch { JsonValueKind.String => e.GetString()!, JsonValueKind.Number => e.GetRawText(), _ => "" };
+            }
+            // APM's times without an offset are UTC; year 1 means "not set".
+            DateTimeOffset? When(string name) => At("device", name) is { Length: > 0 } v && !v.StartsWith("0001-", StringComparison.Ordinal)
+                && DateTimeOffset.TryParse(v, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : null;
+            string Stamp(string name) => When(name) is { } t ? Time(t) : "";
+            var row = new List<string> { d.Imei, At("device", "plateNo") is { Length: > 0 } plate ? plate : d.Vehicle, At("device", "chassis"), At("device", "serial"), At("device", "rtoName"),
+                At("device", "firmwareVersion"), Stamp("firmwareLastSeenAt"), At("device", "mcuVersion"), Stamp("mcuLastSeenAt") };
+            for (var i = 0; i < 3; i++) row.AddRange([At("deviceInfo", "sims", i, "number"), At("deviceInfo", "sims", i, "iccid"), At("deviceInfo", "sims", i, "vendor")]);
+            row.AddRange([At("device", "distributorName"), At("device", "subDistributorName"), At("device", "dealerName"),
+                When("dateofUserPurchase") is { } bought ? bought.ToOffset(Ist).ToString("dd-MM-yyyy", CultureInfo.InvariantCulture) : "",
+                Time(d.AddedAt), saved is null ? "Not read yet" : Time(saved.At)]);
+            rows.Add([.. row]);
+        }
+        return rows;
     }
 
     /// <summary>Sheets left out of the downloads (15 Dec request); still built, since the category overview counts from them.</summary>

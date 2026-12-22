@@ -142,3 +142,121 @@ while _pid in _sp.run(["tasklist", "/FI", f"PID eq {_pid}"], capture_output=True
     assert _t.monotonic() < _deadline, "orphaned helper did not exit"
     _t.sleep(0.5)
 print("PY OK (orphan exit)")
+
+# 16 Dec screenshots: TN keeps its menu on an expired session ("Session out in 0-9:0-4"), so the menu alone is not
+# proof of a login; and "Read page error" leaves a page that is neither logged in nor the login form.
+from tn_state import session_expired, session_dialog, page_state
+assert session_expired("Session out in 0-9:0-4")
+assert session_expired("Session out in 00:0-1")
+assert not session_expired("Session out in 14:59")
+assert not session_expired("Session out in 00:00")
+assert not session_expired("VTU Tagging"), "timer missing: not proof of expiry"
+assert session_dialog("Read page error Unauthorized") and session_dialog("Read page error")
+assert not session_dialog("No Vehicle Details found") and not session_dialog(None)
+
+
+class TnPage:
+    """A TN tab: `login` = login form visible, `body` = its text. Loading it applies `after` (attribute changes)."""
+    def __init__(self, body="", login=False, hangs=False, after=None, url="https://stavlts.tn.gov.in/#"):
+        self.url, self.body, self.login, self.hangs, self.after, self.loads = url, body, login, hangs, after or {}, 0
+        self.handlers = []
+
+    def locator(self, sel):
+        page = self
+
+        class L:
+            first = property(lambda s: s)
+            async def count(s):
+                if page.hangs: await asyncio.sleep(3600)
+                return 1 if page.login and "captext" in sel else 0
+            async def inner_text(s, **kw):
+                if page.hangs: await asyncio.sleep(3600)
+                return page.body
+            async def is_visible(s): return "VTU Tagging" in sel and "VTU Tagging" in page.body
+        return L()
+
+    async def reload(self, **kw):
+        self.loads += 1; self.__dict__.update(self.after)
+
+    async def goto(self, url, **kw):
+        self.loads += 1; self.__dict__.update(self.after)
+
+    def on(self, event, handler): self.handlers.append(event)
+
+
+MENU = "VTU Tagging\nSession out in 14:59"
+EXPIRED = "VTU Tagging\nSession out in 0-9:0-4"
+assert asyncio.run(page_state(TnPage(login=True))) == "login"
+assert asyncio.run(page_state(TnPage(MENU))) == "in"
+assert asyncio.run(page_state(TnPage(EXPIRED))) == "dead", "expired session still showing the menu"
+assert asyncio.run(page_state(TnPage(""))) == "dead", "grey page after Read page error"
+_s = _t.monotonic()
+assert asyncio.run(page_state(TnPage(MENU, hangs=True), timeout=0.3)) == "unknown" and _t.monotonic() - _s < 3, "hung page is bounded"
+print("PY OK (page state)")
+
+# Keep-alive reloaded the login form every 4 minutes, wiping a half-typed CAPTCHA. It must leave that page alone.
+from tn_keepalive import keep_warm, choose_page
+def _warm(page): return asyncio.run(keep_warm(page, wait=0.5)), page.loads
+assert _warm(TnPage(login=True)) == ("login", 0), "login form is never reloaded"
+assert _warm(TnPage(MENU)) == ("in", 1), "a good session is reloaded to stay warm"
+assert _warm(TnPage(EXPIRED, after={"body": MENU})) == ("in", 1), "dead page that recovers"
+assert _warm(TnPage(EXPIRED, after={"body": "", "login": True})) == ("login", 1), "expired session reaches the login form"
+assert _warm(TnPage("")) == ("dead", 1), "still dead"
+_login, _in = TnPage(login=True), TnPage(MENU)
+assert asyncio.run(choose_page([_login, _in])) is _in, "a logged-in tab wins"
+assert asyncio.run(choose_page([TnPage(""), _login])) is _login, "never load over the operator's login form"
+
+# A search on a refused session must never report the device as missing or inactive.
+from tn_check import reload_unusable
+for _after, _want in (({"body": "", "login": True}, (True, False)), ({"body": MENU}, (False, True))):
+    _out = build_result("1")
+    asyncio.run(reload_unusable(TnPage(EXPIRED, after=_after), _out))
+    assert (_out["notAuthenticated"], bool(_out["error"])) == _want and not _out["ok"] and not _out["notFound"], _out
+print("PY OK (dead page repair)")
+
+# A tab opened by a reset was never auto-filled (the page list was built once, at attach), and the monitor quit
+# whenever worker 1's Chrome closed (15 Dec 17:33, 17:59).
+from launch_login_browser import current_tn_pages
+_old, _new, _other = TnPage(MENU), TnPage(login=True), TnPage(url="about:blank")
+_w1, _w2 = _Conn(False, [_old]), _Conn(True, [_old, _other])
+assert current_tn_pages({9323: _w1, 9324: _w2}, "stavlts") == [_old], "worker 1 gone: the others still count"
+_w2.contexts[0].pages.append(_new)
+assert current_tn_pages({9323: _w1, 9324: _w2}, "stavlts") == [_old, _new], "a replaced tab is picked up"
+assert asyncio.run(_llb.authenticated(TnPage(MENU), "tn")) is True
+assert asyncio.run(_llb.authenticated(TnPage(EXPIRED), "tn")) is False, "expired session is not logged in"
+print("PY OK (login monitor)")
+
+# Workers 11-15 could never be relaunched: "invalid choice: '12'" (laptop, 15 Dec 17:31).
+import worker_recovery as _wr
+_calls = []
+_wr.cdp_available = lambda slot: True
+_wr.port_in_use = lambda slot: False
+_wr.stop_slot = lambda slot: _calls.append(("stop", slot))
+_wr.launch_slot = lambda slot, portal: _calls.append(("launch", slot))
+assert _wr.parse_args(["--slot", "15", "--portal", "tn-suraksha"]).slot == 15
+try:
+    _wr.parse_args(["--slot", "16", "--portal", "tn-suraksha"]); raise AssertionError("slot 16 must be rejected")
+except SystemExit:
+    pass
+assert _wr.recover_slot(12, "tn-suraksha") and _calls == [], "a Chrome that answers is left alone"
+assert _wr.recover_slot(12, "tn-suraksha", force=True) and _calls == [("stop", 12), ("launch", 12)], "--force restarts a hung one"
+print("PY OK (worker recovery)")
+
+# Final review, 16 Dec. A page that could not be read in time is unknown, not dead: it may be a slow login form.
+_h = TnPage(login=True, hangs=True)
+import tn_state as _ts
+_read = _ts.READ_TIMEOUT; _ts.READ_TIMEOUT = 0.3
+assert asyncio.run(keep_warm(_h, wait=0.5)) == "unknown" and _h.loads == 0, "an unreadable page is never loaded over"
+_out = build_result("1"); asyncio.run(reload_unusable(_h, _out))
+assert _h.loads == 0 and _out["error"] and not _out["notAuthenticated"], _out
+_ts.READ_TIMEOUT = _read
+_f = TnPage(login=True); _out = build_result("1"); asyncio.run(reload_unusable(_f, _out))
+assert _f.loads == 0 and _out["notAuthenticated"], "login form on screen: reported, never reloaded"
+# An address with "login" but no form (a 502 page) has no CAPTCHA to type: load TN again instead of waiting forever.
+_p502 = TnPage("502 Bad Gateway", url="https://stavlts.tn.gov.in/login", after={"body": MENU, "url": "https://stavlts.tn.gov.in/#"})
+assert _warm(_p502) == ("in", 1), "login address without a form is repaired"
+# TN down: the tab becomes chrome-error://. That is a page to load again, not a hung tab to restart Chrome for.
+_err = TnPage("This site can't be reached", url="chrome-error://chromewebdata/")
+assert asyncio.run(tn_page(type("C", (), {"pages": [_err]})(), lambda: 1)) is _err, "error page is a TN tab"
+assert asyncio.run(page_state(_err)) == "dead"
+print("PY OK (final review)")
