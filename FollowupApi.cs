@@ -104,7 +104,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/{id:long}/tick", (HttpContext c, long id, TickBody b) => AuthApi.Run(c, () => { followups.Tick(Me(c), id, b.Step ?? "", b.Done, b.Note, b.Choice, now()); return Ok(new { ticked = true }); }));
         app.MapPost("/api/followup/{imei}/confirm-category", (HttpContext c, string imei, ConfirmBody b) => AuthApi.Run(c, () => { followups.ConfirmCategory(Me(c), imei, b.Category ?? "", now()); return Ok(new { confirmed = b.Category }); }));
         app.MapPost("/api/followup/{id:long}/entry", (HttpContext c, long id, EntryBody b) => AuthApi.Run(c, () =>
-            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup), b.SubCategory, b.Solution, b.ActionBucket, b.LetterStatus, Day(b.LetterDate), b.VoiceEn, b.VoiceOrig, b.VoiceLang, b.TomorrowCategory), now()) })));
+            Ok(new { id = followups.AddEntry(Me(c), id, new(b.CallOutcome, b.CustomerSaid, b.DeviceStatus, b.PendingStatus, b.FinalStatus, b.Remarks, Day(b.NextFollowup), b.SubCategory, b.Solution, b.ActionBucket, b.LetterStatus, Day(b.LetterDate), b.VoiceEn, b.VoiceOrig, b.VoiceLang, b.TomorrowCategory), now(), c.RequestServices.GetRequiredService<FreshCheckService>().Latest(followups.ImeiOf(id) ?? "")) })));
         // The fresh check is looked up on the server (never trusted from the page); until it exists a live close is refused.
         app.MapPost("/api/followup/{imei}/check", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
@@ -136,7 +136,13 @@ public static class FollowupApi
         app.MapGet("/api/followup/my-report.xlsx", (HttpContext c) =>
         {
             var today = JournalStore.IstDay(now()); var q = c.Request.Query;
-            try { return Results.File(c.RequestServices.GetRequiredService<MyReports>().Workbook(Me(c), D(q["from"], today), D(q["to"], today), long.TryParse(q["person"], out var p) ? p : null), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-my-followup_{today:yyyy-MM-dd}.xlsx"); }
+            try
+            {
+                DateOnly f = D(q["from"], today), to = D(q["to"], today); if (to < f) (f, to) = (to, f);
+                var (bytes, who) = c.RequestServices.GetRequiredService<MyReports>().Workbook(Me(c), f, to, long.TryParse(q["person"], out var p) ? p : null);
+                var slug = System.Text.RegularExpressions.Regex.Replace(who, @"[^A-Za-z0-9]+", "_").Trim('_');
+                return Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"{(slug.Length == 0 ? "Report" : slug)}_followup_{f:yyyy-MM-dd}{(f == to ? "" : $"_to_{to:yyyy-MM-dd}")}.xlsx");
+            }
             catch (ForbiddenException e) { return Results.Json(new { error = e.Message }, statusCode: 403); }
             catch (Microsoft.Data.Sqlite.SqliteException) { return Results.Json(new { error = AuthGuard.DatabaseDown }, statusCode: 503); }
         });
@@ -212,7 +218,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/voice/install", (HttpContext c) => AuthApi.Run(c, () => { installer.Start(); return Ok(new { state = installer.State }); }));
         app.MapGet("/api/followup/voice/{id}", (HttpContext c, string id) => AuthApi.Run(c, () => Ok(voice.State(Me(c), id))));
         app.MapGet("/api/followup/pulse", (HttpContext c) => AuthApi.Run(c, () => Ok(new { monitoring = store.Read().Running, myOpen = svc.OpenOf(Me(c).UserId).Count, alerts = AlertService.ForRole(alerts.For(Me(c).UserId, true), Me(c).Role).Count() })));
-        app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(AlertService.ForRole(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1"), Me(c).Role).Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
+        app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(AlertService.ForRole(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1"), Me(c).Role).Select(a => new { id = a.Id, kind = a.Kind, subject = AlertService.FullImei(a.Subject, a.Imei), imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));
     }
 }

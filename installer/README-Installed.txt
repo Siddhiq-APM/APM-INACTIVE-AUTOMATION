@@ -241,3 +241,11 @@ NEW IN VERSION 2.18.1
 
 NEW IN VERSION 2.18.2
   Fix: the new logo now shows as the icon of the installer and the app (the icon file is rewritten in the older format Windows setup tools read).
+
+NEW IN VERSION 2.18.3
+  Alerts open from any page (the bell in the header), always show the full IMEI, and Support no longer gets the red TN-inactive pop-up.
+  Firmware now follows the newest packet when you press Check now (it stayed at the old version before).
+  My work: Pending devices box and pending first in My devices; TN last data column; table fits the screen.
+  A note with a Final status closes the follow-up; new status "Solved - Device Live on TN".
+  Skip to another device: close the device you are on with a final status and go on.
+  Follow-up report: opens with your name and totals, sign-off lines, and the file name starts with your name.

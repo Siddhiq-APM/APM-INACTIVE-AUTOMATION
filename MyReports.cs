@@ -33,7 +33,7 @@ public sealed class MyReports(FollowupDb db)
 
     /// <summary>The same window as an Excel file: one row per person per day (first sign-in, sign-out or last activity, time on the app, counts) and every note written.
     /// The notes sheet has the person's own remarks but never the voice text, and no owner, address or mobile number.</summary>
-    public byte[] Workbook(Session viewer, DateOnly from, DateOnly to, long? person)
+    public (byte[] Bytes, string Person) Workbook(Session viewer, DateOnly from, DateOnly to, long? person)
     {
         if (viewer.Role == Role.Support) { if (person is { } p && p != viewer.UserId) throw new ForbiddenException("You can only see your own report."); person = viewer.UserId; }
         if (to < from) (from, to) = (to, from);
@@ -57,6 +57,7 @@ public sealed class MyReports(FollowupDb db)
         var closed = Rows("SELECT f.assignee_id, substr(datetime(f.closed_at, '+330 minutes'), 1, 10), COUNT(*) FROM followups f WHERE f.closed_at >= $a AND f.closed_at < $b AND ($p IS NULL OR f.assignee_id = $p) GROUP BY 1, 2", 3)
             .ToDictionary(x => (x[0], x[1]), x => x[2]);
         var summary = new List<string[]> { new[] { "Date", "Person", "First sign-in (IST)", "Signed out / last activity (IST)", "How it ended", "Time on the app (h:mm)", "Notes written", "Devices followed up", "Follow-ups closed" } };
+        int dayCount = 0, noteSum = 0, devSum = 0, closeSum = 0; var spent = TimeSpan.Zero;
         foreach (var d in days)
         {
             var first = d[3].Length > 0 ? T(d[3]) : (DateTimeOffset?)null; var outAt = d[4].Length > 0 ? T(d[4]) : (DateTimeOffset?)null; var last = T(d[5]);
@@ -64,11 +65,23 @@ public sealed class MyReports(FollowupDb db)
             counts.TryGetValue((d[0], d[2]), out var n); closed.TryGetValue((d[0], d[2]), out var cl);
             summary.Add([d[2], d[1], first is null ? "(signed in earlier)" : Hm(first), Hm(end), outAt is null ? "last activity (did not sign out)" : "signed out",
                 span is { } s ? $"{(int)s.TotalHours}:{s.Minutes:00}" : "", n.Item1 ?? "0", n.Item2 ?? "0", cl ?? "0"]);
+            dayCount++; noteSum += int.Parse(n.Item1 ?? "0"); devSum += int.Parse(n.Item2 ?? "0"); closeSum += int.Parse(cl ?? "0"); spent += span ?? TimeSpan.Zero;
         }
         var notes = new List<string[]> { new[] { "Date", "Time (IST)", "Person", "IMEI", "Category", "Call outcome", "Customer said", "Device status", "Pending status", "Final status", "Sub-category", "Solution", "Action", "Next follow-up", "Tomorrow category", "Remarks" } };
         foreach (var r in Rows("SELECT e.at, u.display_name, f.imei, f.category, e.call_outcome, e.customer_said, e.device_status, e.pending_status, e.final_status, e.sub_category, e.solution, e.action_bucket, e.next_followup, e.tomorrow_category, e.remarks " +
             "FROM followup_entries e JOIN followups f ON f.id = e.followup_id JOIN users u ON u.id = e.by_id WHERE e.at >= $a AND e.at < $b AND ($p IS NULL OR e.by_id = $p) ORDER BY e.at", 15))
         { var t = T(r[0]); notes.Add([t.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Hm(t), .. r[1..]]); }
-        return Xlsx.Build([("Days", summary), ("Notes", notes)]);
+        var who = person is null ? "All team" : Rows("SELECT display_name FROM users WHERE id = $p", 1).FirstOrDefault()?[0] ?? "Unknown";
+        var cover = new List<string[]>
+        {
+            new[] { "APM Inactive Automation – Follow-up report", "" }, new[] { "Prepared for", who },
+            new[] { "Period", $"{from.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)} to {to.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)} (India time)" },
+            new[] { "Generated", DateTimeOffset.UtcNow.ToOffset(Ist).ToString("dd MMM yyyy, HH:mm", CultureInfo.InvariantCulture) + " IST" }, new[] { "", "" },
+            new[] { "Days on the app", dayCount.ToString(CultureInfo.InvariantCulture) }, new[] { "Time on the app (h:mm)", $"{(int)spent.TotalHours}:{spent.Minutes:00}" },
+            new[] { "Notes written", noteSum.ToString(CultureInfo.InvariantCulture) }, new[] { "Devices followed up (added up per day)", devSum.ToString(CultureInfo.InvariantCulture) },
+            new[] { "Follow-ups closed", closeSum.ToString(CultureInfo.InvariantCulture) }, new[] { "", "" },
+            new[] { "Prepared by", who }, new[] { "Signature and date", "" }, new[] { "Reviewed by (team lead)", "" }, new[] { "Signature and date", "" },
+        };
+        return (Xlsx.Build([("Report", cover), ("Days", summary), ("Notes", notes)]), who);
     }
 }

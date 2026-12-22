@@ -102,5 +102,7 @@ static class ReminderTests
         await rem.TickAsync(later.AddHours(5));
         T.Equal(1, alerts.For(a.UserId, false).Count(x => x.Kind == AlertKind.Reminder && x.Imei == Imei(2)), "no reminder for a resumed pause");
         SqliteConnection.ClearAllPools();
+        T.Equal("Device 861329081190358 is due for follow-up today.", AlertService.FullImei("Device 190358 is due for follow-up today.", "861329081190358"), "an old alert that names the last digits shows the whole IMEI");
+        T.Equal("Device 861329081190358 is due", AlertService.FullImei("Device 861329081190358 is due", "861329081190358"), "a full IMEI is left alone");
     }
 }

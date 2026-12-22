@@ -305,7 +305,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         if (e.NextFollowup is { } d && d < JournalStore.IstDay(now)) throw new ClaimRefused("The next follow-up date cannot be in the past.");
     }
 
-    public long AddEntry(Session by, long followupId, FollowupEntry entry, DateTimeOffset now)
+    public long AddEntry(Session by, long followupId, FollowupEntry entry, DateTimeOffset now, FreshCheckResult? check = null)
     {
         var f = Mine(by, followupId, now);
         Validate(entry, now);
@@ -322,12 +322,15 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         var (mo, ms) = FollowupMap.FromSub(entry.SubCategory); // what the sub-category already says about the call; the person's own choice always wins
         if (string.IsNullOrEmpty(entry.CallOutcome) && mo is not null || string.IsNullOrEmpty(entry.CustomerSaid) && ms is not null)
             entry = entry with { CallOutcome = string.IsNullOrEmpty(entry.CallOutcome) ? mo : entry.CallOutcome, CustomerSaid = string.IsNullOrEmpty(entry.CustomerSaid) ? ms : entry.CustomerSaid };
+        // A note closes the follow-up when it names a final status, or has a next date after today (then it comes back as pending that day).
+        var future = entry.NextFollowup is { } nd && nd > JournalStore.IstDay(now);
+        string? closeAs = entry.FinalStatus is { Length: > 0 } fs ? (future && fs is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn ? "Follow-up in Progress" : fs) : future ? "Follow-up in Progress" : null;
+        if (closeAs is null && entry.PendingStatus == "No Pending – Closed") throw new ClaimRefused("To close this follow-up choose a final status, or give a next follow-up date.");
+        if (closeAs is not null) CheckLive(closeAs, check, now);
         var id = Insert(f, by.UserId, entry, now);
         var said = string.Join(' ', new[] { entry.CallOutcome, entry.CustomerSaid, entry.DeviceStatus, entry.PendingStatus, entry.FinalStatus }.Where(x => !string.IsNullOrEmpty(x)));
         audit.Write(by.UserId, "followup.entry", f.Imei, ((said + " " + entry.Remarks).Trim() is { Length: > 300 } t ? t[..300] : (said + " " + entry.Remarks).Trim()) + (entry.NextFollowup is { } d ? $" (next {d:yyyy-MM-dd})" : ""), now);
-        // A note with a next follow-up date after today closes this follow-up for now: the device stays with the person and comes back as pending on that day.
-        if (entry.NextFollowup is { } nd && nd > JournalStore.IstDay(now))
-            Close(by, followupId, entry.FinalStatus is { } fs && fs != FollowupCodes.SolvedLive ? fs : "Follow-up in Progress", entry.NextFollowup, null, now);
+        if (closeAs is not null) Close(by, followupId, closeAs, entry.NextFollowup, check, now);
         return id;
     }
 
@@ -344,18 +347,23 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         return (long)q.ExecuteScalar()!;
     }
 
+    /// <summary>Closing as live needs a fresh check: TN and APM both live, or for "live on TN" TN live (the device may still be off APM).</summary>
+    static void CheckLive(string status, FreshCheckResult? check, DateTimeOffset now)
+    {
+        if (status != FollowupCodes.SolvedLive && status != FollowupCodes.SolvedLiveTn) return;
+        var tnOnly = status == FollowupCodes.SolvedLiveTn;
+        if (check is null) throw new ClaimRefused(tnOnly ? "Run a fresh check first: closing as live on TN needs TN live right now." : "Run a fresh check first: closing as live needs TN and APM both live right now.");
+        if (now - check.At > FreshFor || check.At > now) throw new ClaimRefused("The check is older than 10 minutes. Run it again.");
+        if (check.Tn != Status.Active || (!tnOnly && check.Apm != Status.Active)) throw new ClaimRefused(tnOnly ? "The fresh check does not show TN live." : "The fresh check does not show both TN and APM live.");
+    }
+
     /// <summary>Closes the follow-up. As live it needs a fresh check (TN and APM both live, under 10 minutes old). With a next follow-up date the device stays with its
     /// owner on hold until that day; otherwise it is released.</summary>
     public void Close(Session by, long followupId, string finalStatus, DateOnly? nextFollowup, FreshCheckResult? check, DateTimeOffset now)
     {
         var f = Mine(by, followupId, now);
         Validate(new(null, null, null, null, finalStatus, null, nextFollowup), now);
-        if (finalStatus == FollowupCodes.SolvedLive)
-        {
-            if (check is null) throw new ClaimRefused("Run a fresh check first: closing as live needs TN and APM both live right now.");
-            if (now - check.At > FreshFor || check.At > now) throw new ClaimRefused("The check is older than 10 minutes. Run it again.");
-            if (check.Tn != Status.Active || check.Apm != Status.Active) throw new ClaimRefused("The fresh check does not show both TN and APM live.");
-        }
+        CheckLive(finalStatus, check, now);
         Insert(f, by.UserId, new(null, null, null, null, finalStatus, "Closed", nextFollowup), now);
         using (var c = db.Open())
         {

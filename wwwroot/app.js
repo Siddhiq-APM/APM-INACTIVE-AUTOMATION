@@ -302,7 +302,7 @@ function addEvents(list, announce) {
   newest = events[0].confirmedAt;
   if (announce) {
     const tnOff = fresh.filter(e => e.server === 'Tn' && e.direction === 'Inactive');
-    if (tnOff.length) { toast('TN inactive: ' + tnOff.map(e => e.imei).join(', '), true); if (status?.settings?.sound) beep(); }
+    if (tnOff.length && (window.ME || {}).role !== 'Support') { toast('TN inactive: ' + tnOff.map(e => e.imei).join(', '), true); if (status?.settings?.sound) beep(); }
   }
 }
 // TN logged out while monitoring: beep now and every 60 s (if sound is on) and flag the tab title until fixed.

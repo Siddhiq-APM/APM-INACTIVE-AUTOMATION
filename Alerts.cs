@@ -47,6 +47,10 @@ public sealed class AlertService(FollowupDb db)
         return list.Where(a => a.Kind != AlertKind.Stopped || a.Id == newestStopped);
     }
 
+    /// <summary>Older alerts name a device by its last digits ("Device 190358"): show the whole IMEI the alert is about.</summary>
+    public static string FullImei(string subject, string? imei) =>
+        imei is { Length: 15 } ? System.Text.RegularExpressions.Regex.Replace(subject, @"(?<!\d)\d{4,14}(?!\d)", m => imei.EndsWith(m.Value) ? imei : m.Value) : subject;
+
     /// <summary>Only the person's own alerts can be marked read.</summary>
     public void MarkRead(long userId, long alertId)
     {

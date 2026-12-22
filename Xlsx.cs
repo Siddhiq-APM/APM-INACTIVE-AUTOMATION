@@ -37,7 +37,7 @@ public static class Xlsx
                 types.Append($"<Override PartName=\"/xl/worksheets/sheet{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
                 book.Append($"<sheet name=\"{X(sheets[n - 1].Name)}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>");
                 rels.Append($"<Relationship Id=\"rId{n}\" Type=\"{Rel}/worksheet\" Target=\"worksheets/sheet{n}.xml\"/>");
-                var sb = new StringBuilder(Decl + $"<worksheet xmlns=\"{Main}\"><sheetData>");
+                var sb = new StringBuilder(Decl + $"<worksheet xmlns=\"{Main}\"><cols><col min=\"1\" max=\"20\" width=\"24\" customWidth=\"1\"/></cols><sheetData>");
                 var r = 0;
                 foreach (var row in sheets[n - 1].Rows)
                 {

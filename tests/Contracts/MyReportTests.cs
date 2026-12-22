@@ -48,10 +48,11 @@ static class MyReportTests
         // Excel: sign-in, sign-out and the notes
         var audit = new Audit(db);
         audit.Write(a.UserId, "login", null, null, T0.AddMinutes(-30)); audit.Write(a.UserId, "logout", null, null, T0.AddHours(2));
-        byte[] wb = rep.Workbook(a, day, day, null);
+        var (wb, who) = rep.Workbook(a, day, day, null);
         List<string[]> Sh(int n) { using var z = new System.IO.Compression.ZipArchive(new MemoryStream(wb)); using var s = z.GetEntry($"xl/worksheets/sheet{n}.xml")!.Open();
             System.Xml.Linq.XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"; return [.. System.Xml.Linq.XDocument.Load(s).Descendants(ns + "row").Select(r => r.Descendants(ns + "t").Select(x => x.Value).ToArray())]; }
-        var days = Sh(1); var notes = Sh(2);
+        var cover = Sh(1); var days = Sh(2); var notes = Sh(3);
+        T.True(cover[1][1] == who && who == a.DisplayName && cover.Any(r => r[0] == "Notes written" && r[1] == "3"), "the report opens with the person's name and the totals");
         T.Equal(2, days.Count, "a header and one day for Sam");
         var ist = TimeSpan.FromHours(5.5);
         T.Equal(T0.AddMinutes(-30).ToOffset(ist).ToString("HH:mm"), days[1][2], "first sign-in");
