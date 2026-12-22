@@ -101,7 +101,7 @@ def check(label, condition, detail=""):
 
 
 def iso(t):
-    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return t.astimezone(IST).strftime("%Y-%m-%dT%H:%M:%SZ")  # APM writes India wall-clock digits
 
 
 def pvt(imei, when, power="1"):

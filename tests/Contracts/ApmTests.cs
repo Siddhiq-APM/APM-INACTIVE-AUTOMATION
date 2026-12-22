@@ -16,10 +16,11 @@ static class ApmTests
         """;
         var r = ApmClient.Parse(200, sample);
         T.True(r.Ok, "parse ok");
-        T.Equal(DateTimeOffset.Parse("2026-12-12T05:30:00Z"), r.LatestDataAt!.Value, "latest");
-        T.Equal(DateTimeOffset.Parse("2026-12-12T05:30:00Z"), r.Logs[0].LogAt, "newest first");
+        T.Equal(DateTimeOffset.Parse("2026-12-12T00:00:00Z"), r.LatestDataAt!.Value, "latest: APM digits are India time, so 05:30 is 00:00 UTC");
+        T.Equal(DateTimeOffset.Parse("2026-12-12T00:00:00Z"), r.Logs[0].LogAt, "newest first");
         var naive = ApmClient.Parse(200, """{"item1":{"deviceTime":"2026-12-12T05:20:00"}}""");
-        T.Equal(DateTimeOffset.Parse("2026-12-12T05:20:00Z"), naive.LatestDataAt!.Value, "offset-less is UTC");
+        T.Equal(DateTimeOffset.Parse("2026-12-11T23:50:00Z"), naive.LatestDataAt!.Value, "offset-less is India time");
+        T.Equal(naive.LatestDataAt, ApmClient.Parse(200, """{"item1":{"deviceTime":"2026-12-12T05:20:00+00:00"}}""").LatestDataAt, "a +00:00 label does not change the digits");
         var none = ApmClient.Parse(200, """{"device":{"lastData":"0001-01-01T00:00:00"}}""");
         T.True(none.Ok && none.LatestDataAt is null, "no data");
         T.False(ApmClient.Parse(200, """{"success":false,"message":"bad"}""").Ok, "success false");

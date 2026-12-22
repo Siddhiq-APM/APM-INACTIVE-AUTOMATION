@@ -204,8 +204,8 @@ public static class FollowupApi
         app.MapGet("/api/followup/voice/install", (HttpContext c) => AuthApi.Run(c, () => Ok(new { state = installer.State, bytes = installer.TotalBytes, parts = VoiceInstaller.Default.Select(p => new { name = p.Name, bytes = p.Bytes }) })));
         app.MapPost("/api/followup/voice/install", (HttpContext c) => AuthApi.Run(c, () => { installer.Start(); return Ok(new { state = installer.State }); }));
         app.MapGet("/api/followup/voice/{id}", (HttpContext c, string id) => AuthApi.Run(c, () => Ok(voice.State(Me(c), id))));
-        app.MapGet("/api/followup/pulse", (HttpContext c) => AuthApi.Run(c, () => Ok(new { monitoring = store.Read().Running, myOpen = svc.OpenOf(Me(c).UserId).Count, alerts = alerts.For(Me(c).UserId, true).Count })));
-        app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1").Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
+        app.MapGet("/api/followup/pulse", (HttpContext c) => AuthApi.Run(c, () => Ok(new { monitoring = store.Read().Running, myOpen = svc.OpenOf(Me(c).UserId).Count, alerts = AlertService.ForRole(alerts.For(Me(c).UserId, true), Me(c).Role).Count() })));
+        app.MapGet("/api/followup/alerts", (HttpContext c) => AuthApi.Run(c, () => Ok(AlertService.ForRole(alerts.For(Me(c).UserId, c.Request.Query["unread"] == "1"), Me(c).Role).Select(a => new { id = a.Id, kind = a.Kind, subject = a.Subject, imei = a.Imei, at = a.CreatedAt, dueAt = a.DueAt, read = a.ReadAt != null }))));
         app.MapPost("/api/followup/alerts/{id:long}/read", (HttpContext c, long id) => AuthApi.Run(c, () => { alerts.MarkRead(Me(c).UserId, id); return Ok(new { read = true }); }));
     }
 }

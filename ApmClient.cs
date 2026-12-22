@@ -41,7 +41,8 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
             if (!creds.TryGetValue("apmconnect", out var c) || string.IsNullOrEmpty(c.Username) || string.IsNullOrEmpty(c.Password))
                 return All(imeis, Fail("APM credentials not saved"));
             if (from > to) from = to.AddHours(-1);
-            static string Z(DateTimeOffset t) => t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+            // APM compares the window against its India wall-clock log times digit by digit, so the window is sent as IST digits.
+            static string Z(DateTimeOffset t) => t.ToOffset(IstOffset).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
             var body = JsonSerializer.Serialize(new { username = c.Username, password = c.Password, imeis, imei = imeis[0], isLogNeeded = includeLogs,
                 isFirmwareNeeded = details, isMCUNeeded = details, fromDate = Z(from), toDate = Z(to) });
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -144,10 +145,13 @@ public sealed class ApmClient(HttpClient http, CredentialVault vault, IOptions<M
     static DateTimeOffset? Time(JsonElement e, params string[] path)
     {
         var s = Text(e, path);
-        // Offset-less timestamps are treated as UTC (live check deferred to Task 14).
+        // APM writes India wall-clock digits (confirmed 22 Dec 2026 against the packet's own UTC time and the portal), whatever label follows them.
+        // So the digits are taken as IST and the label is ignored.
         return string.IsNullOrEmpty(s) || s.StartsWith("0001-") ||
-            !DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t) ? null : t;
+            !DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? null : new DateTimeOffset(t.DateTime, IstOffset).ToUniversalTime();
     }
+
+    static readonly TimeSpan IstOffset = TimeSpan.FromMinutes(330);
 }
 
 public static class ApmSchedule

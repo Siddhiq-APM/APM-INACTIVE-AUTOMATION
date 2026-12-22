@@ -226,3 +226,6 @@ NEW IN VERSION 2.17.6
 
 NEW IN VERSION 2.17.7
   Admin: Send command has a "Custom command..." choice (one device or a list) - type any command without spaces; resets are still refused. Firmware: two commands, GSM (SETFOTA) and GPS (SETMOTA), each with its own firmware file per device type in Settings > Commands; both are off until switched on. The sign-in and password forms have a Show/Hide button.
+
+NEW IN VERSION 2.17.8
+  Fix: times from APM are India time. Before this, Check now, Device data, raw data and the live/not-live decision read APM 5 hours 30 minutes off, so a device that sent new data (for example after a firmware update) kept showing old firmware and old packets. Alerts: Support see only their own work alerts, team alerts stay with leads and admins, and only the newest "you left devices unfinished" notice shows.

@@ -38,6 +38,15 @@ public sealed class AlertService(FollowupDb db)
         return all;
     }
 
+    /// <summary>What this role should see: team alerts (someone claimed, a reminder gone late) are for leads and admins only, even if the person
+    /// held another role when they were raised; and only the newest "you left devices unfinished" notice is kept, as each one replaces the last.</summary>
+    public static IEnumerable<Alert> ForRole(IEnumerable<Alert> alerts, Role role)
+    {
+        var list = alerts.Where(a => role is Role.Lead or Role.Admin || a.Kind is not (AlertKind.Claim or AlertKind.Late)).ToList();
+        var newestStopped = list.Where(a => a.Kind == AlertKind.Stopped).Select(a => (long?)a.Id).Max();
+        return list.Where(a => a.Kind != AlertKind.Stopped || a.Id == newestStopped);
+    }
+
     /// <summary>Only the person's own alerts can be marked read.</summary>
     public void MarkRead(long userId, long alertId)
     {

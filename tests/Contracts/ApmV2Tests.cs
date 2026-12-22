@@ -42,9 +42,9 @@ static class ApmV2Tests
         T.True(old["b"].Ok && old["a"].Error == ApmClient.LeftOut, "old layout belongs only to the device it names");
 
         ApmResult One(string device) => ApmClient.ParseMany(200, "{\"devices\":[{\"imei\":\"a\",\"found\":true," + device + "}]}", ["a"])["a"];
-        T.Equal(DateTimeOffset.Parse("2026-12-16T20:00:00Z"), One("\"item1\":{\"deviceTime\":\"2026-12-16T20:00:00Z\"},\"item2\":{\"deviceDate\":\"2026-12-17T00:00:00Z\"}").LatestDataAt!.Value, "a bare date never beats a real time");
+        T.Equal(DateTimeOffset.Parse("2026-12-16T14:30:00Z"), One("\"item1\":{\"deviceTime\":\"2026-12-16T20:00:00Z\"},\"item2\":{\"deviceDate\":\"2026-12-17T00:00:00Z\"}").LatestDataAt!.Value, "a bare date never beats a real time");
         ApmResult Day(DateTimeOffset d) => One("\"item2\":{\"deviceDate\":\"" + d.ToString("yyyy-MM-dd") + "T00:00:00Z\"}");
-        T.Equal(DateTimeOffset.Parse("2026-10-11T00:00:00Z"), Day(DateTimeOffset.Parse("2026-10-11T00:00:00Z")).LatestDataAt!.Value, "a long past day is used when it is all there is");
+        T.Equal(DateTimeOffset.Parse("2026-10-10T18:30:00Z"), Day(DateTimeOffset.Parse("2026-10-11T00:00:00Z")).LatestDataAt!.Value, "a long past day is used when it is all there is");
         T.True(Day(DateTimeOffset.UtcNow) is { Ok: true, LatestDataAt: null }, "today without a time says nothing: Unknown, not Inactive");
         T.True(Day(DateTimeOffset.UtcNow.AddDays(-1)).LatestDataAt is null, "yesterday without a time: could still be recent");
         T.Null(One("\"item1\":{\"deviceTime\":\"2026-12-17T06:00:00Z\",\"mainPowerStatus\":1e999}").Live!.MainVolts, "a number that cannot be saved is dropped");
