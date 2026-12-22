@@ -213,3 +213,6 @@ NEW IN VERSION 2.17.2
 
 NEW IN VERSION 2.17.3  (found by testing the Support pages)
   FIXED: saving a note without dictation failed on every device (the page sent a wrong value for the voice text). Check now now keeps the fresh power, battery, signal and GPS, so Device data matches what it just read. The SOP guide says its device counts are by main category. A refused request now says why.
+
+NEW IN VERSION 2.17.4
+  After Check now finishes, the Device data card updates itself with the fresh power, battery, signal and GPS (before, you had to reopen the device).
