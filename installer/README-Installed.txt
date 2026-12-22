@@ -238,3 +238,6 @@ NEW IN VERSION 2.18.0
 
 NEW IN VERSION 2.18.1
   New logo: on the sign-in page, the sidebar, the browser tab, and the app and installer icon.
+
+NEW IN VERSION 2.18.2
+  Fix: the new logo now shows as the icon of the installer and the app (the icon file is rewritten in the older format Windows setup tools read).
