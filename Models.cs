@@ -64,6 +64,28 @@ public sealed record ServerCounts(int Active, int Inactive, int Unknown, int Off
         return side is null || want is null ? null : side.Confirmed == want;
     }
 }
+/// <summary>The "Both servers" row of the live monitor: every device in exactly one box, from its TN and APM status together.</summary>
+public sealed record CrossCounts(int Both, int ApmOnly, int TnOnly, int Neither, int Unclear)
+{
+    public static readonly string[] Filters = ["both-live", "apm-only", "tn-only", "neither", "unclear"];
+
+    /// <summary>Which box a device is in: live on both; live on APM only (TN inactive or unknown, category A1); live on TN only (APM inactive or unknown, A3);
+    /// not live on either (both inactive); everything else has an unknown side and no live server on the other.</summary>
+    public static string Box(DeviceState d)
+    {
+        bool tn = d.Tn.Confirmed == Status.Active, apm = d.Apm.Confirmed == Status.Active;
+        return tn && apm ? "both-live" : apm ? "apm-only" : tn ? "tn-only" : d.Tn.Confirmed == Status.Inactive && d.Apm.Confirmed == Status.Inactive ? "neither" : "unclear";
+    }
+
+    public static CrossCounts Of(IEnumerable<DeviceState> states)
+    {
+        var n = states.GroupBy(Box).ToDictionary(g => g.Key, g => g.Count());
+        int C(string k) => n.GetValueOrDefault(k);
+        return new(C("both-live"), C("apm-only"), C("tn-only"), C("neither"), C("unclear"));
+    }
+
+    public static bool? Matches(string filter, DeviceState d) => Filters.Contains(filter) ? Box(d) == filter : null;
+}
 public sealed class AppState
 {
     public List<Device> Devices { get; set; } = [];

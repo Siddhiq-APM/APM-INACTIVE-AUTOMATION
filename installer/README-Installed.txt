@@ -232,3 +232,6 @@ NEW IN VERSION 2.17.8
 
 NEW IN VERSION 2.17.9
   Follow-up report: Download Excel (own report for Support, everyone or one person for Lead and Admin) with a Days sheet - first sign-in, sign-out or last activity, time on the app, notes, devices, closed - and a Notes sheet with every note for the dates chosen. Sign-out time is recorded from this version. Device data shows the MCU version and, when the device is online on APM, the network operator. The Devices page shows the MCU version.
+
+NEW IN VERSION 2.18.0
+  Live monitor: a third row "Both" under TN and APM puts every device in one box - live on both, live on APM only, live on TN only, not live on either, one side unknown - and a line shows they add up to all devices and why APM active and TN active differ. Each box opens the Devices list with that filter.

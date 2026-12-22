@@ -445,3 +445,4 @@ details>summary{cursor:pointer}details[open]>summary{margin-bottom:8px}
 @media (prefers-reduced-motion: reduce) { .spin, #content.busy::before { animation-duration: 3s; } }
 
 .pw-row{display:flex;gap:6px;align-items:stretch}.pw-row input{flex:1;min-width:0}.show-pw{background:none;border:1px solid #cfe3f1;border-radius:8px;color:#1a8fc4;padding:0 12px;cursor:pointer;font:inherit;font-size:.85em}.show-pw:hover{background:#eef7fc}
+.srow-both{border-top:1px dashed var(--border-strong,#cfe3f1);padding-top:8px;margin-top:2px}.both-sum{margin:0 0 14px;font-size:.85em}

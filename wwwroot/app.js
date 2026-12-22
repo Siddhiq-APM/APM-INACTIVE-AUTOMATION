@@ -253,6 +253,16 @@ function renderMonitor() {
       t('Went offline on ' + name, r.offlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Inactive"', 'k-amber') +
       t('Came online on ' + name, r.onlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Active"', 'k-blue') + '</div>';
   };
+  // Both servers: each device in exactly one box, so the five add up to all devices.
+  const bothRow = (x, total) => {
+    if (!x) return '';
+    const t = (label, n, sub, filter, cls) => '<button class="kpi ' + cls + '" data-action="tile" data-filter="' + filter + '"><strong>' + n + '</strong><em>' + esc(sub) + '</em><span>' + esc(label) + '</span></button>';
+    const net = x.apmOnly - x.tnOnly;
+    return '<div class="srow srow-both"><div class="slab">Both<small>TN + APM</small></div>' +
+      t('Live on both', x.both, 'all good', 'both-live', 'k-green') + t('Live on APM only', x.apmOnly, 'includes category A1', 'apm-only', 'k-amber') + t('Live on TN only', x.tnOnly, 'includes category A3', 'tn-only', 'k-amber') +
+      t('Not live on either', x.neither, 'really inactive', 'neither', 'k-red') + t('One side unknown', x.unclear, 'not checked yet', 'unclear', 'k-gray') + '</div>' +
+      '<p class="sub both-sum">Every device is in one box: ' + [x.both, x.apmOnly, x.tnOnly, x.neither, x.unclear].join(' + ') + ' = ' + total + '. The gap between APM active and TN active is ' + net + ' = ' + x.apmOnly + ' (APM only) minus ' + x.tnOnly + ' (TN only).</p>';
+  };
   const k = (label, n, action, filter, cls) => '<button class="kpi ' + cls + '" data-action="' + action + '" data-filter="' + filter + '"><strong>' + n + '</strong><span>' + esc(label) + '</span></button>';
   const tab = (v, label, n) => '<button class="mtab' + (monTab === v ? ' on' : '') + '" data-action="mtab" data-v="' + v + '">' + label + ' <span class="acount">' + n + '</span></button>';
   $('content').innerHTML =
@@ -264,6 +274,7 @@ function renderMonitor() {
     '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only · % of all devices</span></div>' +
     serverRow('TN', s.tn, c.devices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
     serverRow('APM', s.apm, c.devices, 'no APM data yet') +
+    bothRow(s.cross, c.devices) +
     '<div class="catstrip"><span class="sub il">Categories now:</span>' + CATS.map(([code, title]) => '<button class="catbtn cat-' + code[0] + '" data-action="tile" data-filter="cat-' + code + '" title="' + esc(title) + '"><b>' + code + '</b> ' + esc(title) + ' <strong>' + ((c.categories || {})[code] ?? 0) + '</strong></button>').join('') + '</div>' +
     '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now', attention ? attention.length : '…') + tab('events', 'Live events today', events.length + catChanges.length) + '</div>' +
     '<div class="mbody">' + (monTab === 'attention' ? renderAttention() : renderEvents()) + '</div></section>';
@@ -354,7 +365,7 @@ function renderDevices() {
   $('content').innerHTML = catStale() +
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div>' + (status?.tnList?.on ? '' : '<button class="button" data-action="import">Upload IMEIs</button>') + '</div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="tn-unknown">TN unknown</option><option value="apm-unknown">APM unknown</option>' +
-    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
+    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="both-live">Live on both</option><option value="apm-only">Live on APM only (A1)</option><option value="tn-only">Live on TN only (A3)</option><option value="neither">Not live on either</option><option value="unclear">One side unknown</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
     '<div class="table-wrap"><table class="devtable mtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Categories</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
     '<div class="page-footer"><span id="dev-pages" class="sub"></span><span class="actions"><button class="button secondary" data-action="prev">← Previous</button><button class="button secondary" data-action="next">Next →</button></span></div></div>';
