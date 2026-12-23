@@ -261,3 +261,7 @@ NEW IN VERSION 2.19.0
 NEW IN VERSION 2.20.0
   TN report summary. Under the TN report row on the Live monitor, a second row "Of those, today" sorts the devices in TN's inactive report by where they stand now on both servers: live on both, live on APM only, live on TN only, not live on either, not checked yet, plus the ones that went quiet after TN refreshed. Click a box to open that device list. Button "Re-check these devices" asks the TN rotation to read the report's devices again (APM already reads every device on its own interval).
   Status now Excel: the Summary now also counts the report's devices by the category they started in and the category they are in now, in each box. New sheet "TN report timeline" (starting category, one column per TN loop, final category, same as the Summary report). The cross-check sheet adds APM now, APM last data, box, starting category and category now.
+
+
+NEW IN VERSION 2.20.1
+Live monitor: the "Of those, today" row now shows five cards that line up with the rows above. The count of devices that went quiet after TN refreshed its report is a link in the sentence below the row.

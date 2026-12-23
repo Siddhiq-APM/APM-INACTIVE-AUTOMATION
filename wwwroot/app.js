@@ -274,7 +274,7 @@ function renderMonitor() {
     const bx = r.boxes || {};
     const rb = (label, n, f, cls) => '<button class="kpi ' + cls + '" data-action="tile" data-filter="rep-' + f + '"><strong>' + (n || 0).toLocaleString() + '</strong><span>' + esc(label) + '</span></button>';
     const today = '<div class="srow srow-rep"><div class="slab">Of those, today<small>both servers now</small></div>' + rb('Live on both', bx.both, 'both-live', 'k-green') + rb('Live on APM only', bx.apmOnly, 'apm-only', 'k-amber') + rb('Live on TN only', bx.tnOnly, 'tn-only', 'k-amber') +
-      rb('Not live on either', bx.neither, 'neither', 'k-red') + rb('Not checked yet', bx.unclear, 'unclear', 'k-gray') + rb('Went quiet after TN refreshed', r.notInReport, 'quiet', 'k-amber') + '</div>';
+      rb('Not live on either', bx.neither, 'neither', 'k-red') + rb('Not checked yet', bx.unclear, 'unclear', 'k-gray') + '</div>';
     const amber = r.stale ? 'k-amber' : 'k-gray';
     return '<div class="srow srow-rep">' + lab +
       tile(r.inactive.toLocaleString(), 'silent for ' + (r.durationHours ?? '?') + ' hours', 'Inactive in TN\'s report', r.stale ? 'k-amber' : 'k-red') +
@@ -282,7 +282,7 @@ function renderMonitor() {
       tile(date(r.checkedAt), 'we last looked', 'We checked', 'k-gray') +
       tile(r.backLive.toLocaleString(), 'live on TN since that refresh', 'Back live since', 'k-green') +
       tile(r.stillInactive.toLocaleString(), 'no newer reading says live', 'Still inactive', 'k-red') + '</div>' + today +
-      '<p class="sub both-sum">' + (r.stale ? 'TN\'s report is old: it is shown for comparison only. ' : '') + r.notInReport.toLocaleString() + ' devices are inactive in the app but not in TN\'s report.' + (r.message ? ' ' + esc(r.message) : '') + rbtn + btn + '</p>';
+      '<p class="sub both-sum">' + (r.stale ? 'TN\'s report is old: it is shown for comparison only. ' : '') + '<button class="linkbtn" data-action="tile" data-filter="rep-quiet">' + r.notInReport.toLocaleString() + ' devices</button> are inactive in the app but not in TN\'s report (went quiet after TN refreshed it).' + (r.message ? ' ' + esc(r.message) : '') + rbtn + btn + '</p>';
   };
   const k = (label, n, action, filter, cls) => '<button class="kpi ' + cls + '" data-action="' + action + '" data-filter="' + filter + '"><strong>' + n + '</strong><span>' + esc(label) + '</span></button>';
   const tab = (v, label, n) => '<button class="mtab' + (monTab === v ? ' on' : '') + '" data-action="mtab" data-v="' + v + '">' + label + ' <span class="acount">' + n + '</span></button>';

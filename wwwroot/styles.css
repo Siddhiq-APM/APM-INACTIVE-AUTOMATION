@@ -451,3 +451,4 @@ details>summary{cursor:pointer}details[open]>summary{margin-bottom:8px}
 #fu-block .inline-form{margin-top:10px}
 .srow-rep{border-top:1px dashed var(--border-strong,#cfe3f1);padding-top:8px;margin-top:2px}div.kpi{cursor:default}.both-sum .button{margin-left:8px}
 .snap-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}.snap{min-width:0}.snap h3{margin:0 0 2px}.rawtxt{font-family:Consolas,monospace;font-size:11px;word-break:break-all;max-width:420px}
+.linkbtn{background:none;border:0;padding:0;font:inherit;font-weight:700;color:#0b6b4f;text-decoration:underline;cursor:pointer}
