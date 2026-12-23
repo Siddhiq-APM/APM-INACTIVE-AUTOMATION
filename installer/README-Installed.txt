@@ -274,3 +274,8 @@ Status now Excel: only TN's inactive report, in soft colours with three charts: 
 Downloads show "Preparing... N s" with a spinner, then "Downloaded", or a clear reason if it fails. Pages that take over a second show Loading.
 Customer category: counts each device's latest C or Z answer, including pending devices and those closed in the last 7 days, and the Tracker has a Customer said column.
 My work no longer shows the Alerts card (the bell stays). The Sign in button is centred.
+
+NEW IN VERSION 2.21.1
+Follow-up Check now shows the date and time of the last data received on TN and on APM.
+Live monitor: the TN report row says when the readings behind the five boxes were taken (oldest and newest, TN and APM).
+Remote link: no Recalculate now button; blocked actions say they are not available through the remote link.
