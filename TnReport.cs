@@ -8,7 +8,7 @@ public sealed record TnReportRow(string Imei, string Vehicle, DateTimeOffset? La
 /// as new as that. CheckedAt is when this app last looked.</summary>
 public sealed record TnReportData(DateTimeOffset RefreshedAt, DateTimeOffset CheckedAt, double? DurationHours, int Total, List<TnReportRow> Rows);
 public sealed record TnReportView(bool Has, DateTimeOffset? RefreshedAt, DateTimeOffset? CheckedAt, double? DurationHours, int Inactive, int BackLive, int StillInactive,
-    int NotInReport, bool Stale, string? Message, bool Reading);
+    int NotInReport, bool Stale, string? Message, bool Reading, CrossCounts? Boxes = null);
 
 public static class TnReportMath
 {
@@ -33,8 +33,9 @@ public static class TnReportMath
         if (d is null) return new(false, null, null, null, 0, 0, 0, 0, false, message, reading);
         var listed = d.Rows.Select(r => r.Imei).ToHashSet();
         var back = d.Rows.Count(r => s.Status.GetValueOrDefault(r.Imei)?.Tn is { } tn && tn.LastCheckedAt > d.RefreshedAt && tn.LastReading == Status.Active);
+        var boxes = CrossCounts.Of(d.Rows.Where(r => s.Devices.Any(x => x.Imei == r.Imei)).Select(r => s.Status.GetValueOrDefault(r.Imei) ?? DeviceState.New(r.Imei)));
         var notIn = s.Devices.Count(x => !listed.Contains(x.Imei) && s.Status.GetValueOrDefault(x.Imei)?.Tn.Confirmed == Status.Inactive);
-        return new(true, d.RefreshedAt, d.CheckedAt, d.DurationHours, d.Rows.Count, back, d.Rows.Count - back, notIn, now - d.RefreshedAt > TimeSpan.FromHours(24), message, reading);
+        return new(true, d.RefreshedAt, d.CheckedAt, d.DurationHours, d.Rows.Count, back, d.Rows.Count - back, notIn, now - d.RefreshedAt > TimeSpan.FromHours(24), message, reading, boxes);
     }
 }
 
@@ -46,7 +47,7 @@ public static class StatusNow
 
     /// <summary>One workbook of where every server stands right now: counts with how old each reading is, a row per device, and TN's own inactive report
     /// set against the app's later readings. No owner, address or mobile.</summary>
-    public static byte[] Workbook(AppState s, TnReportData? report, DateTimeOffset now)
+    public static byte[] Workbook(AppState s, TnReportData? report, DateTimeOffset now, IReadOnlyList<CategoryLoop>? loops = null, IReadOnlyList<CategoryChange>? changes = null)
     {
         var states = s.Devices.ToDictionary(d => d.Imei, d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei));
         string[] Counts(string name, Func<DeviceState, ServerState> pick)
@@ -69,6 +70,29 @@ public static class StatusNow
                 new[] { "Silent for at least (hours)", report.DurationHours?.ToString(CultureInfo.InvariantCulture) ?? "" }, new[] { "Inactive in TN's report", N(view.Inactive) },
                 new[] { "Back live since TN's refresh", N(view.BackLive) }, new[] { "Still inactive", N(view.StillInactive) }, new[] { "Inactive in the app, not in TN's report", N(view.NotInReport) },
                 new[] { "Note", view.Stale ? "TN's report is over 24 hours old: compare only." : "" }]);
+        // Of the devices in TN's report: where each stands today on both servers, by the category it started in and the one it is in now
+        var inReport = report?.Rows.Select(r => r.Imei).Where(i => states.ContainsKey(i)).ToList() ?? [];
+        static string Main(IEnumerable<string>? codes) => codes?.Order(StringComparer.Ordinal).FirstOrDefault() ?? "None";
+        string StartOf(string imei) => loops is { Count: > 0 } ? Main(loops[0].Open.GetValueOrDefault(imei)?.Keys) : Main(s.Categories.GetValueOrDefault(imei)?.Keys);
+        string FinalOf(string imei) => Main(s.Categories.GetValueOrDefault(imei)?.Keys);
+        string[] boxNames = CrossCounts.Filters;
+        string[] boxHead = ["Live on both", "Live on APM only", "Live on TN only", "Not live on either", "Not checked yet"];
+        if (report is not null)
+        {
+            summary.AddRange([new[] { "", "" }, new[] { "Of TN's report, where each device stands today", "Devices" }]);
+            for (var i = 0; i < boxNames.Length; i++) summary.Add([boxHead[i], N(inReport.Count(x => CrossCounts.Box(states[x]) == boxNames[i]))]);
+            summary.Add(["Went quiet after TN's refresh (inactive in the app, not in TN's report)", N(view.NotInReport)]);
+            foreach (var (title, pick) in new (string, Func<string, string>)[] { ("By the category it started in", StartOf), ("By the category it is in now", FinalOf) })
+            {
+                summary.AddRange([new[] { "", "" }, [title, .. boxHead, "Total"]]);
+                foreach (var cat in inReport.Select(pick).Distinct().Order(StringComparer.Ordinal))
+                {
+                    var of = inReport.Where(x => pick(x) == cat).ToList();
+                    summary.Add([cat == "None" ? "None" : $"{cat} {ApmIa.Categories.Title(cat)}", .. boxNames.Select(b => N(of.Count(x => CrossCounts.Box(states[x]) == b))), N(of.Count)]);
+                }
+            }
+            summary.Add(["Note", view.Stale ? "TN's report is over 24 hours old: its list is as of its refresh, the boxes are today's readings." : ""]);
+        }
         var devices = new List<string[]> { new[] { "IMEI", "Vehicle", "TN", "TN last data (IST)", "TN read at (IST)", "APM", "APM last data (IST)", "Both servers", "Category" } };
         foreach (var d in s.Devices)
         {
@@ -79,15 +103,18 @@ public static class StatusNow
         var sheets = new List<(string, IReadOnlyList<string[]>)> { ("Summary", summary), ("Devices", devices) };
         if (report is not null)
         {
-            var rows = new List<string[]> { new[] { "IMEI", "Vehicle number", "Last data in TN's report (IST)", "Hours not received", "Franchisee", "App's TN status now", "App read TN at (IST)", "Result" } };
+            var rows = new List<string[]> { new[] { "IMEI", "Vehicle number", "Last data in TN's report (IST)", "Hours not received", "Franchisee", "App's TN status now", "App read TN at (IST)", "Result", "APM now", "APM last data (IST)", "Box today", "Starting category", "Category now" } };
             foreach (var r in report.Rows)
             {
                 var tn = s.Status.GetValueOrDefault(r.Imei)?.Tn;
                 var known = s.Devices.Any(x => x.Imei == r.Imei);
                 var result = !known ? "Not in the app" : tn?.LastCheckedAt > report.RefreshedAt && tn.LastReading == Status.Active ? "Back live" : "Still inactive";
-                rows.Add([r.Imei, r.Vehicle, At(r.LastDataAt), r.Hours.ToString("0.##", CultureInfo.InvariantCulture), r.Franchisee, tn?.Confirmed.ToString() ?? "", At(tn?.LastCheckedAt), result]);
+                var apm = s.Status.GetValueOrDefault(r.Imei)?.Apm;
+                rows.Add([r.Imei, r.Vehicle, At(r.LastDataAt), r.Hours.ToString("0.##", CultureInfo.InvariantCulture), r.Franchisee, tn?.Confirmed.ToString() ?? "", At(tn?.LastCheckedAt), result,
+                    apm?.Confirmed.ToString() ?? "", At(apm?.LastDataAt), known ? CrossCounts.Box(states[r.Imei]) : "", known ? StartOf(r.Imei) : "", known ? FinalOf(r.Imei) : ""]);
             }
             sheets.Add(("TN report cross-check", rows));
+            if (loops is not null && changes is not null) sheets.Add(("TN report timeline", Reports.TimelineRows(s, changes.ToLookup(c => c.Imei), loops, inReport.ToHashSet().Contains)));
         }
         return Xlsx.Build(sheets);
     }
@@ -95,7 +122,7 @@ public static class StatusNow
 
 /// <summary>Reads TN's inactive report at 09:00 and 21:00 India time (and on the button): first only its "Last Refreshed" time, and only when that
 /// changed the whole list, set to the app's own cutoff. Read-only on TN, one idle Chrome. The list is kept in data/tn-report.json.</summary>
-public sealed class TnReportService(StateStore store, MonitorService monitor, TnScheduler scheduler, ITnRunner runner, string dataDir, ILogger<TnReportService> log) : BackgroundService
+public sealed class TnReportService(StateStore store, MonitorService monitor, TnScheduler scheduler, ITnRunner runner, TnQueue queue, string dataDir, ILogger<TnReportService> log) : BackgroundService
 {
     static readonly TimeSpan Ist = TimeSpan.FromHours(5.5);
     static readonly TimeSpan[] Slots = [TimeSpan.FromHours(9), TimeSpan.FromHours(21)];
@@ -116,6 +143,20 @@ public sealed class TnReportService(StateStore store, MonitorService monitor, Tn
         Directory.CreateDirectory(dataDir);
         var temp = $"{file}.{Guid.NewGuid():N}.tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(Data)); File.Move(temp, file, true);
+    }
+
+    /// <summary>Asks the TN rotation to read the report's devices again, ahead of the normal rotation but behind confirmations and follow-ups; devices read
+    /// in the last 30 minutes are skipped. APM already reads every device on its own interval. Returns how many were queued.</summary>
+    public int Recheck(AppState s, DateTimeOffset now)
+    {
+        var n = 0;
+        foreach (var r in Data?.Rows ?? [])
+        {
+            if (!s.Devices.Any(d => d.Imei == r.Imei)) continue;
+            if (s.Status.GetValueOrDefault(r.Imei)?.Tn.LastCheckedAt is { } at && now - at < TimeSpan.FromMinutes(30)) continue;
+            queue.Request(r.Imei, TnPriority.OnReport, now); n++;
+        }
+        return n;
     }
 
     public TnReportView View(AppState s, DateTimeOffset now) => TnReportMath.Cross(Data, s, now, Message, Reading);

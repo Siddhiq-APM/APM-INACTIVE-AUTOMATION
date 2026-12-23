@@ -269,15 +269,20 @@ function renderMonitor() {
     const tile = (n, sub, label, cls) => '<div class="kpi ' + cls + '"><strong>' + n + '</strong><em>' + esc(sub) + '</em><span>' + esc(label) + '</span></div>';
     const btn = remote ? '' : ' <button class="button secondary" data-action="tn-report-check"' + (r.reading ? ' disabled' : '') + '>' + (r.reading ? 'Checking…' : 'Check TN report now') + '</button>';
     const lab = '<div class="slab">TN report<small>TN\'s own list</small></div>';
+    const rbtn = remote ? '' : ' <button class="button secondary" data-action="tn-report-recheck">Re-check these devices</button>';
     if (!r.has) return '<div class="srow srow-rep">' + lab + tile('–', 'twice a day, 9:00 and 21:00', 'Not read yet', 'k-gray') + '</div><p class="sub both-sum">' + esc(r.message || 'TN\'s inactive report has not been read yet.') + btn + '</p>';
+    const bx = r.boxes || {};
+    const rb = (label, n, f, cls) => '<button class="kpi ' + cls + '" data-action="tile" data-filter="rep-' + f + '"><strong>' + (n || 0).toLocaleString() + '</strong><span>' + esc(label) + '</span></button>';
+    const today = '<div class="srow srow-rep"><div class="slab">Of those, today<small>both servers now</small></div>' + rb('Live on both', bx.both, 'both-live', 'k-green') + rb('Live on APM only', bx.apmOnly, 'apm-only', 'k-amber') + rb('Live on TN only', bx.tnOnly, 'tn-only', 'k-amber') +
+      rb('Not live on either', bx.neither, 'neither', 'k-red') + rb('Not checked yet', bx.unclear, 'unclear', 'k-gray') + rb('Went quiet after TN refreshed', r.notInReport, 'quiet', 'k-amber') + '</div>';
     const amber = r.stale ? 'k-amber' : 'k-gray';
     return '<div class="srow srow-rep">' + lab +
       tile(r.inactive.toLocaleString(), 'silent for ' + (r.durationHours ?? '?') + ' hours', 'Inactive in TN\'s report', r.stale ? 'k-amber' : 'k-red') +
       tile(date(r.refreshedAt), r.stale ? 'TN has not refreshed it for over 24 hours' : 'TN refreshed it', 'TN refreshed', amber) +
       tile(date(r.checkedAt), 'we last looked', 'We checked', 'k-gray') +
       tile(r.backLive.toLocaleString(), 'live on TN since that refresh', 'Back live since', 'k-green') +
-      tile(r.stillInactive.toLocaleString(), 'no newer reading says live', 'Still inactive', 'k-red') + '</div>' +
-      '<p class="sub both-sum">' + (r.stale ? 'TN\'s report is old: it is shown for comparison only. ' : '') + r.notInReport.toLocaleString() + ' devices are inactive in the app but not in TN\'s report.' + (r.message ? ' ' + esc(r.message) : '') + btn + '</p>';
+      tile(r.stillInactive.toLocaleString(), 'no newer reading says live', 'Still inactive', 'k-red') + '</div>' + today +
+      '<p class="sub both-sum">' + (r.stale ? 'TN\'s report is old: it is shown for comparison only. ' : '') + r.notInReport.toLocaleString() + ' devices are inactive in the app but not in TN\'s report.' + (r.message ? ' ' + esc(r.message) : '') + rbtn + btn + '</p>';
   };
   const k = (label, n, action, filter, cls) => '<button class="kpi ' + cls + '" data-action="' + action + '" data-filter="' + filter + '"><strong>' + n + '</strong><span>' + esc(label) + '</span></button>';
   const tab = (v, label, n) => '<button class="mtab' + (monTab === v ? ' on' : '') + '" data-action="mtab" data-v="' + v + '">' + label + ' <span class="acount">' + n + '</span></button>';
@@ -381,7 +386,7 @@ function renderDevices() {
   $('content').innerHTML = catStale() +
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div>' + (status?.tnList?.on ? '' : '<button class="button" data-action="import">Upload IMEIs</button>') + '</div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="tn-unknown">TN unknown</option><option value="apm-unknown">APM unknown</option>' +
-    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="both-live">Live on both</option><option value="apm-only">Live on APM only (A1)</option><option value="tn-only">Live on TN only (A3)</option><option value="neither">Not live on either</option><option value="unclear">One side unknown</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
+    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="both-live">Live on both</option><option value="rep-both-live">TN report: live on both</option><option value="rep-apm-only">TN report: live on APM only</option><option value="rep-tn-only">TN report: live on TN only</option><option value="rep-neither">TN report: not live on either</option><option value="rep-unclear">TN report: not checked yet</option><option value="rep-quiet">Went quiet after TN refreshed</option><option value="apm-only">Live on APM only (A1)</option><option value="tn-only">Live on TN only (A3)</option><option value="neither">Not live on either</option><option value="unclear">One side unknown</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
     '<div class="table-wrap"><table class="devtable mtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Categories</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
     '<div class="page-footer"><span id="dev-pages" class="sub"></span><span class="actions"><button class="button secondary" data-action="prev">← Previous</button><button class="button secondary" data-action="next">Next →</button></span></div></div>';
@@ -668,6 +673,7 @@ document.addEventListener('click', async e => {
     else if (a === 'logs' || a === 'details') openDetail(p.imei, p.id);
     else if (a === 'apm-refresh') { t.disabled = true; try { await loadApmFull(p.imei, true); toast('Details read from APM.'); } finally { t.disabled = false; } }
     else if (a === 'import') importDialog();
+    else if (a === 'tn-report-recheck') { t.disabled = true; try { const r = await api('/api/tn-report/recheck', {}); toast(r.message); } catch (x) { toast(x.message, true); } finally { t.disabled = false; } }
     else if (a === 'tn-report-check') { t.disabled = true; try { const r = await api('/api/tn-report/check', {}); toast(r.message); } catch (x) { toast(x.message, true); } finally { t.disabled = false; poll(); } }
     else if (a === 'tn-list-read') {
       t.disabled = true; $('tn-list-note').textContent = 'Reading TN\'s list: about 45 minutes on one Chrome. Checking goes on.';

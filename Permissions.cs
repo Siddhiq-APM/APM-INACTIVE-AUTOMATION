@@ -40,7 +40,7 @@ public static class Permissions
         ("POST", "/api/monitor/start", Access.Admin), ("POST", "/api/monitor/stop", Access.Admin),
         ("POST", "/api/devices/import", Access.Admin), ("POST", "/api/devices/import-xlsx", Access.Admin), ("DELETE", "/api/devices/{imei}", Access.Admin),
         ("GET", "/api/devices/{imei}/apm", Access.Admin), ("POST", "/api/devices/{imei}/apm/refresh", Access.Admin), // holds the owner's data
-        ("POST", "/api/tn-list/read", Access.Admin), ("POST", "/api/tn-report/check", Access.Admin), ("GET", "/api/diagnostics.zip", Access.Admin), ("GET", "/api/storage", Access.Admin),
+        ("POST", "/api/tn-list/read", Access.Admin), ("POST", "/api/tn-report/check", Access.Admin), ("POST", "/api/tn-report/recheck", Access.Lead), ("GET", "/api/diagnostics.zip", Access.Admin), ("GET", "/api/storage", Access.Admin),
         ("POST", "/api/storage/cleanup", Access.Admin), ("POST", "/api/data/clear", Access.Admin), ("POST", "/api/app/exit", Access.Admin),
     ];
 
