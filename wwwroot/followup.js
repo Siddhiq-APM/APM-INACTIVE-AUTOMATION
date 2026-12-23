@@ -548,6 +548,50 @@
     try { await api('/api/users/' + tr.dataset.acc + '/access', { grants }); toast('Saved.'); } catch (x) { e.target.checked = !e.target.checked; toast(x.message, true); }
   });
   window.renderAccess = renderAccess;
+  // ---------- Smart summary (2.23): today's situation in plain sentences, with buttons ----------
+  async function renderSmart() {
+    const box = startBox(); box.classList.add('smart-page');
+    const me = window.ME || {}, lead = me.role !== 'Support', canDev = lead || (me.grants || []).includes('devices');
+    const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const [s, ov, pulse, pool, mine, team] = await Promise.all([api('/api/status'), api('/api/followup/overview'), api('/api/followup/pulse'), api('/api/followup/pool'), api('/api/followup/mine'),
+      lead ? api('/api/followup/team').catch(() => null) : Promise.resolve(null)]);
+    const n = v => (v || 0).toLocaleString('en-IN'), b = v => '<b>' + n(v) + '</b>', bad = t => '<span class="sm-bad">' + t + '</span>', good = t => '<span class="sm-good">' + t + '</span>', warn = t => '<span class="sm-warn">' + t + '</span>';
+    const clock = v => v ? new Date(v).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    const day = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    const btn = (label, attrs) => '<button class="button secondary" type="button" ' + attrs + '>' + esc(label) + '</button>';
+    const tile = (label, f) => canDev ? btn(label, 'data-action="tile" data-filter="' + f + '"') : '';
+    const x = s.cross || {}, r = s.tnReport || {}, total = (s.counts || {}).devices || 0, bx = r.boxes || {};
+    // 1. devices now
+    const b1 = '<p>The app watches ' + b(total) + ' devices. ' + b(x.both) + ' are live on both servers. ' + b(x.apmOnly) + ' are live on APM only and ' + b(x.tnOnly) + ' on TN only. ' + bad(n(x.neither) + ' are not live on either.') + ' ' + n(x.unclear) + ' are not checked yet.' +
+      (s.tnRotationMinutes ? ' TN reads each device about every ' + s.tnRotationMinutes + ' minutes.' : '') + '</p><div class="sm-btns">' + tile('Show the ' + n(x.neither), 'neither') + tile('Show APM only', 'apm-only') + tile('Show TN only', 'tn-only') + '</div>';
+    // 2. TN's inactive report
+    const b2 = !r.has ? '<p>TN\'s inactive report has not been read yet. It is read at 9:00 and 21:00.</p>' :
+      '<p>TN named ' + b(r.inactive) + ' devices as inactive when it refreshed at ' + esc(day(r.refreshedAt)) + (r.stale ? ' (that is over a day old)' : '') + '. ' + good(n(bx.both) + ' are live on both servers again today') + ', ' + n(bx.apmOnly) + ' are live on APM only, ' + n(bx.tnOnly) + ' on TN only, ' + bad(n(bx.neither) + ' are still not live anywhere') + ' and ' + n(bx.unclear) + ' are not checked yet. ' + b(r.notInReport) + ' more went quiet after the refresh.</p>' +
+      '<p class="sub">Readings behind this: TN ' + (r.tnReadFrom ? esc(clock(r.tnReadFrom)) + ' to ' + esc(clock(r.tnReadTo)) : 'not yet') + ' · APM ' + (r.apmReadFrom ? esc(clock(r.apmReadFrom)) + ' to ' + esc(clock(r.apmReadTo)) : 'not yet') + ' IST.</p>' +
+      '<div class="sm-btns">' + (lead && !s.remote ? btn('Re-check these devices', 'data-action="tn-report-recheck"') : '') + tile('Show the ' + n(r.notInReport) + ' that went quiet', 'rep-quiet') + '</div>';
+    // 3. follow-up
+    const overdue = team ? team.rows.reduce((a, t) => a + (t.overdue || 0), 0) : 0;
+    const due = mine.filter(m => m.next && m.next <= todayIst).length;
+    const b3 = lead ? '<p>The team holds ' + b(ov.totalHeld) + ' devices, ' + b(ov.totalInProgress) + ' with a follow-up open. ' + b(ov.closedToday) + ' were closed today and ' + good(n(ov.madeLive) + ' were made live') + '. ' + (overdue ? warn(n(overdue) + ' reminders are overdue') : 'No reminders are overdue') + ' and ' + b(ov.totalFree) + ' devices are free to take.</p><div class="sm-btns">' + btn('Open the Team page', 'data-view="team"') + btn('Open the Tracker', 'data-view="tracker"') + '</div>'
+      : '<p>You hold ' + b(pulse.myOpen) + ' devices' + (due ? ', ' + warn(n(due) + ' of them have a follow-up date today or earlier') : '') + '. The team closed ' + b(ov.closedToday) + ' today and ' + good(n(ov.madeLive) + ' were made live') + '. ' + b(ov.totalFree) + ' devices are free to take.</p><div class="sm-btns">' + btn('Open My work', 'data-view="mywork"') + '</div>';
+    // 4. today's work
+    const best = pool.slice().sort((p, q) => q.free - p.free)[0];
+    const acts = lead ? [ov.totalFree ? btn('Assign ' + n(ov.totalFree) + ' free devices', 'data-view="tracker"') : '', overdue ? btn('Review ' + n(overdue) + ' overdue reminders', 'data-view="team"') : '', r.has && r.notInReport ? tile('Check the ' + n(r.notInReport) + ' that went quiet', 'rep-quiet') : '']
+      : [pulse.myOpen ? btn('Continue my ' + n(pulse.myOpen) + ' open devices', 'data-view="mywork"') : '', best && best.free ? btn('Take ' + Math.min(20, best.free) + ' from ' + best.code, 'data-view="mywork"') : ''];
+    const b4 = acts.filter(Boolean).length ? '<div class="sm-btns">' + acts.join('') + '</div>' : '<p class="sub">Nothing needs doing right now.</p>';
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">TODAY</div><h1>Smart summary</h1><p class="sub">Updated ' + esc(clock(new Date())) + ' IST · refreshes every 30 seconds</p></div><div><button class="button secondary" type="button" id="sm-copy">Copy as text</button></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Devices right now</h2></div><div class="card-body" data-sm>' + b1 + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>TN\'s inactive report</h2></div><div class="card-body" data-sm>' + b2 + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>Follow-up</h2></div><div class="card-body" data-sm>' + b3 + '</div></div>' +
+      '<div class="card sm-work"><div class="card-head"><h2>Today\'s work</h2></div><div class="card-body">' + b4 + '</div></div>';
+    box.querySelector('#sm-copy').addEventListener('click', async e => {
+      const text = 'Smart summary, ' + new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST\n\n' +
+        [...box.querySelectorAll('.card')].filter(c => c.querySelector('[data-sm]')).map(c => c.querySelector('h2').textContent + '\n' + [...c.querySelectorAll('[data-sm] p')].map(p => p.textContent).join('\n')).join('\n\n');
+      try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into the meeting notes or WhatsApp.'); } catch { toast('Copy is blocked in this browser. Select the text and copy it.', true); }
+    });
+  }
+  setInterval(() => { if (document.querySelector('.smart-page') && !document.hidden) renderSmart().catch(() => {}); }, 30000);
+  window.renderSmart = renderSmart;
   window.renderUsers = renderUsers;
   // ---------- Overview ----------
   async function renderOverview() {

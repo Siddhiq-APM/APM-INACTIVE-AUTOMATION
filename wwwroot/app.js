@@ -642,7 +642,7 @@ async function saveSettings() {
 }
 
 // ---------- Navigation and actions ----------
-const titles = { sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', access: 'Access', sop: 'Checklist' };
+const titles = { sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', access: 'Access', smart: 'Smart summary', sop: 'Checklist' };
 // A "Loading…" cover appears only when a page takes more than about a second, so quick pages do not flicker.
 let loadingTimer;
 function loadingWhile(fn) {
@@ -652,9 +652,9 @@ function loadingWhile(fn) {
   try { Promise.resolve(fn()).then(done, done); } catch (x) { done(); throw x; }
 }
 function setView(v) {
-  view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page');
+  view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page', 'smart-page');
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === (v === 'followup' ? 'mywork' : v)));
-  loadingWhile(({ sendcmd: () => window.renderSendCommand(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), access: () => window.renderAccess(), sop: () => window.renderSop() })[v]);
+  loadingWhile(({ sendcmd: () => window.renderSendCommand(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), smart: () => window.renderSmart(), access: () => window.renderAccess(), sop: () => window.renderSop() })[v]);
   if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {

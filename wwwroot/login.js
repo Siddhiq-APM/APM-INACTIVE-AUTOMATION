@@ -34,10 +34,14 @@
     return f;
   }
 
-  const loginForm = () => form('Sign in', 'APM Inactive Automation', [field('User name', 'username', 'text', 'username'), field('Password', 'password', 'password', 'current-password')], 'Sign in',
+  const remember = () => el('label', { class: 'remember' }, el('input', { type: 'checkbox', name: 'remember', checked: '' }), ' Remember me on this browser');
+  // "Remember me" hands the password to the browser's own password manager (Chrome asks once, then fills it and signs in by itself). The app never keeps it.
+  const keep = (v) => { try { if (v.remember && window.PasswordCredential) navigator.credentials.store(new PasswordCredential({ id: v.username, password: v.password, name: v.username })); } catch { /* the browser said no */ } };
+  const loginForm = () => form('Sign in', 'APM Inactive Automation', [field('User name', 'username', 'text', 'username'), field('Password', 'password', 'password', 'current-password'), remember()], 'Sign in',
     async (v, fail) => {
       const r = await send('/api/auth/login', v);
       if (!r.ok) return fail(r.data.error || 'Could not sign in.');
+      keep(v);
       r.data.mustChange ? changeForm(v.password) : enter();
     });
 
@@ -68,16 +72,21 @@
     document.body.classList.add('role-' + me.role.toLowerCase());
     for (const g of me.grants || []) { document.body.classList.add('g-' + g); document.querySelector('.nav-item[data-view="' + g + '"]')?.classList.remove('lead-only'); } // pages an admin granted
     const out = el('button', { class: 'button secondary', type: 'button', text: 'Sign out' });
-    out.addEventListener('click', async () => { await send('/api/auth/logout', {}); location.reload(); });
+    out.addEventListener('click', async () => { try { await navigator.credentials?.preventSilentAccess(); } catch { /* nothing saved */ } await send('/api/auth/logout', {}); location.reload(); });
     document.querySelector('.topbar')?.append(el('span', { class: 'who' }, el('b', { text: me.displayName }), ' · ' + me.role + ' ', out));
-    for (const src of ['/followup.js?v=20270125-a', '/app.js?v=20270125-a']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
+    for (const src of ['/followup.js?v=20270126-b', '/app.js?v=20270126-b']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
   }
 
   async function start() {
     const me = await fetch('/api/me');
     if (me.ok) return enter();
     const state = await fetch('/api/auth/state').then((r) => r.json()).catch(() => ({}));
-    state.setupNeeded ? setupForm() : loginForm();
+    if (state.setupNeeded) return setupForm();
+    try { // a password the browser saved for this site: sign in without showing the form
+      const c = window.PasswordCredential ? await navigator.credentials.get({ password: true, mediation: 'silent' }) : null;
+      if (c && c.password) { const r = await send('/api/auth/login', { username: c.id, password: c.password }); if (r.ok) return r.data.mustChange ? changeForm(c.password) : enter(); }
+    } catch { /* no saved password: show the form */ }
+    loginForm();
   }
   start();
 })();

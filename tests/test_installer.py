@@ -26,7 +26,7 @@ assert "msiexec.exe" in iss and "/qn /norestart" in iss, "silent Chrome MSI"
 assert "/silent /install" in iss, "silent WebView2"
 assert re.search(r"ResultCode\s*<>\s*0", iss) and "3010" in iss, "exit codes checked (3010 = success, reboot needed)"
 assert "ssInstall" in iss and "InstallPrereqs" in iss, "prerequisites run during install"
-assert re.search(r"^AppVersion=2\.22\.0\s*$", iss, re.M), "version 2.22.0"
+assert re.search(r"^AppVersion=2\.23\.0\s*$", iss, re.M), "version 2.23.0"
 assert "function PrepareToInstall" in iss and "Stop-Process" in iss.split("PrepareToInstall")[1], "setup stops a running copy before replacing files"
 # 24/7 running: the laptop slept on 16 Dec. Setup turns sleep off; lid close on battery is left alone (heat in a bag).
 assert re.search(r'^Name: "keepawake";(?!.*unchecked)', section("Tasks"), re.M), "keep-awake task, ticked by default"

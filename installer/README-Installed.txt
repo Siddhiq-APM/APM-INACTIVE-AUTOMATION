@@ -282,3 +282,7 @@ Remote link: no Recalculate now button; blocked actions say they are not availab
 
 NEW IN VERSION 2.22.0
 Overall search: a box in the middle of the top bar on every page (Ctrl K or / to jump to it). Type a full IMEI, the last 6 or more digits, or a vehicle number. One match opens a popup with TN and APM status and the date and time of last data, today's box, category, who holds it and the last note. Several matches give a short list. Power, signal, GPS and firmware show to leads, admins and the person holding the device. Owner, address and mobile are never shown.
+
+NEW IN VERSION 2.23.0
+Smart summary: a new page in the menu that explains today in plain sentences: devices right now, TN's inactive report, follow-up, and today's work as buttons. It refreshes every 30 seconds and has a Copy as text button for the daily meeting. Support sees their own work; leads and admins see the team.
+Sign in: a Remember me box hands the password to the browser's own password manager (Chrome asks once, then signs in by itself). The app never keeps the password. Sign out stops the automatic sign-in.
