@@ -48,7 +48,7 @@ async function api(path, body, method) {
   const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
   if ((r.status === 401 || r.status === 428) && window.ME) { location.reload(); throw Error(data.error || 'Please sign in again.'); } // session ended or a password change is due
-  if (!r.ok) throw Error(data.error || (data.title ? 'The request was not accepted: ' + data.title : 'The local request failed.'));
+  if (!r.ok) throw Error(data.error || (data.title ? 'The request was not accepted: ' + data.title : (r.status === 404 || r.status === 405 ? 'This is not available through the remote link (or the relay on the server is an older version). Do it on the monitoring PC.' : 'The local request failed.')));
   return data;
 }
 function arrayBufferToBase64(buffer) { let b = ''; const u = new Uint8Array(buffer); for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b); }
@@ -380,7 +380,7 @@ function catStale() {
   const why = !status.running ? 'Monitoring is stopped, so categories show the last check' + (age !== null ? ' (' + Math.round(age) + ' min ago)' : '') + '.'
     : age === null ? 'Categories have not been checked yet.' : age > 3 ? 'Categories were last updated ' + Math.round(age) + ' minutes ago and may be out of date.' : '';
   if (!why) return '';
-  return '<div class="mbanner sev-high" role="alert"><span>⚠ ' + esc(why) + '</span>' + (window.ME && window.ME.role === 'Admin' ? '<button class="button small" data-action="cat-recalc">Recalculate now</button>' : '') + '</div>';
+  return '<div class="mbanner sev-high" role="alert"><span>⚠ ' + esc(why) + '</span>' + (window.ME && window.ME.role === 'Admin' && !(status && status.remote) ? '<button class="button small" data-action="cat-recalc">Recalculate now</button>' : '') + '</div>';
 }
 function renderDevices() {
   $('content').innerHTML = catStale() +
