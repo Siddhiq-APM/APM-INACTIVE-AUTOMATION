@@ -9,7 +9,8 @@ public sealed record TnReportRow(string Imei, string Vehicle, DateTimeOffset? La
 /// as new as that. CheckedAt is when this app last looked.</summary>
 public sealed record TnReportData(DateTimeOffset RefreshedAt, DateTimeOffset CheckedAt, double? DurationHours, int Total, List<TnReportRow> Rows);
 public sealed record TnReportView(bool Has, DateTimeOffset? RefreshedAt, DateTimeOffset? CheckedAt, double? DurationHours, int Inactive, int BackLive, int StillInactive,
-    int NotInReport, bool Stale, string? Message, bool Reading, CrossCounts? Boxes = null);
+    int NotInReport, bool Stale, string? Message, bool Reading, CrossCounts? Boxes = null,
+    DateTimeOffset? TnReadFrom = null, DateTimeOffset? TnReadTo = null, DateTimeOffset? ApmReadFrom = null, DateTimeOffset? ApmReadTo = null);
 
 public static class TnReportMath
 {
@@ -35,8 +36,11 @@ public static class TnReportMath
         var listed = d.Rows.Select(r => r.Imei).ToHashSet();
         var back = d.Rows.Count(r => s.Status.GetValueOrDefault(r.Imei)?.Tn is { } tn && tn.LastCheckedAt > d.RefreshedAt && tn.LastReading == Status.Active);
         var boxes = CrossCounts.Of(d.Rows.Where(r => s.Devices.Any(x => x.Imei == r.Imei)).Select(r => s.Status.GetValueOrDefault(r.Imei) ?? DeviceState.New(r.Imei)));
+        // When the readings behind the five boxes were taken: the oldest and newest reading of the report's devices, per server.
+        var mine = d.Rows.Select(r => s.Status.GetValueOrDefault(r.Imei)).Where(x => x is not null).ToList();
+        var tnAt = mine.Select(x => x!.Tn.LastCheckedAt).Where(x => x is not null).ToList(); var apmAt = mine.Select(x => x!.Apm.LastCheckedAt).Where(x => x is not null).ToList();
         var notIn = s.Devices.Count(x => !listed.Contains(x.Imei) && s.Status.GetValueOrDefault(x.Imei)?.Tn.Confirmed == Status.Inactive);
-        return new(true, d.RefreshedAt, d.CheckedAt, d.DurationHours, d.Rows.Count, back, d.Rows.Count - back, notIn, now - d.RefreshedAt > TimeSpan.FromHours(24), message, reading, boxes);
+        return new(true, d.RefreshedAt, d.CheckedAt, d.DurationHours, d.Rows.Count, back, d.Rows.Count - back, notIn, now - d.RefreshedAt > TimeSpan.FromHours(24), message, reading, boxes, tnAt.Min(), tnAt.Max(), apmAt.Min(), apmAt.Max());
     }
 }
 
