@@ -33,7 +33,7 @@ public static class Permissions
         ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/status-now.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
         // admin only
         ("GET", "/api/users", Access.Admin), ("POST", "/api/users", Access.Admin),
-        ("POST", "/api/users/{id}/reset", Access.Admin), ("POST", "/api/users/{id}/deactivate", Access.Admin),
+        ("POST", "/api/users/{id}/access", Access.Admin), ("POST", "/api/users/{id}/reset", Access.Admin), ("POST", "/api/users/{id}/deactivate", Access.Admin),
         ("GET", "/api/settings", Access.Admin), ("POST", "/api/settings", Access.Admin),
         ("GET", "/api/credentials", Access.Admin), ("POST", "/api/credentials", Access.Admin), ("POST", "/api/credentials/test", Access.Admin),
         ("POST", "/api/portals/login", Access.Admin), ("GET", "/api/relay", Access.Admin), ("POST", "/api/categories/recalculate", Access.Admin), ("POST", "/api/relay", Access.Admin),
@@ -43,6 +43,15 @@ public static class Permissions
         ("POST", "/api/tn-list/read", Access.Admin), ("POST", "/api/tn-report/check", Access.Admin), ("POST", "/api/tn-report/recheck", Access.Lead), ("GET", "/api/diagnostics.zip", Access.Admin), ("GET", "/api/storage", Access.Admin),
         ("POST", "/api/storage/cleanup", Access.Admin), ("POST", "/api/data/clear", Access.Admin), ("POST", "/api/app/exit", Access.Admin),
     ];
+
+    /// <summary>The pages an admin can give a Support person (the Access page). Lead-level routes check the grant instead of the role.</summary>
+    public static readonly (string Key, string Label)[] Grants =
+        [("devices", "Devices page"), ("reports", "Reports page and downloads"), ("dealers", "Dealers page"), ("overview", "Overview page")];
+
+    public static string? GrantFor(string method, string path) =>
+        path.StartsWith("/api/reports/", StringComparison.OrdinalIgnoreCase) || path.Equals("/api/followup/tracker.xlsx", StringComparison.OrdinalIgnoreCase) ? "reports"
+        : path.StartsWith("/api/followup/dealers", StringComparison.OrdinalIgnoreCase) ? "dealers"
+        : method is "GET" or "HEAD" && (path.StartsWith("/api/devices", StringComparison.OrdinalIgnoreCase) || path.Equals("/api/issues", StringComparison.OrdinalIgnoreCase)) ? "devices" : null;
 
     // Literal routes are tried before templates, so /api/devices/import is never read as /api/devices/{imei}.
     static readonly (string Method, Regex Pattern, Access Access)[] Compiled = [.. Table

@@ -45,7 +45,7 @@ public sealed class AuthGuard(SessionService sessions, Audit audit, ShellKey she
         var own = path.StartsWith("/api/auth/", StringComparison.OrdinalIgnoreCase) || path.TrimEnd('/').Equals("/api/me", StringComparison.OrdinalIgnoreCase);
         if (session.MustChange && !own) return await Refuse(ctx, 428, "Change your password first.");
 
-        var allowed = access switch { Access.Support => true, Access.Lead => session.Role >= Role.Lead, Access.Admin => session.Role >= Role.Admin, _ => false };
+        var allowed = access switch { Access.Support => true, Access.Lead => session.Role >= Role.Lead || (Permissions.GrantFor(method, path) is { } g && session.Has(g)), Access.Admin => session.Role >= Role.Admin, _ => false };
         if (!allowed)
         {
             audit.Write(session.UserId, "denied", null, $"{ctx.Request.Method} {path}"); // never the query string or the token

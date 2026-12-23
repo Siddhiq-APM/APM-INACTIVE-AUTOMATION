@@ -433,7 +433,7 @@ function srvBlock(name, s) {
     '<dt>' + esc(s.confirmed) + ' since</dt><dd>' + esc(date(s.since)) + '</dd><dt>Last checked</dt><dd>' + esc(date(s.lastCheckedAt)) + '</dd></dl></div>';
 }
 async function openDetail(imei, focusId) {
-  if (window.ME && window.ME.role === 'Support') { toast('Device details are for leads. Take the device from My work to see its data.'); return; }
+  if (window.ME && window.ME.role === 'Support' && !(window.ME.grants || []).includes('devices')) { toast('Device details are for leads. Take the device from My work to see its data.'); return; }
   try {
     const d = await api('/api/devices/' + encodeURIComponent(imei));
     const evs = d.events.map(e => {
@@ -642,11 +642,19 @@ async function saveSettings() {
 }
 
 // ---------- Navigation and actions ----------
-const titles = { sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', sop: 'Checklist' };
+const titles = { sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', access: 'Access', sop: 'Checklist' };
+// A "Loading…" cover appears only when a page takes more than about a second, so quick pages do not flicker.
+let loadingTimer;
+function loadingWhile(fn) {
+  clearTimeout(loadingTimer);
+  const done = () => { clearTimeout(loadingTimer); $('content').classList.remove('slow-load'); };
+  loadingTimer = setTimeout(() => $('content').classList.add('slow-load'), 1000);
+  try { Promise.resolve(fn()).then(done, done); } catch (x) { done(); throw x; }
+}
 function setView(v) {
   view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page');
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === (v === 'followup' ? 'mywork' : v)));
-  ({ sendcmd: () => window.renderSendCommand(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), sop: () => window.renderSop() })[v]();
+  loadingWhile(({ sendcmd: () => window.renderSendCommand(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), access: () => window.renderAccess(), sop: () => window.renderSop() })[v]);
   if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {
@@ -689,11 +697,11 @@ document.addEventListener('click', async e => {
       }
     }
     else if (a === 'range') { const day = k => istDay(Date.now() - k * 86400000); if (p.r === 'today') setRange(day(0), day(0)); else if (p.r === 'yesterday') setRange(day(1), day(1)); else setRange(day(6), day(0)); }
-    else if (a === 'dl-xlsx') window.location.assign('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
-    else if (a === 'dl-status') window.location.assign('/api/reports/status-now.xlsx');
-    else if (a === 'dl-cats') window.location.assign('/api/reports/categories.xlsx?from=' + rFrom + '&to=' + rTo);
-    else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
-    else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');
+    else if (a === 'dl-xlsx') window.apmDownload('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-status') window.apmDownload('/api/reports/status-now.xlsx');
+    else if (a === 'dl-cats') window.apmDownload('/api/reports/categories.xlsx?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-zip') window.apmDownload('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-diag') window.apmDownload('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
     else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), motaFileNeoway: $('m-neo').value.trim(), motaFileQuicktel: $('m-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
     else if (a === 'cat-recalc') { t.disabled = true; const r = await api('/api/categories/recalculate', {}); toast('Categories recalculated for ' + r.devices + ' devices.'); await poll(true); renderDevices(); }
@@ -735,3 +743,41 @@ let qTimer;
 document.addEventListener('input', e => { if (e.target.id === 'dev-q') { clearTimeout(qTimer); qTimer = setTimeout(() => { devQ = e.target.value.trim(); devPage = 1; loadDevices(); }, 250); } });
 
 poll(true).then(() => setView(window.ME && window.ME.role === 'Support' ? 'mywork' : 'monitor'));
+
+// ---------- Downloads with feedback (2.21): a visible "preparing" box with a timer, a "downloaded" note, and a clear reason when it fails ----------
+(function () {
+  let box, timer, hideTimer;
+  const show = (cls, title, sub, withClose) => {
+    if (!box) { box = document.createElement('div'); box.className = 'dlbox'; box.setAttribute('role', 'status'); document.body.append(box); }
+    clearTimeout(hideTimer); box.hidden = false; box.className = 'dlbox ' + cls;
+    box.innerHTML = (cls === 'run' ? '<span class="spin"></span>' : cls === 'ok' ? '<b class="dlmark">✔</b>' : '<b class="dlmark">!</b>') + '<div><b></b><div class="sub"></div></div>' + (withClose ? '<button class="button secondary" type="button">Close</button>' : '');
+    box.querySelector('div b').textContent = title; box.querySelector('.sub').textContent = sub || '';
+    if (withClose) box.querySelector('button').addEventListener('click', () => { box.hidden = true; });
+  };
+  window.apmDownload = async function (url) {
+    if (timer) return; // one at a time
+    const t0 = Date.now(), name = (url.split('?')[0].split('/').pop() || 'download');
+    const tick = () => show('run', 'Preparing ' + name + '…', Math.round((Date.now() - t0) / 1000) + ' s. Large reports can take a minute. Please keep this page open.');
+    tick(); timer = setInterval(tick, 1000);
+    try {
+      const r = await fetch(url, { credentials: 'same-origin' });
+      if (!r.ok) {
+        let why = ''; try { const j = await r.clone().json(); why = j.error || j.title || ''; } catch { /* not JSON */ }
+        throw Error(why || (r.status === 404 ? 'The server does not have this download (HTTP 404). On the remote link this means the relay server needs the newest version.' : r.status === 403 ? 'Your role may not download this.' : r.status === 401 ? 'You are signed out. Sign in again.' : 'The server answered HTTP ' + r.status + '.'));
+      }
+      const blob = await r.blob(), cd = r.headers.get('Content-Disposition') || '', m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = m ? decodeURIComponent(m[1]) : name; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      show('ok', 'Downloaded ' + a.download, 'Took ' + Math.round((Date.now() - t0) / 1000) + ' s. It is in your Downloads folder.');
+      hideTimer = setTimeout(() => { box.hidden = true; }, 6000);
+    } catch (x) {
+      show('err', 'The download did not finish', x.message || 'Unknown error.', true);
+    } finally { clearInterval(timer); timer = null; }
+  };
+  // Any link to a generated report goes through the box above.
+  document.addEventListener('click', e => {
+    const a = e.target.closest && e.target.closest('a[href]'); if (!a) return;
+    const h = a.getAttribute('href') || '';
+    if (/^\/api\/.+\.(xlsx|zip)(\?|$)/.test(h)) { e.preventDefault(); window.apmDownload(h); }
+  });
+})();

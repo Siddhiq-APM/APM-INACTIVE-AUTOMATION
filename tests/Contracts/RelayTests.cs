@@ -40,9 +40,12 @@ static class RelayTests
         T.True(RelayRules.Allowed("GET", "/api/me") && RelayRules.Allowed("GET", "/api/auth/state") && RelayRules.Allowed("GET", "/login.js") && RelayRules.Allowed("GET", "/followup.js"), "the page can ask who is signed in and load its login script");
         foreach (var m in new[] { "GET", "POST", "PUT", "PATCH", "DELETE" }) T.True(RelayRules.Allowed(m, "/api/followup/queue/today"), "followup_routes_allowed " + m);
         foreach (var p in new[] { "/api/followup", "/api/followup/", "/api/followup/../settings", "/api/followupx/a", "/api/followup/a%2f..%2fsettings" }) T.False(RelayRules.Allowed("POST", p), "followup path refused " + p);
-        foreach (var (m, p) in new[] { ("POST", "/api/auth/setup"), ("POST", "/api/users"), ("GET", "/api/users"), ("POST", "/api/users/5/reset"), ("POST", "/api/users/5/deactivate"),
+        foreach (var (m, p) in new[] { ("POST", "/api/auth/setup"), ("POST", "/api/users/5/other"), ("POST", "/api/users/x/reset"), ("PUT", "/api/users"), ("DELETE", "/api/users/5/reset"),
                      ("GET", "/api/settings"), ("POST", "/api/settings"), ("GET", "/api/credentials"), ("POST", "/api/credentials"), ("POST", "/api/relay"), ("POST", "/api/monitor/start") })
             T.False(RelayRules.Allowed(m, p), "settings_and_credentials_still_blocked_on_relay: " + m + " " + p);
+        foreach (var (m, p) in new[] { ("POST", "/api/users"), ("GET", "/api/users"), ("POST", "/api/users/5/reset"), ("POST", "/api/users/5/deactivate"), ("POST", "/api/users/5/access") }) T.True(RelayRules.Allowed(m, p), "user_management_allowed_on_relay: " + m + " " + p);
+        foreach (var p in new[] { "/api/users", "/api/users/5/reset", "/api/users/5/deactivate" }) T.True(RelayRules.IsCredentialPost("POST", p), "user_posts_need_https: " + p);
+        T.True(RelayRules.NormalizeSetCookie("apm_session=abc; Path=/", true)!.Contains("Max-Age=31536000"), "the cookie lasts a year; the PC ends the session after 30 idle days");
         T.Equal("apm_session=x", RelayRules.SessionCookie("a=1; apm_session=x; b=2"), "only_session_cookie_forwarded");
         T.Null(RelayRules.SessionCookie("a=1; b=2"), "no session cookie, nothing forwarded");
         T.Null(RelayRules.SessionCookie("apm_session=bad value;x"), "a malformed token is dropped");

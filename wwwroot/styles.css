@@ -319,7 +319,7 @@ pre.detail{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:
 .gate-card h1{margin:0;font-size:22px}.gate-card label{display:grid;gap:4px;font-size:13px;color:var(--muted)}.gate-card input{padding:9px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;color:var(--ink)}
 .gate-error{min-height:1.2em;margin:0;color:var(--red);font-size:13px}
 .who{margin-left:auto;font-size:13px;color:var(--muted);display:flex;gap:6px;align-items:center}
-.role-support [data-action="dl-xlsx"],.role-support [data-action="dl-cats"],.role-support [data-action="dl-zip"]{display:none}
+.role-support:not(.g-reports) [data-action="dl-xlsx"],.role-support:not(.g-reports) [data-action="dl-cats"],.role-support:not(.g-reports) [data-action="dl-zip"]{display:none}
 
 /* follow-up pages */
 body:not([data-role=Admin]) .admin-only{display:none}
@@ -452,3 +452,6 @@ details>summary{cursor:pointer}details[open]>summary{margin-bottom:8px}
 .srow-rep{border-top:1px dashed var(--border-strong,#cfe3f1);padding-top:8px;margin-top:2px}div.kpi{cursor:default}.both-sum .button{margin-left:8px}
 .snap-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}.snap{min-width:0}.snap h3{margin:0 0 2px}.rawtxt{font-family:Consolas,monospace;font-size:11px;word-break:break-all;max-width:420px}
 .linkbtn{background:none;border:0;padding:0;font:inherit;font-weight:700;color:#0b6b4f;text-decoration:underline;cursor:pointer}
+.gate-card .button[type=submit]{display:flex;align-items:center;justify-content:center;width:100%;text-align:center}
+.dlbox{position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:9999;display:flex;gap:14px;align-items:center;background:#fff;border:1px solid #cfe0ee;border-left:6px solid #1b9be0;border-radius:12px;box-shadow:0 10px 32px #0b2a4a38;padding:16px 20px;max-width:560px;min-width:320px}.dlbox.ok{border-left-color:#1e8449}.dlbox.err{border-left-color:#c0392b}.dlbox[hidden]{display:none}.dlbox b{font-size:15px}.dlmark{width:26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff;background:#1e8449}.dlbox.err .dlmark{background:#c0392b}
+#content{position:relative}#content.slow-load::after{content:'Loading…';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;color:#226f52;background:#ffffffcc;z-index:5}

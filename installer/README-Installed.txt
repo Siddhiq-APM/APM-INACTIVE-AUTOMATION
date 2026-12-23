@@ -265,3 +265,12 @@ NEW IN VERSION 2.20.0
 
 NEW IN VERSION 2.20.1
 Live monitor: the "Of those, today" row now shows five cards that line up with the rows above. The count of devices that went quiet after TN refreshed its report is a link in the sentence below the row.
+
+NEW IN VERSION 2.21.0
+Signed in for 30 days: nobody is signed out after 8 or 12 hours any more; a session ends after 30 days without use, or on Sign out. The Sign in box lets Chrome offer to save the password (the app itself never stores it).
+Admin on the web: add people, give a new one-time password and deactivate from the Users page through the remote link (https only). This needs the new relay on the server.
+Access page (Admin): tick the extra pages a Support person may open: Devices, Reports, Dealers, Overview.
+Status now Excel: only TN's inactive report, in soft colours with three charts: Summary, TN inactive devices and TN report timeline. The all-devices sheet is gone.
+Downloads show "Preparing... N s" with a spinner, then "Downloaded", or a clear reason if it fails. Pages that take over a second show Loading.
+Customer category: counts each device's latest C or Z answer, including pending devices and those closed in the last 7 days, and the Tracker has a Customer said column.
+My work no longer shows the Alerts card (the bell stays). The Sign in button is centred.

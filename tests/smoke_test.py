@@ -462,7 +462,7 @@ def main():
         check("support cannot download reports (403)", call("/api/reports/summary.xlsx")[0] == 403)
         check("support cannot change settings (403)", call("/api/settings", {}, "POST")[0] == 403)
         check("support cannot list users (403)", call("/api/users")[0] == 403)
-        check("users are not managed through the relay (403 with the relay header)", call("/api/users", headers={"X-ApmIa-Remote": "1"})[0] == 403)
+        check("support still cannot list users through the relay (403: role, not the relay)", call("/api/users", headers={"X-ApmIa-Remote": "1"})[0] == 403)
         code, claim = call("/api/followup/claim", {"category": "A2", "count": 1}, "POST")
         check("support can claim (nothing categorised yet gives an empty batch)", code == 200 and claim["count"] == 0, (code, claim))
         check("support cannot assign (403)", call("/api/followup/assign", {"assigneeId": 1, "category": "A2", "count": 1}, "POST")[0] == 403)

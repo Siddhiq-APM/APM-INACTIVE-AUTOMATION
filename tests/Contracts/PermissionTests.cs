@@ -29,6 +29,16 @@ static class PermissionTests
         var missing = routes.Where(r => !Permissions.IsListed(r.Method, r.Path)).Select(r => $"{r.Method} {r.Path} ({r.File})").ToList();
         T.Equal(0, missing.Count, "every_route_has_a_policy, missing: " + string.Join("; ", missing));
 
+        // pages an admin may give a Support person: the grant opens the Lead route, nothing else
+        T.Equal("reports", Permissions.GrantFor("GET", "/api/reports/status-now.xlsx"), "reports grant");
+        T.Equal("devices", Permissions.GrantFor("GET", "/api/devices/123456789012345"), "devices grant (read)");
+        T.Null(Permissions.GrantFor("DELETE", "/api/devices/123456789012345"), "no grant removes a device");
+        T.Null(Permissions.GrantFor("POST", "/api/settings"), "no grant opens settings");
+        T.Equal("dealers", Permissions.GrantFor("GET", "/api/followup/dealers/detail"), "dealers grant");
+        var grantee = new Session(1, "s", "S", Role.Support, false, "reports,devices");
+        T.True(grantee.Has("reports") && grantee.Has("devices") && !grantee.Has("dealers"), "a Support person has only what was granted");
+        T.True(new Session(2, "l", "L", Role.Lead, false).Has("dealers"), "a lead has every page");
+
         // the design's roles table
         void Is(Access want, string method, string path) => T.Equal(want, Permissions.For(method, path), $"{method} {path}");
         Is(Access.Public, "GET", "/api/health"); Is(Access.Public, "POST", "/api/auth/login"); Is(Access.Public, "GET", "/index.html");

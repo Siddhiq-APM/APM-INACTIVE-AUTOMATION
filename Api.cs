@@ -198,11 +198,11 @@ public static partial class Api
             };
         });
 
-        app.MapGet("/api/reports/status-now.xlsx", async (TnReportService report, CancellationToken ct) =>
+        app.MapGet("/api/reports/status-now.xlsx", async (TnReportService report, IWebHostEnvironment hostEnv, CancellationToken ct) =>
         {
             var today = JournalStore.IstDay(DateTimeOffset.UtcNow); var from = report.Data is { } rd ? JournalStore.IstDay(rd.RefreshedAt) : today; // loops since TN's refresh
             var loops = await journal.ReadLoopsAsync(from, today, ct); var changes = await journal.ReadCategoryChangesAsync(from, today, ct);
-            return Results.File(StatusNow.Workbook(store.Read(), report.Data, DateTimeOffset.UtcNow, loops, changes), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            return Results.File(await StatusNow.RenderAsync(StatusNow.Build(store.Read(), report.Data, DateTimeOffset.UtcNow, loops, changes), options.PythonExecutable, hostEnv.ContentRootPath, ct), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 $"status-now_{DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(5.5)):yyyy-MM-dd_HHmm}.xlsx");
         });
         app.MapPost("/api/tn-report/recheck", (TnReportService report) =>

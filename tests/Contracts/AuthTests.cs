@@ -55,16 +55,20 @@ static class AuthTests
         T.NotNull(users.Authenticate("lena", Pw, T0.AddMinutes(16)), "unlocked after 15 minutes");
         T.NotNull(users.Authenticate("lena", Pw, T0.AddMinutes(17)), "a success clears the count");
 
-        // sessions: idle 8 h, absolute 12 h, token stored hashed
+        // sessions: idle 30 days (sliding), absolute 365 days, token stored hashed
         var token = sessions.Start(lk.Id, T0);
         T.False(FilesContain(dir, token), "token_stored_hashed");
         T.NotNull(sessions.Find(token, T0.AddHours(7).AddMinutes(59)), "7 h 59 m idle is still valid");
+        T.NotNull(sessions.Find(sessions.Start(lk.Id, T0), T0.AddHours(13)), "stays signed in past the old 12 h limit");
         var idle = sessions.Start(lk.Id, T0);
-        T.Null(sessions.Find(idle, T0.AddHours(8).AddMinutes(1)), "8 h 1 m idle is gone");
+        T.NotNull(sessions.Find(idle, T0.AddHours(8).AddMinutes(1)), "8 h idle no longer ends the session");
+        T.Null(sessions.Find(sessions.Start(lk.Id, T0), T0.AddDays(30).AddMinutes(1)), "30 days idle is gone");
         T.Null(sessions.Find(token[..^1] + (token[^1] == 'A' ? 'B' : 'A'), T0), "a changed token finds nothing");
         var busy = sessions.Start(lk.Id, T0);
         for (var h = 1; h <= 11; h++) T.NotNull(sessions.Find(busy, T0.AddHours(h)), "active hourly, hour " + h);
-        T.Null(sessions.Find(busy, T0.AddHours(12).AddMinutes(1)), "dies at 12 h even when active");
+        T.NotNull(sessions.Find(busy, T0.AddHours(12).AddMinutes(1)), "active past 12 h stays signed in");
+        var year = sessions.Start(lk.Id, T0); for (var d = 20; d <= 360; d += 20) T.NotNull(sessions.Find(year, T0.AddDays(d)), "active every 20 days, day " + d);
+        T.Null(sessions.Find(year, T0.AddDays(366)), "dies after 365 days even when active");
         var ended = sessions.Start(lk.Id, T0); sessions.End(ended);
         T.Null(sessions.Find(ended, T0), "logout ends the session");
 

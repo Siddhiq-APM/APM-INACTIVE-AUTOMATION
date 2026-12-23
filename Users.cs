@@ -6,8 +6,12 @@ namespace ApmIa;
 
 public enum Role { Support = 0, Lead = 1, Admin = 2 }
 
-public sealed record User(long Id, string Username, string DisplayName, Role Role, bool Active, bool MustChange);
-public sealed record Session(long UserId, string Username, string DisplayName, Role Role, bool MustChange);
+public sealed record User(long Id, string Username, string DisplayName, Role Role, bool Active, bool MustChange, string Grants = "");
+public sealed record Session(long UserId, string Username, string DisplayName, Role Role, bool MustChange, string Grants = "")
+{
+    /// <summary>Lead and Admin open everything; a Support person opens the pages an admin granted.</summary>
+    public bool Has(string grant) => Role >= Role.Lead || Grants.Split(',').Contains(grant);
+}
 
 public sealed class UserService(FollowupDb db)
 {
@@ -40,17 +44,23 @@ public sealed class UserService(FollowupDb db)
 
     public User? Get(long id) => Read("WHERE id = $v", id).FirstOrDefault();
     public IReadOnlyList<User> List() => Read("ORDER BY username", null);
+    public void SetAccess(long id, string grants)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "UPDATE users SET access = $a WHERE id = $id"; q.Parameters.AddWithValue("$a", grants); q.Parameters.AddWithValue("$id", id);
+        q.ExecuteNonQuery();
+    }
     public bool AnyAdmin() => Read("WHERE role = 2 AND active = 1", null).Count > 0;
 
     IReadOnlyList<User> Read(string tail, long? param)
     {
         using var c = db.Open();
         using var q = c.CreateCommand();
-        q.CommandText = "SELECT id, username, display_name, role, active, must_change FROM users " + tail;
+        q.CommandText = "SELECT id, username, display_name, role, active, must_change, access FROM users " + tail;
         if (param is { } v) q.Parameters.AddWithValue("$v", v);
         using var r = q.ExecuteReader();
         var all = new List<User>();
-        while (r.Read()) all.Add(new(r.GetInt64(0), r.GetString(1), r.GetString(2), (Role)r.GetInt32(3), r.GetInt64(4) == 1, r.GetInt64(5) == 1));
+        while (r.Read()) all.Add(new(r.GetInt64(0), r.GetString(1), r.GetString(2), (Role)r.GetInt32(3), r.GetInt64(4) == 1, r.GetInt64(5) == 1, r.GetString(6)));
         return all;
     }
 
@@ -125,7 +135,7 @@ public sealed class UserService(FollowupDb db)
 
 public sealed class SessionService(FollowupDb db)
 {
-    static readonly TimeSpan Idle = TimeSpan.FromHours(8), Absolute = TimeSpan.FromHours(12);
+    static readonly TimeSpan Idle = TimeSpan.FromDays(30), Absolute = TimeSpan.FromDays(365); // 30 days since last use, so people stay signed in
 
     static string Digest(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
@@ -148,7 +158,7 @@ public sealed class SessionService(FollowupDb db)
         using var c = db.Open();
         using var q = c.CreateCommand();
         q.CommandText = """
-            SELECT s.created_at, s.last_seen_at, u.id, u.username, u.display_name, u.role, u.must_change, u.active
+            SELECT s.created_at, s.last_seen_at, u.id, u.username, u.display_name, u.role, u.must_change, u.active, u.access
             FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $h
             """;
         q.Parameters.AddWithValue("$h", hash);
@@ -159,7 +169,7 @@ public sealed class SessionService(FollowupDb db)
             created = DateTimeOffset.Parse(r.GetString(0), System.Globalization.CultureInfo.InvariantCulture);
             seen = DateTimeOffset.Parse(r.GetString(1), System.Globalization.CultureInfo.InvariantCulture);
             active = r.GetInt64(7) == 1;
-            found = new Session(r.GetInt64(2), r.GetString(3), r.GetString(4), (Role)r.GetInt32(5), r.GetInt64(6) == 1);
+            found = new Session(r.GetInt64(2), r.GetString(3), r.GetString(4), (Role)r.GetInt32(5), r.GetInt64(6) == 1, r.GetString(8));
         }
         if (!active || now - created >= Absolute || now - seen >= Idle) { End(token); return null; }
         using var slide = c.CreateCommand();

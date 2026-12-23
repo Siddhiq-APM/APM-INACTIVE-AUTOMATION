@@ -58,7 +58,7 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
         sessions.End(token);
     }
 
-    public Outcome Me(Session s) => new(200, new { username = s.Username, role = s.Role.ToString(), displayName = s.DisplayName, mustChange = s.MustChange, version = typeof(AuthFlow).Assembly.GetName().Version?.ToString(3) });
+    public Outcome Me(Session s) => new(200, new { username = s.Username, role = s.Role.ToString(), displayName = s.DisplayName, mustChange = s.MustChange, grants = s.Grants.Split(',', StringSplitOptions.RemoveEmptyEntries), version = typeof(AuthFlow).Assembly.GetName().Version?.ToString(3) });
 
     public Outcome ChangePassword(Session s, string current, string next, DateTimeOffset now)
     {
@@ -68,7 +68,7 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
         return new(200, new { changed = true });
     }
 
-    public Outcome List() => new(200, users.List().Select(u => new { id = u.Id, username = u.Username, displayName = u.DisplayName, role = u.Role.ToString(), active = u.Active, mustChange = u.MustChange }).ToList());
+    public Outcome List() => new(200, users.List().Select(u => new { id = u.Id, username = u.Username, displayName = u.DisplayName, role = u.Role.ToString(), active = u.Active, mustChange = u.MustChange, grants = u.Grants.Split(',', StringSplitOptions.RemoveEmptyEntries) }).ToList());
 
     static string OneTime() => RandomNumberGenerator.GetString(Alphabet, 16);
 
@@ -84,6 +84,18 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
             return new(200, new { id = u.Id, username = u.Username, oneTimePassword = once });
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return Bad(e.Message); }
+    }
+
+    /// <summary>Which pages a Support person may open. Lead and Admin already open everything.</summary>
+    public Outcome SetAccess(Session admin, long id, IEnumerable<string>? grants)
+    {
+        var target = users.Get(id);
+        if (target is null) return Bad("No such user.", 404);
+        if (target.Role != Role.Support) return Bad("Team leads and admins already open every page.");
+        var keep = Permissions.Grants.Select(g => g.Key).Where(k => grants?.Contains(k) == true).ToList();
+        users.SetAccess(id, string.Join(',', keep));
+        audit.Write(admin.UserId, "user.access_by", null, $"user {id}: {(keep.Count == 0 ? "none" : string.Join(',', keep))}");
+        return new(200, new { id, grants = keep });
     }
 
     public Outcome ResetUser(Session admin, long id)

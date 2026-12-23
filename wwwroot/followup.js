@@ -75,7 +75,7 @@
       (esc2.open.length ? '<div class="card"><div class="card-head"><h2>Open requests for help</h2></div><div class="card-body"><ul class="plain">' + esc2.open.map(e => '<li><b>' + esc(e.imei) + '</b> · ' + esc(e.cause) + ' · ' + esc(e.raisedBy) + ' → ' + esc(e.to) + '<br>' + esc(e.message) +
         '<form class="inline-form" data-answer="' + e.id + '"><label class="wide">Your answer <input name="result" maxlength="1000" required></label> <button class="button secondary" type="submit">Answer</button></form></li>').join('') + '</ul></div></div>' : '') +
       '<div class="card"><div class="card-body"><form id="find-form" class="inline-form"><label class="wide">Find a device <input name="q" placeholder="IMEI, last digits, vehicle or dealer" maxlength="40" autocomplete="off"></label> <button class="button secondary" type="submit">Find</button></form><div id="find-out"></div></div></div>' +
-      (alerts.length ? '<div class="card alert-card"><div class="card-head"><h2>Alerts</h2></div><div class="card-body"><ul class="plain">' + al + '</ul></div></div>' : '') + pendCard +
+      pendCard +
       todoCard(mine, c) +
       '<div class="card"><div class="card-head"><h2>Take devices</h2></div><div class="card-body"><form id="claim-form" class="inline-form">' +
       '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (k.code === best ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title + ' (' + freeOf(k.code) + ' free)') + '</option>').join('') + '</select></label> ' +
@@ -492,14 +492,14 @@
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>SOP guide</h1><p class="sub">What to do for each category, and the sub-categories and solutions you can pick on a note. Checklist version ' + esc(s.version) + '.</p></div></div>' + cards;
   }
 
-  // ---------- Users (admin, on the monitoring PC only) ----------
+  // ---------- Users (admin; also through the https relay from 2.21) ----------
 
   let shown = null; // a one-time password is shown once, then gone
   async function renderUsers() {
     const box = startBox();
     let list;
     try { list = await api('/api/users'); }
-    catch (x) { box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Users</h1></div></div><div class="card"><div class="card-body"><p>Users can be added, reset and deactivated on the monitoring PC only, not through the remote link.</p><p class="sub">' + esc(x.message || '') + '</p></div></div>'; return; }
+    catch (x) { box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Users</h1></div></div><div class="card"><div class="card-body"><p>The user list could not be opened.</p><p class="sub">' + esc(x.message || '') + '</p></div></div>'; return; }
     const rows = list.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td><td>' + esc(u.role) + '</td><td>' + (u.active ? 'active' : 'deactivated') + (u.mustChange ? ' · must choose a password' : '') + '</td><td>' +
       (u.active ? '<button class="button secondary" data-fu="reset" data-id="' + u.id + '">New one-time password</button> <button class="button danger" data-fu="deactivate" data-id="' + u.id + '">Deactivate…</button>' : '') + '</td></tr>').join('');
     const people = list.filter(u => u.active);
@@ -528,6 +528,24 @@
   }
 
   window.renderSop = renderSop;
+  // ---------- Access (admin): which extra pages a Support person may open ----------
+  const GRANTS = [['devices', 'Devices', 'Every device and its readings'], ['reports', 'Reports', 'Excel reports, Status now and the tracker sheet'], ['dealers', 'Dealers', 'Devices needing follow-up by dealer'], ['overview', 'Overview', 'The follow-up overview page']];
+  async function renderAccess() {
+    const box = startBox();
+    const list = (await api('/api/users')).filter(u => u.active);
+    const rows = list.map(u => u.role !== 'Support'
+      ? '<tr><td>' + esc(u.displayName) + '</td><td>' + esc(u.role) + '</td><td colspan="' + GRANTS.length + '" class="sub">Opens every page already.</td></tr>'
+      : '<tr data-acc="' + u.id + '"><td>' + esc(u.displayName) + '</td><td>Support</td>' + GRANTS.map(g => '<td><label><input type="checkbox" data-grant="' + g[0] + '"' + ((u.grants || []).includes(g[0]) ? ' checked' : '') + '> allow</label></td>').join('') + '</tr>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Access</h1><p class="sub">A Support person always has My work, Tracker, Team, Follow-up report, Send command and the SOP guide. Tick a page here to open it for them too. A tick saves at once; they see it the next time they open the app.</p></div></div>' +
+      '<div class="card"><div class="table-wrap"><table class="compact"><thead><tr><th>Person</th><th>Role</th>' + GRANTS.map(g => '<th title="' + esc(g[2]) + '">' + esc(g[1]) + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="card-body"><p class="sub">Settings, Users, Checklist, device removal and assigning work stay with team leads and admins. Change a person\'s role on the Users page.</p></div></div>';
+  }
+  document.addEventListener('change', async e => {
+    const tr = e.target.closest && e.target.closest('tr[data-acc]'); if (!tr || !e.target.dataset.grant) return;
+    const grants = [...tr.querySelectorAll('[data-grant]:checked')].map(x => x.dataset.grant);
+    try { await api('/api/users/' + tr.dataset.acc + '/access', { grants }); toast('Saved.'); } catch (x) { e.target.checked = !e.target.checked; toast(x.message, true); }
+  });
+  window.renderAccess = renderAccess;
   window.renderUsers = renderUsers;
   // ---------- Overview ----------
   async function renderOverview() {
@@ -561,7 +579,7 @@
     const pages = Math.max(1, Math.ceil(d.total / d.pageSize));
     const rows = d.rows.map(r => '<tr class="click" data-fu="' + (r.ownerId ? 'show' : 'noop') + '" data-imei="' + esc(r.imei) + '"><td class="num">' + r.row + '</td><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.vehicle) + '</td><td>' + esc(r.franchisee) + '</td><td>' + chip(r.category) + '</td><td>' +
       (privileged() ? '<select data-tr-assign="' + esc(r.imei) + '"><option value="">' + esc(r.owner || 'Nobody') + '</option>' + people.filter(p => p.id !== r.ownerId).map(p => '<option value="' + p.id + '">→ ' + esc(p.name) + '</option>').join('') + '</select>' : esc(r.owner || '—')) +
-      '</td><td><span class="hpill ' + (STATUS[r.status] || 'idle') + '">' + esc(r.status) + '</span></td><td>' + esc(short(r.since)) + '</td></tr>').join('');
+      '</td><td><span class="hpill ' + (STATUS[r.status] || 'idle') + '">' + esc(r.status) + '</span></td><td>' + esc(short(r.since)) + '</td><td>' + esc(r.customer || '') + '</td></tr>').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Tracker</h1><p class="sub">' + d.total + ' device' + (d.total === 1 ? '' : 's') + (privileged() ? '' : ' with you') + '. Click a row to open its follow-up.</p></div>' +
       (privileged() ? '<div><a class="button secondary" href="/api/followup/tracker.xlsx?' + trQuery() + '">Download sheet</a></div>' : '') + '</div>' +
       '<div class="card"><div class="card-body fu-filters"><input data-tr="q" placeholder="Search IMEI, vehicle or dealer" value="' + esc(tr.q) + '">' +
@@ -572,7 +590,7 @@
       '<select data-tr="outcome"><option value="">Any call outcome</option>' + c.callOutcomes.map(k => '<option value="' + esc(k.code) + '"' + (tr.outcome === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
       '<select data-tr="said"><option value="">Any customer said</option>' + c.customerSaid.map(k => '<option value="' + esc(k.code) + '"' + (tr.said === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select></div>' +
       '<div class="card-body fu-chips">' + [['', 'All'], ['Call Follow-Up (Customer / Dealer)', 'Customer calls'], ['SMS Commands', 'SMS & logs'], ['Firmware Command (FOTA)', 'FOTA'], ['Field Service / RMA', 'Field'], ['Escalate to Technical Solutions Head', 'Escalation'], ['Letter to Person', 'Letter']].map(([v, l]) => '<button class="button ' + (tr.bucket === v ? '' : 'secondary ') + 'small" data-fu="tr-bucket" data-v="' + esc(v) + '">' + l + '</button>').join(' ') + '</div>' +
-      '<div class="table-wrap"><table class="compact"><thead><tr><th title="Place in the category list, oldest first. Use it for Assign by rows.">Row</th><th>IMEI</th><th>Vehicle</th><th>Dealer</th><th>Category</th><th>Held by</th><th>Status</th><th>Category since</th></tr></thead><tbody>' +
+      '<div class="table-wrap"><table class="compact"><thead><tr><th title="Place in the category list, oldest first. Use it for Assign by rows.">Row</th><th>IMEI</th><th>Vehicle</th><th>Dealer</th><th>Category</th><th>Held by</th><th>Status</th><th>Category since</th><th>Customer said</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="8" class="sub">No devices match.</td></tr>') + '</tbody></table></div>' +
       '<div class="fu-pager"><button class="button secondary" data-fu="tr-page" data-d="-1"' + (tr.page <= 1 ? ' disabled' : '') + '>Previous</button><span class="sub">Page ' + d.page + ' of ' + pages + '</span><button class="button secondary" data-fu="tr-page" data-d="1"' + (tr.page >= pages ? ' disabled' : '') + '>Next</button></div></div>';
   }

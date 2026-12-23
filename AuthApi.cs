@@ -7,6 +7,7 @@ public static class AuthApi
     public sealed record LoginBody(string? Username, string? Password);
     public sealed record PasswordBody(string? Current, string? Next);
     public sealed record DeactivateBody(long? MoveTo);
+    public sealed record AccessBody(string[]? Grants);
     public sealed record NewUserBody(string? Username, string? DisplayName, string? Role);
 
     // The relay adds this header to every request it forwards, so the PC can tell a remote caller from one on the PC itself.
@@ -19,7 +20,7 @@ public static class AuthApi
             {
                 HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true,
                 Secure = c.Request.IsHttps, // plain http on the PC itself; the relay's https leg sets it for remote viewers
-                MaxAge = TimeSpan.FromHours(12),
+                MaxAge = TimeSpan.FromDays(365),
             });
         return Results.Json(o.Body, statusCode: o.Status);
     }
@@ -65,11 +66,11 @@ public static class AuthApi
         app.MapPost("/api/auth/password", (HttpContext c, PasswordBody b) => Run(c, () => flow.ChangePassword(Who(c)!, b.Current ?? "", b.Next ?? "", now())));
         app.MapGet("/api/me", (HttpContext c) => Run(c, () => flow.Me(Who(c)!)));
 
-        // Admin only (the guard); on top of that, never from the relay: accounts are managed on the PC.
-        IResult? NotRemote(HttpContext c) => Remote(c) ? Results.Json(new { error = "User management is done on the monitoring PC." }, statusCode: 403) : null;
-        app.MapGet("/api/users", (HttpContext c) => NotRemote(c) ?? Run(c, flow.List));
-        app.MapPost("/api/users", (HttpContext c, NewUserBody b) => NotRemote(c) ?? Run(c, () => flow.CreateUser(Who(c)!, b.Username ?? "", b.DisplayName ?? "", b.Role ?? "")));
-        app.MapPost("/api/users/{id:long}/reset", (HttpContext c, long id) => NotRemote(c) ?? Run(c, () => flow.ResetUser(Who(c)!, id)));
-        app.MapPost("/api/users/{id:long}/deactivate", (HttpContext c, long id, DeactivateBody? b) => NotRemote(c) ?? Run(c, () => flow.DeactivateUser(Who(c)!, id, uid => c.RequestServices.GetRequiredService<AssignmentService>().MoveOpenWork(Who(c)!, uid, b?.MoveTo, now()))));
+        // Admin only (the guard). From 2.21 also through the relay, which refuses these POSTs unless the viewer is on https.
+        app.MapGet("/api/users", (HttpContext c) => Run(c, flow.List));
+        app.MapPost("/api/users", (HttpContext c, NewUserBody b) => Run(c, () => flow.CreateUser(Who(c)!, b.Username ?? "", b.DisplayName ?? "", b.Role ?? "")));
+        app.MapPost("/api/users/{id:long}/access", (HttpContext c, long id, AccessBody b) => Run(c, () => flow.SetAccess(Who(c)!, id, b.Grants)));
+        app.MapPost("/api/users/{id:long}/reset", (HttpContext c, long id) => Run(c, () => flow.ResetUser(Who(c)!, id)));
+        app.MapPost("/api/users/{id:long}/deactivate", (HttpContext c, long id, DeactivateBody? b) => Run(c, () => flow.DeactivateUser(Who(c)!, id, uid => c.RequestServices.GetRequiredService<AssignmentService>().MoveOpenWork(Who(c)!, uid, b?.MoveTo, now()))));
     }
 }

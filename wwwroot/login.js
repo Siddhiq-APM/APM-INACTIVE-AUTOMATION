@@ -66,10 +66,11 @@
     window.ME = me; const ver = document.querySelector('.version'); if (ver && me.version) ver.textContent = 'APM-IA / v' + me.version;
     document.body.dataset.role = me.role;
     document.body.classList.add('role-' + me.role.toLowerCase());
+    for (const g of me.grants || []) { document.body.classList.add('g-' + g); document.querySelector('.nav-item[data-view="' + g + '"]')?.classList.remove('lead-only'); } // pages an admin granted
     const out = el('button', { class: 'button secondary', type: 'button', text: 'Sign out' });
     out.addEventListener('click', async () => { await send('/api/auth/logout', {}); location.reload(); });
     document.querySelector('.topbar')?.append(el('span', { class: 'who' }, el('b', { text: me.displayName }), ' · ' + me.role + ' ', out));
-    for (const src of ['/followup.js?v=20270116-b', '/app.js?v=20270116-b']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
+    for (const src of ['/followup.js?v=20270124-a', '/app.js?v=20270124-a']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
   }
 
   async function start() {
