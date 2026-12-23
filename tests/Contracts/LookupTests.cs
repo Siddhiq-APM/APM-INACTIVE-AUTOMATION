@@ -24,6 +24,17 @@ static class LookupTests
         var json = JsonSerializer.Serialize(DeviceLookup.Detail(s, d, "Sam", t0, false));
         T.True(json.Contains("\"imei\":\"861850061716680\"") && json.Contains("\"dealer\":\"Sri Murugan Auto\"") && json.Contains("\"holder\":\"Sam\""), "the popup carries device, dealer and holder");
         T.True(json.Contains("\"health\":null"), "power, signal and GPS are left out when the viewer is not allowed them");
+        // Follow-up page: the category it started in is kept, but "current" says where the device stands today.
+        var im = "861850061485245";
+        s.Categories[im] = new() { ["B1"] = new("B1", t0, "") };
+        s.Status[im] = DeviceState.New(im) with { Tn = ServerState.New() with { Confirmed = Status.Active }, Apm = ServerState.New() with { Confirmed = Status.Active } };
+        var now1 = JsonSerializer.Serialize(FollowupApi.CurrentOf(s, im));
+        T.True(now1.Contains("\"category\":\"B1\"") && now1.Contains("\"bothLive\":true"), "still in B1 while the category stands, even if both are live");
+        s.Categories.Remove(im);
+        var now2 = JsonSerializer.Serialize(FollowupApi.CurrentOf(s, im));
+        T.True(now2.Contains("\"category\":null") && now2.Contains("\"bothLive\":true"), "category cleared and both live: ready to close");
+        s.Status[im] = DeviceState.New(im);
+        T.True(JsonSerializer.Serialize(FollowupApi.CurrentOf(s, im)).Contains("\"bothLive\":false"), "not both live when nothing is confirmed");
         foreach (var bad in new[] { "owner", "mobile", "address", "phone" }) T.False(json.Contains(bad, StringComparison.OrdinalIgnoreCase), "no " + bad + " in the popup");
     }
 }

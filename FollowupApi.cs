@@ -28,6 +28,13 @@ public static class FollowupApi
     public sealed record HandOverBody(string? Imei, long ToUserId, string? Reason);
 
     static Session Me(HttpContext c) => (Session)c.Items["session"]!;
+    /// <summary>Where the device stands today: its main category now (null once cleared) and whether TN and APM are both live. The follow-up keeps the category it started in.</summary>
+    public static object CurrentOf(AppState s, string imei)
+    {
+        var cats = s.Categories.GetValueOrDefault(imei); var main = cats is null ? null : Categories.MainCategory(cats.Keys);
+        var st = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei);
+        return new { category = main, bothLive = CrossCounts.Box(st) == "both-live" };
+    }
 
     public static void Map(WebApplication app)
     {
@@ -63,7 +70,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/assign", (HttpContext c, AssignBody b) => AuthApi.Run(c, () => Ok(Show(b.FromRow > 0 || b.ToRow > 0 ? svc.AssignRows(Me(c), b.AssigneeId, b.Category ?? "", b.FromRow, b.ToRow, now()) : svc.Assign(Me(c), b.AssigneeId, b.Category ?? "", b.Count, now())))));
         app.MapPost("/api/followup/assign-device", (HttpContext c, AssignDeviceBody b) => AuthApi.Run(c, () => { svc.AssignDevice(Me(c), b.Imei ?? "", b.AssigneeId, now()); return Ok(new { assigned = true }); }));
         app.MapPost("/api/followup/handover", (HttpContext c, HandOverBody b) => AuthApi.Run(c, () => { svc.HandOver(Me(c), b.Imei ?? "", b.ToUserId, b.Reason ?? "", now()); return Ok(new { handedOver = true }); }));
-        app.MapGet("/api/followup/mine", (HttpContext c) => AuthApi.Run(c, () => { var sum = followups.NoteSummary(Me(c).UserId); return Ok(svc.OpenOf(Me(c).UserId).Select(a => new { notes = sum.TryGetValue(a.Imei, out var ns) ? ns.Notes : 0, outcome = sum.TryGetValue(a.Imei, out var no) ? no.Outcome : null, said = sum.TryGetValue(a.Imei, out var nd) ? nd.Said : null, bucket = sum.TryGetValue(a.Imei, out var nb) ? nb.Bucket : null, next = sum.TryGetValue(a.Imei, out var nx) ? nx.Next : null, imei = a.Imei, category = (store.Read().Categories.TryGetValue(a.Imei, out var cs) ? Categories.MainCategory(cs.Keys) : null) ?? a.Category, claimed = a.Category, since = a.AssignedAt, mode = a.Mode, holdUntil = a.HoldUntil, data = FollowupDeviceService.Snapshot(store.Read(), a.Imei) })); }));
+        app.MapGet("/api/followup/mine", (HttpContext c) => AuthApi.Run(c, () => { var sum = followups.NoteSummary(Me(c).UserId); return Ok(svc.OpenOf(Me(c).UserId).Select(a => new { notes = sum.TryGetValue(a.Imei, out var ns) ? ns.Notes : 0, outcome = sum.TryGetValue(a.Imei, out var no) ? no.Outcome : null, said = sum.TryGetValue(a.Imei, out var nd) ? nd.Said : null, bucket = sum.TryGetValue(a.Imei, out var nb) ? nb.Bucket : null, next = sum.TryGetValue(a.Imei, out var nx) ? nx.Next : null, imei = a.Imei, category = (store.Read().Categories.TryGetValue(a.Imei, out var cs) ? Categories.MainCategory(cs.Keys) : null) ?? a.Category, claimed = a.Category, current = CurrentOf(store.Read(), a.Imei), since = a.AssignedAt, mode = a.Mode, holdUntil = a.HoldUntil, data = FollowupDeviceService.Snapshot(store.Read(), a.Imei) })); }));
         // How many devices wait in each category's pile, so a person can choose where to start.
         app.MapGet("/api/followup/pool", (HttpContext c) => AuthApi.Run(c, () => Ok(Categories.All.Select(k => new { code = k.Code, title = k.Title, free = svc.Unassigned(k.Code, int.MaxValue).Count }))));
         // Names to pick from when handing over or assigning. No hashes, no more than the page needs.
@@ -100,7 +107,7 @@ public static class FollowupApi
             return Ok(new
             {
                 open = v.Open is null ? null : new { id = v.Open.Id, category = v.Open.Category, categories = v.Open.Categories, sopVersion = v.Open.SopVersion, openedAt = v.Open.OpenedAt, assigneeId = v.Open.AssigneeId },
-                percent = v.Percent, steps = v.Steps, confirmedCategory = followups.ConfirmedCategory(imei), firstInactiveAt = followups.FirstSeen(imei),
+                current = CurrentOf(store.Read(), imei), percent = v.Percent, steps = v.Steps, confirmedCategory = followups.ConfirmedCategory(imei), firstInactiveAt = followups.FirstSeen(imei),
                 entries = v.Open is null || !mine ? [] : followups.Entries(v.Open.Id).Select(Entry),
                 history = v.History.Select(h => new { id = h.Id, openedAt = h.OpenedAt, closedAt = h.ClosedAt, finalStatus = h.FinalStatus, category = h.Category, nextFollowup = h.NextFollowup }),
             });

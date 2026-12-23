@@ -64,7 +64,7 @@
       const held = isHeld(m);
       const flags = [!m.notes ? 'never' : '', isDue(m) ? 'callback' : '', m.data.firmwareOlder ? 'fota' : '', m.data.mainOk === false ? 'power' : '', rank(m) < 2 ? 'pending' : ''].filter(Boolean).join(' ');
       const state = isDue(m) ? '<span class="hpill bad">Due today</span>' : held ? '<span class="hpill warn">Pending</span> <span class="sub">next ' + esc(m.next || when(m.holdUntil)) + '</span>' : '';
-      return '<tr data-flags="' + flags + '" data-cat="' + esc(m.category) + '"><td>' + imeiCell(m.imei) + '<div class="sub">' + esc(m.data.deviceType) + '</div></td><td>' + chip(m.category) + (m.claimed && m.claimed !== m.category ? ' <span class="sub" title="The category changed since you took it">(was ' + esc(m.claimed) + ')</span>' : '') + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (m.notes ? esc([m.outcome, m.said, m.bucket].filter(Boolean).map(x => (c.callOutcomes.concat(c.customerSaid).find(k => k.code === x) || { title: x }).title).join(' / ') || m.notes + ' note(s)') : '<span class="hpill warn">Never called</span>') + (m.next ? ' <span class="sub">next ' + esc(m.next) + '</span>' : '') + '</td><td>' + num(m.data.mainVolts, 1) + ' / ' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + esc(when(m.data.tnLastData)) + '</td>' +
+      return '<tr data-flags="' + flags + '" data-cat="' + esc(m.category) + '"><td>' + imeiCell(m.imei) + '<div class="sub">' + esc(m.data.deviceType) + '</div></td><td>' + (m.current && !m.current.category ? '<span class="hpill ok" title="The category has cleared since you took it">live now</span> <span class="sub">(started in ' + esc(m.claimed) + ')</span>' : chip(m.category)) + (m.claimed && m.claimed !== m.category && !(m.current && !m.current.category) ? ' <span class="sub" title="The category changed since you took it">(was ' + esc(m.claimed) + ')</span>' : '') + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (m.notes ? esc([m.outcome, m.said, m.bucket].filter(Boolean).map(x => (c.callOutcomes.concat(c.customerSaid).find(k => k.code === x) || { title: x }).title).join(' / ') || m.notes + ' note(s)') : '<span class="hpill warn">Never called</span>') + (m.next ? ' <span class="sub">next ' + esc(m.next) + '</span>' : '') + '</td><td>' + num(m.data.mainVolts, 1) + ' / ' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + esc(when(m.data.tnLastData)) + '</td>' +
         '<td class="mw-act">' + state + '<button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
     }).join('');
     const pend = sorted.filter(m => rank(m) < 2);
@@ -101,7 +101,7 @@
     const causes = esc0.causes, act = activityCard(hist), who = cc + dc + sc + cb;
     current = { imei, v };
     const o = v.open;
-    const head = (typeof catStale === 'function' ? catStale() : '') + '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + (v.firstInactiveAt ? ' · first seen inactive ' + esc(when(v.firstInactiveAt)) : '') + '</p></div>' +
+    const head = (typeof catStale === 'function' ? catStale() : '') + '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category now ' + (v.current && !v.current.category ? '<span class="hpill ok">none (cleared)</span>' : chip((v.current && v.current.category) || o.category)) + ' · started in ' + chip(o.category) + ' ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + (v.firstInactiveAt ? ' · first seen inactive ' + esc(when(v.firstInactiveAt)) : '') + '</p></div>' +
       '<div>' + (privileged() ? '<select id="confirm-cat" title="Confirm the category">' + ['', ...c.categories.map(k => k.code)].map(k => '<option value="' + esc(k) + '"' + (k === (v.confirmedCategory || '') ? ' selected' : '') + '>' + (k ? 'Confirm ' + esc(k) : 'Confirm category…') + '</option>').join('') + '</select> ' : '') + '<button class="button secondary" data-fu="back">← My work</button></div></div>';
     if (!o) {
       box.innerHTML = head + '<div class="card"><div class="card-body"><button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">The device must be with you (or you are a lead or admin).</span></div></div>' + who + historyCard(v.history) + act;
@@ -118,7 +118,7 @@
     queueMicrotask(() => { const l = $('v-lang'); if (l) l.value = localStorage.getItem('voiceLang') || 'ta'; });
     box.innerHTML = head + who +
       '<div class="card"><div class="card-head"><h2>Check now</h2></div><div class="card-body"><button class="button" data-fu="check" data-imei="' + esc(imei) + '">Check now</button> <span id="check-note" class="sub">Reads APM and TN right now and shows the category the device is in today.</span><div id="check-result"></div></div></div>' +
-      '<div class="card"><div class="card-head"><h2>Checklist <span class="hpill ok" id="fu-percent">' + v.percent + '%</span></h2></div><div class="card-body">' +
+      '<div class="card"><div class="card-head"><h2>Checklist <span class="hpill ok" id="fu-percent">' + v.percent + '%</span></h2></div><div class="card-body">' + (v.current && !v.current.category ? '<p class="sub">Category has cleared since this started. These steps are for the original problem.</p>' : '') +
       '<div class="meter"><div class="meter-fill" id="fu-meter" data-w="' + v.percent + '"></div></div>' + steps + '</div></div>' +
       '<div class="card"><div class="card-head"><h2>Add a note</h2></div><div class="card-body"><form id="entry-form" class="grid-form">' +
       '<label>Call outcome <select name="callOutcome">' + opts(c.callOutcomes, '', '—') + '</select></label>' +
@@ -309,13 +309,15 @@
       if (run !== checkRun) return;
       const p = await api('/api/followup/check/' + r.checkId);
       if (p.result) {
-        const x = p.result;
+        const x = p.result, op = current && current.v && current.v.open;
         const total = Math.round((new Date(x.at) - new Date(x.startedAt || began)) / 1000);
         note.textContent = 'Started ' + clock(new Date(x.startedAt || began)) + ' · finished ' + clock(new Date(x.at)) + ' · took ' + took(total) + ' (APM ' + took(x.apmSeconds || 0) + ', TN ' + took(x.tnSeconds || 0) + (x.tnQueuedSeconds > 5 ? ', of which waiting for a free Chrome ' + took(x.tnQueuedSeconds) : '') + ').';
         out.innerHTML = '<p>TN ' + mark(x.tn) + ' &nbsp; APM ' + mark(x.apm) + (x.tnState === 'failed' ? ' <span class="sub">(TN did not answer; not treated as not live)</span>' : '') + '</p>' +
           '<p class="sub">Last data received: TN ' + esc(stamp(x.tnLastDataAt)) + ' · APM ' + esc(stamp(x.apmLastDataAt)) + '</p>' +
-          '<p>Category before: ' + (x.categoriesBefore.map(chip).join(' ') || 'none') + ' → now: ' + (x.categoriesNow.map(chip).join(' ') || 'none') + '</p>' +
+          '<p>Category: ' + (op ? 'was ' + chip(op.category) + ' when you started, ' : 'before this check ' + (x.categoriesBefore.map(chip).join(' ') || 'none') + ', ') + 'now ' + (x.categoriesNow.length ? x.categoriesNow.map(chip).join(' ') : '<span class="hpill ok">none (cleared)</span>') + '</p>' +
+          (!x.categoriesNow.length && x.tn === 'Active' && x.apm === 'Active' && op ? '<p><span class="hpill ok">Device is live on both servers and its category is cleared.</span> Record what fixed it, then close it.</p><p><button class="button" type="button" id="fu-solve">Fill in “Solved – Device Live”</button></p>' : '') +
           (x.changed ? '<p class="hpill warn">The main category changed (' + esc(x.mainBefore || 'none') + ' → ' + esc(x.mainNow || 'none') + ').</p>' : '');
+        $('fu-solve')?.addEventListener('click', () => { const sel = document.querySelector('#close-form [name=finalStatus]'); if (!sel) return; sel.value = 'Solved – Device Live'; sel.scrollIntoView({ block: 'center' }); sel.focus(); });
         deviceCard(imei).then(h => { const el = $('devcard'); if (el && current && current.imei === imei) el.outerHTML = h; }).catch(() => {}); // Device data now shows what the check just read
         return;
       }

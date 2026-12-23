@@ -286,3 +286,6 @@ Overall search: a box in the middle of the top bar on every page (Ctrl K or / to
 NEW IN VERSION 2.23.0
 Smart summary: a new page in the menu that explains today in plain sentences: devices right now, TN's inactive report, follow-up, and today's work as buttons. It refreshes every 30 seconds and has a Copy as text button for the daily meeting. Support sees their own work; leads and admins see the team.
 Sign in: a Remember me box hands the password to the browser's own password manager (Chrome asks once, then signs in by itself). The app never keeps the password. Sign out stops the automatic sign-in.
+
+NEW IN VERSION 2.23.1
+Follow-up page: the header now shows the category the device has today next to the one the follow-up started in. When a check shows both servers live and the category cleared, it says so and a button fills in "Solved - Device Live" in the close form; you still add the remarks and press Close. In My work, devices whose category has cleared show a green "live now" tag.
