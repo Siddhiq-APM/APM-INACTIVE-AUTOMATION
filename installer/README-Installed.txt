@@ -289,3 +289,6 @@ Sign in: a Remember me box hands the password to the browser's own password mana
 
 NEW IN VERSION 2.23.1
 Follow-up page: the header now shows the category the device has today next to the one the follow-up started in. When a check shows both servers live and the category cleared, it says so and a button fills in "Solved - Device Live" in the close form; you still add the remarks and press Close. In My work, devices whose category has cleared show a green "live now" tag.
+
+NEW IN VERSION 2.23.2
+- Smart summary now says "about every 1 minute" instead of "1 minutes".

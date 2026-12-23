@@ -565,7 +565,7 @@
     const x = s.cross || {}, r = s.tnReport || {}, total = (s.counts || {}).devices || 0, bx = r.boxes || {};
     // 1. devices now
     const b1 = '<p>The app watches ' + b(total) + ' devices. ' + b(x.both) + ' are live on both servers. ' + b(x.apmOnly) + ' are live on APM only and ' + b(x.tnOnly) + ' on TN only. ' + bad(n(x.neither) + ' are not live on either.') + ' ' + n(x.unclear) + ' are not checked yet.' +
-      (s.tnRotationMinutes ? ' TN reads each device about every ' + s.tnRotationMinutes + ' minutes.' : '') + '</p><div class="sm-btns">' + tile('Show the ' + n(x.neither), 'neither') + tile('Show APM only', 'apm-only') + tile('Show TN only', 'tn-only') + '</div>';
+      (s.tnRotationMinutes ? ' TN reads each device about every ' + s.tnRotationMinutes + (s.tnRotationMinutes === 1 ? ' minute.' : ' minutes.') : '') + '</p><div class="sm-btns">' + tile('Show the ' + n(x.neither), 'neither') + tile('Show APM only', 'apm-only') + tile('Show TN only', 'tn-only') + '</div>';
     // 2. TN's inactive report
     const b2 = !r.has ? '<p>TN\'s inactive report has not been read yet. It is read at 9:00 and 21:00.</p>' :
       '<p>TN named ' + b(r.inactive) + ' devices as inactive when it refreshed at ' + esc(day(r.refreshedAt)) + (r.stale ? ' (that is over a day old)' : '') + '. ' + good(n(bx.both) + ' are live on both servers again today') + ', ' + n(bx.apmOnly) + ' are live on APM only, ' + n(bx.tnOnly) + ' on TN only, ' + bad(n(bx.neither) + ' are still not live anywhere') + ' and ' + n(bx.unclear) + ' are not checked yet. ' + b(r.notInReport) + ' more went quiet after the refresh.</p>' +
