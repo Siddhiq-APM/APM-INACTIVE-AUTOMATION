@@ -279,3 +279,6 @@ NEW IN VERSION 2.21.1
 Follow-up Check now shows the date and time of the last data received on TN and on APM.
 Live monitor: the TN report row says when the readings behind the five boxes were taken (oldest and newest, TN and APM).
 Remote link: no Recalculate now button; blocked actions say they are not available through the remote link.
+
+NEW IN VERSION 2.22.0
+Overall search: a box in the middle of the top bar on every page (Ctrl K or / to jump to it). Type a full IMEI, the last 6 or more digits, or a vehicle number. One match opens a popup with TN and APM status and the date and time of last data, today's box, category, who holds it and the last note. Several matches give a short list. Power, signal, GPS and firmware show to leads, admins and the person holding the device. Owner, address and mobile are never shown.

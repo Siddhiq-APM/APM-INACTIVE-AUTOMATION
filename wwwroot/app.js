@@ -781,3 +781,47 @@ poll(true).then(() => setView(window.ME && window.ME.role === 'Support' ? 'mywor
     if (/^\/api\/.+\.(xlsx|zip)(\?|$)/.test(h)) { e.preventDefault(); window.apmDownload(h); }
   });
 })();
+
+// ---------- Overall search (2.22): IMEI (full or last 6+ digits) or vehicle number, from any page ----------
+(function () {
+  const form = document.getElementById('lookup-form'), input = document.getElementById('lookup-q'); if (!form || !input) return;
+  let pop;
+  const stamp = v => v ? new Date(v + '+05:30').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : 'no data time';
+  const tone = s => s === 'Active' ? 'ok' : s === 'Inactive' ? 'bad' : 'idle';
+  const BOX = { 'both-live': 'Live on both', 'apm-only': 'Live on APM only', 'tn-only': 'Live on TN only', neither: 'Not live on either', unclear: 'Not checked yet' };
+  const close = () => { if (pop) { pop.remove(); pop = null; } };
+  const show = html => { close(); pop = document.createElement('div'); pop.className = 'lookup-pop'; pop.innerHTML = '<div class="lookup-card" role="dialog" aria-modal="true" aria-label="Device details">' + html + '</div>'; document.body.append(pop); pop.addEventListener('click', e => { if (e.target === pop || e.target.closest('[data-lk=close]')) close(); }); };
+  const row = (k, v) => '<tr><td>' + esc(k) + '</td><td>' + v + '</td></tr>';
+  function detail(d) {
+    const me = window.ME || {}, mine = d.holder && d.holder === me.displayName, lead = me.role !== 'Support', h = d.health;
+    const srv = (n, x) => '<div class="lk-srv ' + tone(x.status) + '"><small>' + n + '</small><b>' + esc(x.status) + '</b><span>Last data ' + esc(stamp(x.lastData)) + '</span></div>';
+    show('<div class="lk-head"><div><b>' + esc(d.imei) + '</b><div class="sub">' + esc(d.vehicle || 'no vehicle number') + (d.dealer ? ' · Dealer: ' + esc(d.dealer) : '') + '</div></div><button class="button secondary" data-lk="close" type="button" aria-label="Close">Close</button></div>' +
+      '<div class="lk-srvs">' + srv('TN', d.tn) + srv('APM', d.apm) + '</div><table class="lk-table">' +
+      row('Box today', esc(BOX[d.box] || d.box)) + row('Category', d.category ? esc(d.category) + ' <span class="sub">since ' + esc(stamp(d.categorySince)) + '</span>' : 'None') +
+      (h ? row('Power / battery', (h.power ?? '–') + ' V · ' + (h.battery ?? '–') + ' V') + row('Signal / GPS', 'CSQ ' + (h.csq ?? '–') + ' · ' + (h.gps === true ? 'GPS fixed' : h.gps === false ? 'No GPS fix' : 'GPS unknown')) + row('Firmware', esc(h.firmware || '–')) + row('Latest packet', esc(stamp(h.at))) : '') +
+      row('Follow-up', d.holder ? 'Held by ' + esc(d.holder) + (d.lastNote ? ' <span class="sub">· last note ' + esc(stamp(d.lastNote)) + '</span>' : '') : 'Not held by anyone') + '</table>' +
+      (!h && !lead ? '<p class="sub">Power, signal, GPS and firmware show for the person holding the device.</p>' : '') +
+      '<div class="lk-actions">' + (lead || mine ? '<button class="button" type="button" data-fu="show" data-imei="' + esc(d.imei) + '" data-lk="close">Open follow-up (checks it now)</button>' : '') +
+      (lead && (me.role === 'Admin' || (me.grants || []).includes('devices') || me.role === 'Lead') ? '<button class="button secondary" type="button" data-lk-dev="' + esc(d.imei) + '">Full device page</button>' : '') + '</div>');
+    pop.querySelector('[data-lk-dev]')?.addEventListener('click', e => { const i = e.target.dataset.lkDev; close(); openDetail(i); });
+  }
+  function pick(r) {
+    show('<div class="lk-head"><b>' + r.count + ' devices match</b><button class="button secondary" data-lk="close" type="button">Close</button></div>' + (r.count > r.matches.length ? '<p class="sub">Showing the first ' + r.matches.length + '. Type more digits or letters to narrow it.</p>' : '') +
+      '<ul class="plain lk-list">' + r.matches.map(m => '<li><button class="linkbtn" data-lk-pick="' + esc(m.imei) + '" type="button">' + esc(m.imei) + '</button> <span class="sub">' + esc(m.vehicle) + (m.dealer ? ' · ' + esc(m.dealer) : '') + '</span></li>').join('') + '</ul>');
+    pop.querySelectorAll('[data-lk-pick]').forEach(b => b.addEventListener('click', () => go(b.dataset.lkPick)));
+  }
+  async function go(q) {
+    q = (q || '').replace(/[^A-Za-z0-9]/g, ''); if (q.length < 3) { show('<div class="lk-head"><b>Type at least 6 digits of an IMEI or 3 characters of a vehicle number.</b><button class="button secondary" data-lk="close" type="button">Close</button></div>'); return; }
+    try {
+      const r = await api('/api/followup/lookup/' + encodeURIComponent(q));
+      if (r.count === 0) show('<div class="lk-head"><b>No device with that IMEI or vehicle number in this app\'s list.</b><button class="button secondary" data-lk="close" type="button">Close</button></div>');
+      else if (r.device) detail(r.device); else pick(r);
+    } catch (x) { show('<div class="lk-head"><b>' + esc(x.message) + '</b><button class="button secondary" data-lk="close" type="button">Close</button></div>'); }
+  }
+  form.addEventListener('submit', e => { e.preventDefault(); go(input.value); });
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); input.focus(); input.select(); }
+    else if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable) { e.preventDefault(); input.focus(); }
+    else if (e.key === 'Escape') close();
+  });
+})();

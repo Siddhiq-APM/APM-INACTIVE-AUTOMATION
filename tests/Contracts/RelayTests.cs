@@ -46,6 +46,7 @@ static class RelayTests
         foreach (var (m, p) in new[] { ("POST", "/api/users"), ("GET", "/api/users"), ("POST", "/api/users/5/reset"), ("POST", "/api/users/5/deactivate"), ("POST", "/api/users/5/access") }) T.True(RelayRules.Allowed(m, p), "user_management_allowed_on_relay: " + m + " " + p);
         foreach (var p in new[] { "/api/users", "/api/users/5/reset", "/api/users/5/deactivate" }) T.True(RelayRules.IsCredentialPost("POST", p), "user_posts_need_https: " + p);
         T.True(RelayRules.NormalizeSetCookie("apm_session=abc; Path=/", true)!.Contains("Max-Age=31536000"), "the cookie lasts a year; the PC ends the session after 30 idle days");
+        T.True(RelayRules.Allowed("GET", "/api/followup/lookup/TN40P5779") && RelayRules.Allowed("GET", "/api/followup/lookup/861850061716680"), "the overall search passes the relay as it is");
         T.Equal("apm_session=x", RelayRules.SessionCookie("a=1; apm_session=x; b=2"), "only_session_cookie_forwarded");
         T.Null(RelayRules.SessionCookie("a=1; b=2"), "no session cookie, nothing forwarded");
         T.Null(RelayRules.SessionCookie("apm_session=bad value;x"), "a malformed token is dropped");

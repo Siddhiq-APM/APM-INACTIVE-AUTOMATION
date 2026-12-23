@@ -41,6 +41,24 @@ public static class FollowupApi
         static Outcome Ok(object o) => new(200, o);
         static object Show(Batch b) => new { id = b.Id, category = b.Category, mode = b.Mode, count = b.Imeis.Count, imeis = b.Imeis };
 
+        // The overall search box: one match gives the popup's details at once, several give a short list to pick from.
+        app.MapGet("/api/followup/lookup/{q}", (HttpContext c, string q) => AuthApi.Run(c, () =>
+        {
+            var state = store.Read(); var (count, shown) = DeviceLookup.Find(state, q);
+            object? device = null;
+            if (count == 1)
+            {
+                var d = shown[0]; var me = Me(c); var held = svc.OpenFor(d.Imei);
+                DateTimeOffset? last = null;
+                using (var conn = c.RequestServices.GetRequiredService<FollowupDb>().Open()) using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "SELECT MAX(e.at) FROM followup_entries e JOIN followups f ON f.id = e.followup_id WHERE f.imei = $i"; cmd.Parameters.AddWithValue("$i", d.Imei);
+                    if (cmd.ExecuteScalar() is string at) last = DateTimeOffset.Parse(at, System.Globalization.CultureInfo.InvariantCulture);
+                }
+                device = DeviceLookup.Detail(state, d, held is null ? null : users.Get(held.AssigneeId)?.DisplayName, last, me.Role is Role.Lead or Role.Admin || held?.AssigneeId == me.UserId);
+            }
+            return Ok(new { count, matches = shown.Select(d => new { imei = d.Imei, vehicle = d.Vehicle, dealer = d.Franchisee }), device });
+        }));
         app.MapPost("/api/followup/claim", (HttpContext c, ClaimBody b) => AuthApi.Run(c, () => Ok(Show(svc.Claim(Me(c), b.Category ?? "", b.Count, now())))));
         app.MapPost("/api/followup/assign", (HttpContext c, AssignBody b) => AuthApi.Run(c, () => Ok(Show(b.FromRow > 0 || b.ToRow > 0 ? svc.AssignRows(Me(c), b.AssigneeId, b.Category ?? "", b.FromRow, b.ToRow, now()) : svc.Assign(Me(c), b.AssigneeId, b.Category ?? "", b.Count, now())))));
         app.MapPost("/api/followup/assign-device", (HttpContext c, AssignDeviceBody b) => AuthApi.Run(c, () => { svc.AssignDevice(Me(c), b.Imei ?? "", b.AssigneeId, now()); return Ok(new { assigned = true }); }));
