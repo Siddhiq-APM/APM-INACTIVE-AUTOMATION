@@ -285,7 +285,9 @@ def scenario(data_dir, restart):
     code, made = call("/api/followup/commands", {"label": "Smoke read", "text": "SMOKEREAD", "who": 0, "takesFile": False, "active": True}, "POST")
     check("a lead saves a command", code == 200 and made["id"] > 0, (code, made))
     code, bad = call("/api/followup/commands", {"label": "Spaced", "text": "SMOKE READ", "who": 0, "takesFile": False, "active": True}, "POST")
-    check("a command with a space is refused (400)", code == 400 and "spaces" in bad["error"], (code, bad))
+    check("a command with an ordinary space is saved", code == 200, (code, bad))
+    code, bad = call("/api/followup/commands", {"label": "Tabbed", "text": "SMOKE\tREAD", "who": 0, "takesFile": False, "active": True}, "POST")
+    check("a command with a tab is refused (400)", code == 400, (code, bad))
     SESSION["cookie"] = sup3
     code, sl = call("/api/followup/commands")
     check("support sees the label but never the command text", code == 200 and any(c["label"] == "Smoke read" for c in sl) and "SMOKEREAD" not in json.dumps(sl), (code, sl))

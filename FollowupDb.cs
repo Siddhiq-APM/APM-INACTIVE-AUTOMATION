@@ -138,6 +138,8 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         CREATE TABLE sms_queue(id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL, user_id INTEGER NOT NULL, command_id INTEGER NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, state TEXT NOT NULL, phone_id INTEGER, delivered_at TEXT, reply TEXT);
         CREATE INDEX ix_sms_state ON sms_queue(state, id);
         """,
+    "ALTER TABLE sms_queue ADD COLUMN sim_slot INTEGER;",
+    "ALTER TABLE sms_queue ADD COLUMN batch_id TEXT;",
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

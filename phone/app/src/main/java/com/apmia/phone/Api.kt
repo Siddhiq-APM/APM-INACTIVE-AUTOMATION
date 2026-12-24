@@ -10,13 +10,15 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
-class Job(val id: Long, val to: String, val text: String)
+class Job(val id: Long, val to: String, val text: String, val imei: String = "", val label: String = "", val who: String = "", val batch: String = "")
 
 /** Saved pairing: the relay address, its pinned certificate fingerprint (SHA-256, as on the PC's Remote viewer page) and the token the server gave this phone. */
 class Store(ctx: Context) {
     private val p = ctx.getSharedPreferences("apmia", Context.MODE_PRIVATE)
-    var address: String get() = p.getString("address", "") ?: ""; set(v) = p.edit().putString("address", v).apply()
-    var pin: String get() = p.getString("pin", "") ?: ""; set(v) = p.edit().putString("pin", v).apply()
+    var address: String get() = p.getString("address", BuildConfig.RELAY_ADDRESS) ?: ""; set(v) = p.edit().putString("address", v).apply()
+    var pin: String get() = p.getString("pin", BuildConfig.RELAY_PIN) ?: ""; set(v) = p.edit().putString("pin", v).apply()
+    /** The SIM to send from (a subscription id), or -1 for the phone's own default SIM for SMS. */
+    var simSub: Int get() = p.getInt("simSub", -1); set(v) = p.edit().putInt("simSub", v).apply()
     var token: String get() = p.getString("token", "") ?: ""; set(v) = p.edit().putString("token", v).apply()
     var running: Boolean get() = p.getBoolean("running", false); set(v) = p.edit().putBoolean("running", v).apply()
     val paired get() = token.isNotEmpty() && address.isNotEmpty()
@@ -26,8 +28,8 @@ class Store(ctx: Context) {
 class Api(private val address: String, private val pin: String, private val token: String = "") {
     class Failed(msg: String) : Exception(msg)
 
-    private fun call(method: String, path: String, body: JSONObject?): JSONObject {
-        val c = URL(address.trimEnd('/') + path).openConnection() as HttpsURLConnection
+    /** One socket factory for the life of this Api: the connection (and its TLS handshake) is then reused between the 15-second polls instead of redone each time. */
+    private val factory by lazy {
         // Only the certificate whose SHA-256 matches the pinned fingerprint is trusted (the relay's certificate is self-signed).
         val tm = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
@@ -38,7 +40,12 @@ class Api(private val address: String, private val pin: String, private val toke
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
         val ctx = SSLContext.getInstance("TLS"); ctx.init(null, arrayOf(tm), SecureRandom())
-        c.sslSocketFactory = ctx.socketFactory; c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true } // the pin, not the name, identifies the relay
+        ctx.socketFactory
+    }
+
+    private fun call(method: String, path: String, body: JSONObject?): JSONObject {
+        val c = URL(address.trimEnd('/') + path).openConnection() as HttpsURLConnection
+        c.sslSocketFactory = factory; c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true } // the pin, not the name, identifies the relay
         c.requestMethod = method; c.connectTimeout = 15000; c.readTimeout = 20000
         c.setRequestProperty("X-APM-Request", "local")
         if (token.isNotEmpty()) c.setRequestProperty("Cookie", "apm_session=$token")
@@ -54,7 +61,7 @@ class Api(private val address: String, private val pin: String, private val toke
 
     fun next(): Job? {
         val j = call("GET", "/api/followup/phone/next", null).optJSONObject("job") ?: return null
-        return Job(j.getLong("id"), j.getString("to"), j.getString("text"))
+        return Job(j.getLong("id"), j.getString("to"), j.getString("text"), j.optString("imei"), j.optString("label"), j.optString("who"), if (j.isNull("batch")) "" else j.optString("batch"))
     }
 
     fun result(id: Long, ok: Boolean, reply: String) { call("POST", "/api/followup/phone/$id/result", JSONObject().put("ok", ok).put("reply", reply)) }

@@ -77,6 +77,8 @@ static class RelayTests
         finally { try { Directory.Delete(dir, true); } catch { } }
 
         await EndToEnd();
+        await RetryOnDrop();
+        await SecondPc();
         await OwnCertificate();
     }
 
@@ -141,6 +143,62 @@ static class RelayTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    /// <summary>The PC link drops while a plain read is waiting: the relay waits for the PC to come back and asks once more.</summary>
+    static async Task RetryOnDrop()
+    {
+        var calls = 0; var hang = new TaskCompletionSource();
+        var (local, localUrl) = await Start(app => app.MapGet("/api/followup/flaky", async (CancellationToken ct) => { if (Interlocked.Increment(ref calls) == 1) await hang.Task.WaitAsync(ct); return "second time"; }));
+        var hub = new RelayHub("test-key-0123456789", null, _ => true);
+        var (relay, relayUrl) = await Start(hub.Map);
+        var ws = new Uri(relayUrl.ToString().Replace("http://", "ws://") + "relay/connect");
+        using var viewer = new HttpClient { BaseAddress = relayUrl, Timeout = TimeSpan.FromSeconds(30) };
+        using var http = new HttpClient();
+        try
+        {
+            using var stop1 = new CancellationTokenSource();
+            var a1 = Task.Run(() => RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, null, stop1.Token));
+            for (var i = 0; i < 100 && !hub.Connected; i++) await Task.Delay(50);
+            var pending = viewer.GetStringAsync("/api/followup/flaky");
+            for (var i = 0; i < 100 && calls < 1; i++) await Task.Delay(50);
+            stop1.Cancel(); try { await a1; } catch (OperationCanceledException) { }
+            using var stop2 = new CancellationTokenSource();
+            var a2 = Task.Run(() => RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, null, stop2.Token));
+            T.Equal("second time", await pending, "a read that lost the PC link is answered once the PC is back");
+            T.Equal(2, calls, "it was asked exactly twice");
+            stop2.Cancel(); try { await a2; } catch (OperationCanceledException) { }
+        }
+        finally { hang.TrySetResult(); await relay.StopAsync(); await local.StopAsync(); }
+    }
+
+    /// <summary>A second PC does not push the first one off the relay unless it says so.</summary>
+    static async Task SecondPc()
+    {
+        var (local, localUrl) = await Start(app => app.MapGet("/api/status", () => "ok"));
+        var hub = new RelayHub("test-key-0123456789", null, _ => true);
+        var (relay, relayUrl) = await Start(hub.Map);
+        var ws = new Uri(relayUrl.ToString().Replace("http://", "ws://") + "relay/connect");
+        using var http = new HttpClient();
+        try
+        {
+            using var stopA = new CancellationTokenSource();
+            var a = Task.Run(() => RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, null, stopA.Token, null, null, "pc-A", false));
+            for (var i = 0; i < 100 && !hub.Connected; i++) await Task.Delay(50);
+            T.True(hub.Connected, "first PC connects");
+            T.Equal(RelayAgent.Outcome.Busy, await RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, null, default, null, null, "pc-B", false), "a second PC is told the relay is busy");
+            T.False(a.IsCompleted, "and the first PC stays connected");
+            using var stopA2 = new CancellationTokenSource();
+            var a2 = Task.Run(() => RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, null, stopA2.Token, null, null, "pc-A", false));
+            await Task.Delay(500);
+            T.True(hub.Connected, "the same PC reconnecting replaces its own old connection");
+            using var stopB = new CancellationTokenSource();
+            var b = Task.Run(() => RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, null, stopB.Token, null, null, "pc-B", true));
+            for (var i = 0; i < 100 && !a2.IsCompleted; i++) await Task.Delay(50);
+            T.True(a2.IsCompleted || a.IsCompleted, "a PC that says take over pushes the other one off");
+            stopA.Cancel(); stopA2.Cancel(); stopB.Cancel();
+        }
+        finally { await relay.StopAsync(); await local.StopAsync(); }
+    }
+
     static async Task EndToEnd()
     {
         var big = Enumerable.Range(0, 5 * 1024 * 1024).Select(i => (byte)(i * 31)).ToArray();
@@ -150,6 +208,13 @@ static class RelayTests
         {
             app.MapGet("/api/status", (HttpRequest r) => Results.Json(new { remote = r.Headers["X-ApmIa-Remote"].ToString() }));
             app.MapGet("/api/settings", () => { settingsCalls++; return "secret settings"; });
+            app.MapGet("/api/followup/zipped", async (HttpRequest r, HttpResponse res) =>
+            {
+                if (!r.Headers.AcceptEncoding.ToString().Contains("gzip")) { await res.WriteAsync("plain"); return; }
+                res.Headers.ContentEncoding = "gzip"; res.Headers.Vary = "Accept-Encoding"; res.ContentType = "text/plain";
+                await using var gz = new System.IO.Compression.GZipStream(res.Body, System.IO.Compression.CompressionMode.Compress, true); await gz.WriteAsync("hello zipped"u8.ToArray());
+            });
+            app.MapGet("/api/followup/lost", (HttpContext c) => c.Abort());
             app.MapPost("/api/auth/login", async (HttpRequest r, HttpResponse res) =>
             {
                 var body = await new StreamReader(r.Body).ReadToEndAsync();
@@ -185,6 +250,15 @@ static class RelayTests
             T.True(hub.Connected, "agent connected");
             T.True(await Task.WhenAny(said.Task, Task.Delay(5000)) == said.Task, "the PC learns it is connected before any viewer asks");
 
+            using (var z = await viewer.GetAsync("/api/followup/zipped"))
+            {
+                T.True(z.Content.Headers.ContentEncoding.Contains("gzip"), "the PC's gzip reaches the browser: " + z.StatusCode + " " + string.Join(";", z.Headers.Concat(z.Content.Headers).Select(h => h.Key + "=" + string.Join(",", h.Value))));
+                await using var gs = new System.IO.Compression.GZipStream(await z.Content.ReadAsStreamAsync(), System.IO.Compression.CompressionMode.Decompress);
+                T.Equal("hello zipped", await new StreamReader(gs).ReadToEndAsync(), "and it unpacks");
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            T.Equal(HttpStatusCode.BadGateway, (await viewer.GetAsync("/api/followup/lost")).StatusCode, "an app that drops the request gives 502, not a 3-minute wait");
+            T.True(sw.Elapsed < TimeSpan.FromSeconds(10), "and quickly");
             var st = await viewer.GetStringAsync("/api/status");
             T.True(st.Contains("\"remote\":\"1\""), "remote header reaches the app: " + st);
             T.Equal(HttpStatusCode.MethodNotAllowed, (await viewer.PostAsync("/api/monitor/stop", null)).StatusCode, "POST refused");

@@ -32,8 +32,14 @@ class BootReceiver : BroadcastReceiver() {
 }
 
 object Sender {
-    fun send(context: Context, to: String, text: String) {
-        val sms = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
+    /** Sends from the chosen SIM (subId >= 0) or, with -1, from the phone's default SIM for SMS. */
+    fun send(context: Context, to: String, text: String, subId: Int = -1) {
+        val base = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
+        val sms = when {
+            subId < 0 -> base
+            Build.VERSION.SDK_INT >= 31 -> base.createForSubscriptionId(subId)
+            else -> @Suppress("DEPRECATION") SmsManager.getSmsManagerForSubscriptionId(subId)
+        }
         sms.sendTextMessage(to, null, text, null, null)
     }
 }

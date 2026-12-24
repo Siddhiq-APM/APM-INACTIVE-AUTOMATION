@@ -13,6 +13,7 @@ builder.Logging.AddConsole();
 var dataDir = Path.GetFullPath(builder.Configuration["Monitor:DataDirectory"] ?? "data", builder.Environment.ContentRootPath);
 var issues = IssueLog.Current = new IssueLog(dataDir);
 builder.Services.AddSingleton(issues);
+builder.Services.AddResponseCompression(o => o.MimeTypes = ["text/javascript", "text/css", "text/html", "application/json"]);
 builder.Logging.AddProvider(new IssueLoggerProvider(issues));
 // Kestrel warns on every start that Program binds the port itself (deliberate): only its errors are issues.
 builder.Logging.AddFilter<IssueLoggerProvider>("Microsoft.AspNetCore.Server.Kestrel", LogLevel.Error);
@@ -105,6 +106,7 @@ app.Use(async (context, next) =>
         requestLog.LogError(ex, "Request {Method} {Path} failed", context.Request.Method, context.Request.Path.Value);
         context.Response.StatusCode = 500; await context.Response.WriteAsJsonAsync(new { error = "The operation could not be saved. Check local data access and try again." }); }
 });
+app.UseResponseCompression();
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
@@ -112,7 +114,9 @@ app.UseStaticFiles(new StaticFileOptions
     OnPrepareResponse = context =>
     {
         var name = context.File.Name;
-        if (name.Equals("index.html", StringComparison.OrdinalIgnoreCase) ||
+        // A file asked for with ?v=<release> is cached for a day: a new release changes the tag, so nothing stale is ever used.
+        if (context.Context.Request.Query.ContainsKey("v")) context.Context.Response.Headers.CacheControl = "public, max-age=86400";
+        else if (name.Equals("index.html", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("app.js", StringComparison.OrdinalIgnoreCase))
         {
             context.Context.Response.Headers.CacheControl = "no-store, max-age=0";

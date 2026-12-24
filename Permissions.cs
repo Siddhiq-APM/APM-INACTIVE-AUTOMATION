@@ -29,9 +29,9 @@ public static class Permissions
         ("POST", "/api/followup/{imei}/check", Access.Support), ("GET", "/api/followup/check/{checkId}", Access.Support),
         ("POST", "/api/followup/{id}/entry", Access.Support), ("POST", "/api/followup/{imei}/confirm-category", Access.Lead), ("POST", "/api/followup/{id}/close", Access.Support),
         ("POST", "/api/followup/assign", Access.Lead), ("POST", "/api/followup/assign-device", Access.Lead),
-        // commands by SMS through the company phone: a lead queues, an admin pairs; the phone's own three routes check its token
-        ("POST", "/api/followup/command/sms", Access.Lead), ("GET", "/api/followup/command/sms/{imei}", Access.Lead), ("POST", "/api/followup/phone/code", Access.Admin), ("GET", "/api/followup/phone", Access.Admin),
-        ("POST", "/api/followup/phone/{id}/remove", Access.Admin), ("POST", "/api/followup/phone/pair", Access.Public), ("GET", "/api/followup/phone/next", Access.Public), ("POST", "/api/followup/phone/{id}/result", Access.Public),
+        // commands by SMS through the company phone: everyone queues and pairs their own phone; the phone's own three routes check its token
+        ("POST", "/api/followup/command/sms", Access.Support), ("POST", "/api/followup/command/sms/batch", Access.Support), ("GET", "/api/followup/command/sms/batch/{id}", Access.Support), ("GET", "/api/followup/command/sms/{imei}", Access.Support), ("GET", "/api/followup/command/sms/{imei}/sims", Access.Support), ("POST", "/api/followup/command/sms/{imei}/cancel", Access.Support), ("POST", "/api/followup/phone/code", Access.Support), ("GET", "/api/followup/phone", Access.Support),
+        ("POST", "/api/followup/phone/{id}/remove", Access.Support), ("POST", "/api/followup/phone/pair", Access.Public), ("GET", "/api/followup/phone/next", Access.Public), ("POST", "/api/followup/phone/{id}/result", Access.Public),
         // team lead and admin: report downloads
         ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/status-now.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
         // admin only
@@ -39,7 +39,7 @@ public static class Permissions
         ("POST", "/api/users/{id}/access", Access.Admin), ("POST", "/api/users/{id}/reset", Access.Admin), ("POST", "/api/users/{id}/deactivate", Access.Admin),
         ("GET", "/api/settings", Access.Admin), ("POST", "/api/settings", Access.Admin),
         ("GET", "/api/credentials", Access.Admin), ("POST", "/api/credentials", Access.Admin), ("POST", "/api/credentials/test", Access.Admin),
-        ("POST", "/api/portals/login", Access.Admin), ("GET", "/api/relay", Access.Admin), ("POST", "/api/categories/recalculate", Access.Admin), ("POST", "/api/relay", Access.Admin),
+        ("POST", "/api/portals/login", Access.Admin), ("GET", "/api/relay", Access.Admin), ("POST", "/api/categories/recalculate", Access.Admin), ("POST", "/api/relay", Access.Admin), ("POST", "/api/relay/takeover", Access.Admin),
         ("POST", "/api/monitor/start", Access.Admin), ("POST", "/api/monitor/stop", Access.Admin),
         ("POST", "/api/devices/import", Access.Admin), ("POST", "/api/devices/import-xlsx", Access.Admin), ("DELETE", "/api/devices/{imei}", Access.Admin),
         ("GET", "/api/devices/{imei}/apm", Access.Admin), ("POST", "/api/devices/{imei}/apm/refresh", Access.Admin), // holds the owner's data

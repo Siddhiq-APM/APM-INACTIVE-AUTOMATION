@@ -678,11 +678,11 @@
 
   // ---------- Send command (single device block and the bulk page) ----------
   const SENDNOTE = 'The device must be online on APM Connect, or the command is not sent.';
-  // Admin only: type any command (no spaces). It is saved as the one "Custom (admin)" command, so the usual checks, log and bulk send apply.
+  // Admin only: type any command (spaces are fine). It is saved as the one "Custom (admin)" command, so the usual checks, log and bulk send apply.
   const isAdmin = () => window.ME && window.ME.role === 'Admin';
   const isLead = () => window.ME && (window.ME.role === 'Admin' || window.ME.role === 'Lead');
   const CUSTOM_OPT = isAdmin() ? '<option value="custom">Custom command…</option>' : '';
-  const CUSTOM_BOX = isAdmin() ? '<label class="wide" hidden data-custom-box>Command text <input name="custom" maxlength="160" placeholder="no spaces, e.g. GETVSTATUS" autocomplete="off"></label> ' : '';
+  const CUSTOM_BOX = isAdmin() ? '<label class="wide" hidden data-custom-box>Command text <input name="custom" maxlength="160" placeholder="e.g. GETVSTATUS or SET SLEEP 30,90" autocomplete="off"></label> ' : '';
   async function commandId(f) {
     if (f.cmd.value !== 'custom') return +f.cmd.value;
     const text = f.custom.value.trim(); if (!text) throw Error('Type the command first.');
@@ -702,7 +702,7 @@
   async function commandBlock(imei) {
     let list; try { list = await api('/api/followup/commands'); } catch (x) { return ''; }
     return '<div class="card"><div class="card-head"><h2>Send command</h2></div><div class="card-body">' + (list.length
-      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.filter(c => c.label !== 'Custom (admin)').map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label> ' + CUSTOM_BOX + '<button class="button" type="submit">Send</button> ' + (isLead() ? '<button class="button secondary" type="button" data-sms>Send by SMS (phone)</button> ' : '') + '<span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-plan" class="sub"></p><p id="cmd-one-out" class="sub"></p>'
+      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.filter(c => c.label !== 'Custom (admin)').map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label> ' + CUSTOM_BOX + '<button class="button" type="submit">Send</button> ' + '<button class="button secondary" type="button" data-sms>Send by SMS (phone)</button> <label>SIM <select name="sim"><option value="">The one the device is on</option></select></label> ' + '<span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-plan" class="sub"></p><p id="cmd-one-out" class="sub"></p>'
       : '<p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p>') + '</div></div>';
   }
   document.addEventListener('submit', async e => {
@@ -716,34 +716,83 @@
   });
 
   // Send by SMS: the phone app picks the job up within a minute, sends it from its SIM and brings the answer back. This shows the state until it is final.
+  // Every SMS command for the device with its state and the reason when it failed, so nothing is hidden.
+  const smsHistory = async (imei, out, head) => {
+    out.style.whiteSpace = 'pre-line';
+    try {
+      const rows = (await api('/api/followup/command/sms/' + imei)).slice(0, 5);
+      out.textContent = head + (rows.length ? '\n\nRecent SMS commands:\n' + rows.map(r => r.at + '  ' + r.label + '  ' + r.state.toUpperCase() + (r.reply ? ': ' + r.reply : '')).join('\n') : '');
+    } catch (x) { out.textContent = head; }
+  };
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-sms]'); if (!b) return;
     const f = b.form, out = $('cmd-one-out'), label = f.cmd.value === 'custom' ? f.custom.value.trim() : f.cmd.options[f.cmd.selectedIndex].text;
     if (f.cmd.value === 'custom' && !label) { out.textContent = 'Type the command first.'; return; }
-    if (!confirm('Send "' + label + '" to ' + f.dataset.imei + ' by SMS from the company phone?\n\nThe phone must be on and online. If it has not sent it within 10 minutes it is dropped.')) return;
-    b.disabled = true; out.textContent = 'Queued…';
+    b.disabled = true; out.textContent = 'Reading the device SIMs…';
     try {
-      const { id } = await api('/api/followup/command/sms', { imei: f.dataset.imei, commandId: await commandId(f) });
+      // The device only answers on the SIM it is latched on: fill the list (numbers never come here) and say which one will be used.
+      const sims = await api('/api/followup/command/sms/' + f.dataset.imei + '/sims'), keep = f.sim.value;
+      f.sim.innerHTML = '<option value="">The one the device is on</option>' + sims.map(x => '<option value="' + x.slot + '">SIM ' + x.slot + ' ' + esc(x.operator) + (x.current ? ' (on now)' : '') + '</option>').join('');
+      f.sim.value = keep && sims.some(x => String(x.slot) === keep) ? keep : '';
+      const on = sims.find(x => x.current), to = f.sim.value ? 'SIM ' + f.sim.value : on ? 'the ' + on.operator + ' SIM (the device is on it now)' : 'the SIM the device is on';
+      if (!confirm('Send "' + label + '" to ' + f.dataset.imei + ' by SMS on ' + to + ', from your phone?\n\nThe phone must be on and online. If it has not sent it within 10 minutes it is dropped.')) { out.textContent = ''; return; }
+      out.textContent = 'Queued…';
+      const { id } = await api('/api/followup/command/sms', { imei: f.dataset.imei, commandId: await commandId(f), slot: f.sim.value ? Number(f.sim.value) : null });
       for (let i = 0; i < 40 && f.isConnected; i++) {
         await new Promise(r => setTimeout(r, 5000));
         const row = (await api('/api/followup/command/sms/' + f.dataset.imei)).find(x => x.id === id); if (!row) break;
-        if (row.state === 'sent' || row.state === 'failed') { out.textContent = (row.state === 'sent' ? 'Sent by SMS. ' : 'SMS failed. ') + (row.reply || ''); return; }
-        out.textContent = row.state === 'queued' ? 'Waiting for the phone…' : row.state === 'handed' ? 'The phone is sending it…' : 'Not sent: ' + row.state + '.'; if (row.state === 'expired') return;
+        if (row.state === 'sent' || row.state === 'failed') { await smsHistory(f.dataset.imei, out, (row.state === 'sent' ? 'Sent by SMS. ' : 'SMS failed. ') + (row.reply || (row.state === 'sent' ? 'No answer from the device yet.' : ''))); return; }
+        out.textContent = row.state === 'queued' ? 'Waiting for the phone… (the phone checks every 15 s)' : row.state === 'handed' ? 'The phone is sending it…' : 'Not sent: ' + row.state + '.'; if (row.state === 'expired') { await smsHistory(f.dataset.imei, out, 'Not sent: the phone did not pick it up in 10 minutes. Check the phone app status.'); return; }
       }
-    } catch (x) { out.textContent = x.message; } finally { b.disabled = false; }
+    } catch (x) {
+      out.textContent = 'Error: ' + x.message;
+      if (/already waiting/.test(x.message)) out.insertAdjacentHTML('beforeend', ' <button type="button" class="ghost" data-sms-cancel="' + esc(f.dataset.imei) + '">Cancel the waiting SMS</button>');
+    } finally { b.disabled = false; }
+  });
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-sms-cancel]'); if (!b) return;
+    b.disabled = true;
+    try { await api('/api/followup/command/sms/' + b.dataset.smsCancel + '/cancel', {}); b.parentElement.textContent = 'The waiting SMS was cancelled. You can send again.'; }
+    catch (x) { b.parentElement.textContent = 'Error: ' + x.message; }
   });
 
+  // "My phone": every user pairs their own Android phone (code or QR, also through the remote website) and their SMS commands leave only from it.
+  window.drawQr = function (link, out) {
+    if (!(link && window.qrcode)) return;
+    const q = qrcode(0, 'M'); q.addData(link); q.make();
+    const n = q.getModuleCount(), px = 5, cv = document.createElement('canvas'); cv.width = cv.height = (n + 8) * px;
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.fillStyle = '#000';
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 4) * px, (y + 4) * px, px, px);
+    out.append(document.createElement('br'), cv);
+  };
+  async function myPhoneCard() {
+    let list = []; try { list = (await api('/api/followup/phone')).filter(p => p.mine); } catch (x) { return ''; }
+    const p = list[0], fresh = p && p.lastSeen && Date.now() - new Date(p.lastSeen).getTime() < 120000;
+    return '<div class="card" id="my-phone"><div class="card-head"><h2>My phone</h2>' + (p ? '<span class="hpill ' + (fresh ? 'ok' : 'warn') + '">' + (fresh ? 'Connected' : 'Not heard recently') + '</span>' : '<span class="hpill warn">Not paired</span>') + '</div><div class="card-body">' +
+      (p ? '<p>' + esc(p.name) + ' <span class="sub">paired ' + esc(new Date(p.pairedAt).toLocaleString()) + (p.lastSeen ? ', last seen ' + esc(new Date(p.lastSeen).toLocaleString()) : ', not seen yet') + '</span></p>' : '<p class="sub">Commands you send by SMS leave from your own phone and SIM. Install the APM IA Phone app on it, then press Pair my phone and scan the code.</p>') +
+      '<div class="actions"><button class="button" data-myphone="code">' + (p ? 'Pair a different phone' : 'Pair my phone') + '</button>' + (p ? '<button class="button secondary" data-myphone="remove" data-id="' + p.id + '">Remove</button>' : '') + '</div><div id="my-phone-out" class="sub"></div></div></div>';
+  }
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-myphone]'); if (!b) return;
+    try {
+      if (b.dataset.myphone === 'code') {
+        const res = await api('/api/followup/phone/code', {}), out = $('my-phone-out');
+        out.textContent = (res.link ? 'In the phone app press Scan and point it at this code. ' : 'Type the code into the phone app. ') + 'Code ' + res.code + ' works once, for ' + res.minutes + ' minutes. Then press Stop and Start in the app.';
+        window.drawQr(res.link, out);
+      } else if (confirm('Remove your phone? It stops working at once.')) { await api('/api/followup/phone/' + b.dataset.id + '/remove', {}); toast('Phone removed.'); const c = $('my-phone'); if (c) c.outerHTML = await myPhoneCard(); }
+    } catch (x) { toast(x.message, true); }
+  });
   let cmdBatch = null, cmdTimer = 0;
   async function renderSendCommand() {
     const box = startBox(); let list = [];
     try { list = await api('/api/followup/commands'); } catch (x) { box.innerHTML = '<p>' + esc(x.message) + '</p>'; return; }
-    const mine = await api('/api/followup/mine');
-    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Send command</h1><p class="sub">' + SENDNOTE + ' Devices are sent one at a time.</p></div></div>' + (!list.length ? '<div class="card"><div class="card-body"><p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p></div></div>' :
+    const mine = await api('/api/followup/mine'), phoneCard = await myPhoneCard();
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Send command</h1><p class="sub">' + SENDNOTE + ' Devices are sent one at a time.</p></div></div>' + phoneCard + (!list.length ? '<div class="card"><div class="card-body"><p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p></div></div>' :
       '<div class="card"><div class="card-body"><form id="cmd-bulk" class="grid-form"><label>Command <select name="cmd">' + list.filter(c => c.label !== 'Custom (admin)').map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label>' + CUSTOM_BOX +
       '<label class="wide">IMEIs <textarea name="text" rows="5" placeholder="Paste IMEIs, one per line or separated by commas"></textarea></label>' +
       '<label>Or upload a .txt / .csv <input type="file" name="file" accept=".txt,.csv"></label>' +
       (mine.length ? '<fieldset class="wide pick"><legend>Or tick devices from My work (' + mine.length + ')</legend><div class="pick-grid">' + mine.map(m => '<label class="check"><input type="checkbox" name="pick" value="' + esc(m.imei) + '"> ' + esc(m.imei) + '</label>').join('') + '</div></fieldset>' : '') +
-      '<button class="button" type="submit">Check the list</button></form></div></div><div id="cmd-preview"></div><div id="cmd-progress"></div>');
+      '<button class="button" type="submit">Check the list</button> <button class="button secondary" type="button" data-bulk-sms>Send all by SMS (phone)</button></form><p class="sub">By SMS the devices do not need to be online. The phone sends one SMS every 5 seconds, so 50 devices take about 4 minutes.</p></div></div><div id="cmd-preview"></div><div id="cmd-progress"></div><div id="sms-progress"></div>');
     const f = $('cmd-bulk'); if (!f) return;
     f.file.addEventListener('change', async () => { const t = await f.file.files[0]?.text(); if (t) f.text.value = (f.text.value ? f.text.value + '\n' : '') + t; });
     f.addEventListener('submit', async e => {
@@ -767,6 +816,32 @@
       } catch (x) { toast(x.message, true); }
     });
   }
+  // Bulk by SMS: one job per device (each on the SIM its device is on); the table follows every device until it has its answer.
+  const SMSLABEL = { queued: 'Waiting for the phone', handed: 'Sending', sent: 'Sent', failed: 'Failed', expired: 'Not picked up in 10 minutes' };
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-bulk-sms]'); if (!b) return;
+    const f = b.form, out = $('sms-progress'); if (!f || !out) return;
+    const picks = [...f.querySelectorAll('input[name=pick]:checked')].map(x => x.value);
+    const text = (f.text.value + '\n' + picks.join('\n')).trim();
+    const n = new Set(text.split(/[^0-9]+/).filter(x => /^\d{15}$/.test(x))).size;
+    if (!n) { toast('Paste, upload or tick some IMEIs first.', true); return; }
+    if (n > 50) { toast('At most 50 devices by SMS in one go (' + n + ' chosen).', true); return; }
+    if (!confirm('Send this command by SMS to ' + n + ' devices from your phone?\n\nOne SMS every 5 seconds, about ' + Math.ceil(n * 5 / 60) + ' minutes. Each device gets it on the SIM it is on.')) return;
+    b.disabled = true;
+    try {
+      const res = await api('/api/followup/command/sms/batch', { commandId: await commandId(f), text, confirmCount: n });
+      const bad = res.items.filter(x => !x.jobId);
+      for (let i = 0; i < 200 && out.isConnected; i++) {
+        const rows = await api('/api/followup/command/sms/batch/' + res.id);
+        const open = rows.filter(r => r.state === 'queued' || r.state === 'handed' || (r.state === 'sent' && !r.reply)).length;
+        out.innerHTML = '<div class="card"><div class="card-head"><h2>SMS batch: ' + (rows.length - rows.filter(r => r.state === 'queued' || r.state === 'handed').length) + ' of ' + rows.length + ' sent' + (bad.length ? ' · ' + bad.length + ' not queued' : '') + '</h2></div><div class="card-body"><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>State</th><th>Answer from the device</th></tr></thead><tbody>' +
+          bad.map(x => '<tr><td>' + imeiCell(x.imei) + '</td><td><span class="hpill warn">Not queued</span></td><td>' + esc(x.error) + '</td></tr>').join('') +
+          rows.map(r => '<tr><td>' + imeiCell(r.imei) + '</td><td><span class="hpill ' + (r.state === 'failed' || r.state === 'expired' ? 'bad' : r.state === 'sent' ? 'ok' : 'idle') + '">' + esc(SMSLABEL[r.state] || r.state) + '</span></td><td>' + esc(r.reply || (r.state === 'sent' ? 'no answer yet' : '')) + '</td></tr>').join('') + '</tbody></table></div></div></div>';
+        if (!open) break;
+        await new Promise(r => setTimeout(r, 3000));
+      }
+    } catch (x) { toast(x.message, true); } finally { b.disabled = false; }
+  });
   function drawBatch() {
     const b = cmdBatch, box = $('cmd-progress'); if (!b || !box) return;
     box.innerHTML = '<div class="card"><div class="card-head"><h2>Progress: ' + esc(b.state) + ' · ' + b.sent + ' sent · ' + b.skipped + ' not sent</h2>' + (b.state === 'running' ? '<button class="button danger" data-cmd-stop="' + b.id + '">Stop</button>' : '') + '</div><div class="card-body"><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>State</th><th>Message</th></tr></thead><tbody>' +

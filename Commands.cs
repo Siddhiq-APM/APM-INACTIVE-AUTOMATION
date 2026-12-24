@@ -5,25 +5,25 @@ namespace ApmIa;
 /// <summary>One command a person may send through APM Connect. Who = the lowest role that may send it (0 Support, 1 Lead, 2 Admin).</summary>
 public sealed record AllowedCommand(int Id, string Label, string Text, int Who, bool TakesFile, bool Active);
 
-/// <summary>Command text is sent as one token: no space, tab or line break of any kind, so it cannot be altered on the way.</summary>
+/// <summary>Command text: ordinary spaces are fine (SET SLEEP 30,90); tabs, line breaks, odd or invisible spaces and control characters are not, so it cannot be altered on the way.</summary>
 public static class CommandText
 {
     public const int MaxLength = 160;
     public const string FileMark = "{file}";
-    /// <summary>The only spaces allowed: the fixed words of the two firmware commands, which the device wants written "SET FOTA ..." and "SET MOTA ...". Everything after them has none.</summary>
-    public static readonly string[] SpacedStarts = ["SET FOTA ", "SET MOTA "];
+    /// <summary>Never sent from here, with or without spaces inside the name.</summary>
+    static readonly string[] Dangerous = ["MRESET", "VRESET", "SETDEFAULT", "SETDFTP"];
 
     public static string? Check(string? text, bool takesFile = false)
     {
         if (string.IsNullOrEmpty(text)) return "Enter the command.";
         if (text.Length > MaxLength) return $"Command can be at most {MaxLength} characters.";
-        var body = text;
-        foreach (var p in SpacedStarts) if (text.StartsWith(p, StringComparison.Ordinal)) { body = text[p.Length..]; break; }
-        foreach (var ch in body)
+        if (text[0] == ' ' || text[^1] == ' ') return "Command cannot start or end with a space.";
+        foreach (var ch in text)
         {
-            if (char.IsWhiteSpace(ch) || ch is '\u200B' or '\u200C' or '\u200D' or '\uFEFF' or '\u2060') return "Command cannot contain spaces.";
+            if (ch != ' ' && char.IsWhiteSpace(ch) || ch is '\u200B' or '\u200C' or '\u200D' or '\uFEFF' or '\u2060') return "Command cannot contain tabs, line breaks or hidden spaces.";
             if (char.IsControl(ch)) return "Command cannot contain control characters.";
         }
+        if (Dangerous.Any(d => text.Replace(" ", "").Contains(d, StringComparison.OrdinalIgnoreCase))) return "That command resets or re-programs the device and cannot be sent from here.";
         var marks = text.Split(FileMark).Length - 1;
         if (takesFile && marks != 1) return "A firmware command needs exactly one {file} where the file name goes.";
         if (!takesFile && marks != 0) return "{file} can only be used in a firmware command.";
@@ -54,13 +54,11 @@ public sealed class CommandStore(FollowupDb db, Audit audit)
 
     /// <summary>Admin only: the one reserved "Custom (admin)" command, set to the text typed. Sending it then goes through the same checks, log and batch as any other command.</summary>
     public const string CustomLabel = "Custom (admin)";
-    static readonly string[] Dangerous = ["MRESET", "VRESET", "SETDEFAULT", "SETDFTP"];
     public AllowedCommand SaveCustom(Session s, string? text)
     {
         if (s.Role != Role.Admin) throw new ForbiddenException("Only an admin can send a custom command.");
         text = (text ?? "").Trim();
         if (CommandText.Check(text) is { } err) throw new ClaimRefused(err);
-        if (Dangerous.Any(d => text.Contains(d, StringComparison.OrdinalIgnoreCase))) throw new ClaimRefused("That command resets or re-programs the device and cannot be sent from here.");
         var id = List(Role.Admin).FirstOrDefault(x => x.Label == CustomLabel)?.Id ?? 0;
         return Save(s, new(id, CustomLabel, text, 2, false, true));
     }

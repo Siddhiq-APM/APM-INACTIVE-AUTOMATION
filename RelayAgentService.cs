@@ -8,6 +8,7 @@ public sealed record RelaySettings(string Address, string Key, bool RemoteLogin 
 /// <summary>Remote viewer settings of this monitoring PC: relay address and key, DPAPI-encrypted like the portal credentials.</summary>
 public sealed class RelayConfig(string dataDir)
 {
+    public string DataDir => dataDir;
     readonly string path = Path.Combine(dataDir, "relay.dpapi");
 
     public RelaySettings? Read()
@@ -53,6 +54,21 @@ public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri l
     public string State { get; private set; } = "Off";
     /// <summary>Why the last attempt failed (no addresses, keys or certificate text), so the settings page can say what to fix.</summary>
     public string? LastError { get; private set; }
+    volatile bool take;
+    readonly string pcId = PcIdFor(config.DataDir);
+
+    /// <summary>A random id for this installation, so the relay can tell a reconnecting PC from a different PC.</summary>
+    static string PcIdFor(string dir)
+    {
+        var f = Path.Combine(dir, "relay-pc.id");
+        try { if (File.Exists(f) && File.ReadAllText(f).Trim() is { Length: > 0 and <= 64 } id) return id; } catch (IOException) { }
+        var n = Guid.NewGuid().ToString("N");
+        try { Directory.CreateDirectory(dir); File.WriteAllText(f, n); } catch (IOException) { }
+        return n;
+    }
+
+    /// <summary>One connection attempt that pushes another PC off the relay (the Take over button).</summary>
+    public void TakeOver() { take = true; Changed(); }
 
     /// <summary>Settings were saved or removed: drop the connection and start over with them.</summary>
     public void Changed() { try { current?.Cancel(); } catch (ObjectDisposedException) { } changed.Release(); }
@@ -60,7 +76,7 @@ public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri l
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        var delay = 5;
+        var delay = 1; // the first retry is quick: a blip in the link should not cost 5 s
         while (!ct.IsCancellationRequested)
         {
             RelaySettings? cfg;
@@ -75,21 +91,27 @@ public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri l
                 var loginOn = cfg.RemoteLogin && new Uri(cfg.Address).Scheme == "wss"; // the gate: never on plain ws://
                 var outcome = await RelayAgent.RunAsync(new Uri(cfg.Address), cfg.Key, local, http, () =>
                 {
-                    State = "Connected"; LastError = null; delay = 5;
+                    State = "Connected"; LastError = null; delay = 1;
                     issues.Write("relay", "info", $"Remote viewer: connected to {host}" + (loginOn ? " (remote sign-in on)" : ""));
-                }, cts.Token, () => loginOn, cfg.CertSha256);
+                }, cts.Token, () => loginOn, cfg.CertSha256, pcId, take);
+                take = false;
                 if (outcome == RelayAgent.Outcome.WrongKey)
                 {
                     if (State != "Wrong key") issues.Write("relay", "warning", $"Remote viewer: {host} rejected the key");
                     State = "Wrong key"; LastError = "The relay refused the key. It must equal APM_IA_RELAY_KEY on the server.";
                 }
+                else if (outcome == RelayAgent.Outcome.Busy)
+                {
+                    if (State != "Busy") issues.Write("relay", "warning", $"Remote viewer: {host} already has another monitoring PC connected");
+                    State = "Busy"; LastError = "Another PC is already connected to the relay. Switch Remote viewer off on that PC, or press Take over here. This PC keeps trying and connects when the other one leaves.";
+                }
                 else Offline(host, "the connection closed");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
-            catch (OperationCanceledException) { delay = 5; continue; } // settings changed: reconnect now
+            catch (OperationCanceledException) { delay = 1; continue; } // settings changed: reconnect now
             catch (Exception e) { Offline(host, e.Message.Split('\n')[0]); }
             finally { current = null; }
-            if (await changed.WaitAsync(TimeSpan.FromSeconds(delay), ct)) delay = 5;
+            if (await changed.WaitAsync(TimeSpan.FromSeconds(delay), ct)) delay = 1;
             else delay = Math.Min(60, delay * 2);
         }
     }

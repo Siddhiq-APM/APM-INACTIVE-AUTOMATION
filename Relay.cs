@@ -70,7 +70,7 @@ public static partial class RelayRules
 
     /// <summary>Response headers passed through to the viewer; nothing else is copied.</summary>
     public static readonly string[] Headers = ["Content-Type", "Content-Disposition", "Content-Security-Policy",
-        "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Cache-Control"];
+        "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Cache-Control", "Content-Encoding", "Vary"];
 
     /// <param name="target">The raw request target (path and query) as the viewer sent it.</param>
     public static bool Allowed(string method, string target)
@@ -136,6 +136,7 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
     }
     sealed class Agent(WebSocket ws)
     {
+        public string? PcId;
         public readonly WebSocket Ws = ws;
         public readonly SemaphoreSlim Send = new(1, 1);
         public readonly ConcurrentDictionary<int, Pending> Pending = new();
@@ -162,11 +163,20 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
     public async Task AcceptAgentAsync(WebSocket ws, string from, CancellationToken ct)
     {
         var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        string? pc = null; var take = false;
         var me = new Agent(ws);
         await RelayRules.SendTextAsync(ws, me.Send, new { nonce }, ct);
         var answer = await RelayRules.ReceiveAsync(ws, 1024, ct);
         string? proof = null;
-        try { if (answer is { Type: WebSocketMessageType.Text } a) proof = JsonDocument.Parse(a.Data).RootElement.GetProperty("proof").GetString(); }
+        try
+        {
+            if (answer is { Type: WebSocketMessageType.Text } a)
+            {
+                var root = JsonDocument.Parse(a.Data).RootElement; proof = root.GetProperty("proof").GetString();
+                if (root.TryGetProperty("pc", out var pv) && pv.ValueKind == JsonValueKind.String) pc = pv.GetString() is { Length: <= 64 } x ? x : null;
+                take = root.TryGetProperty("take", out var tv) && tv.ValueKind == JsonValueKind.True;
+            }
+        }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { }
         var expected = Encoding.UTF8.GetBytes(RelayRules.Proof(key, nonce));
         if (proof is null || !CryptographicOperations.FixedTimeEquals(expected, Encoding.UTF8.GetBytes(proof)))
@@ -175,6 +185,14 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
             await ws.CloseAsync(WebSocketCloseStatus.PolicyViolation, "wrong key", ct);
             return;
         }
+        // One monitoring PC at a time: a different PC waits (and says so) unless it asks to take over. The same PC reconnecting always replaces its own old link.
+        if (agent is { } cur && cur.Ws.State == WebSocketState.Open && cur.PcId != pc && !take)
+        {
+            log?.Invoke($"second monitoring PC refused from {from} (another PC is connected)");
+            await ws.CloseAsync(WebSocketCloseStatus.EndpointUnavailable, "busy", ct);
+            return;
+        }
+        me.PcId = pc;
         var old = Interlocked.Exchange(ref agent, me);
         if (old is not null) { Fail(old); try { old.Ws.Abort(); } catch { } }
         log?.Invoke($"monitoring PC connected from {from}");
@@ -235,6 +253,10 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
                 body = Convert.ToBase64String(buf, 0, n);
             }
         }
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+        // The PC reconnects within seconds when its link blips: wait for it instead of failing at once.
+        for (var w = 0; agent is null && w < 32 && !ctx.RequestAborted.IsCancellationRequested; w++) await Task.Delay(250);
         var a = agent;
         if (a is null) { await Plain(ctx, 503, "The monitoring PC is offline. This page shows the APM Inactive Automation monitor when it is connected."); return; }
         if (Interlocked.Increment(ref inFlight) > MaxInFlight)
@@ -262,10 +284,14 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
                 await ctx.Response.Body.WriteAsync(chunk, cts.Token);
             }
             log?.Invoke($"{method} {target.Split('?')[0]} {head.Status}");
+            return;
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or WebSocketException or TimeoutException)
         {
             try { await RelayRules.SendTextAsync(a.Ws, a.Send, new { id, cancel = true }, CancellationToken.None); } catch { }
+            // A plain read that lost the PC link before any answer is asked once more (writes never are: they may have been done).
+            if (attempt == 0 && method == "GET" && e is IOException or WebSocketException && !ctx.Response.HasStarted && !ctx.RequestAborted.IsCancellationRequested)
+            { log?.Invoke($"{method} {target.Split('?')[0]} retry after {e.GetType().Name}"); continue; }
             if (!ctx.Response.HasStarted && !ctx.RequestAborted.IsCancellationRequested)
                 await Plain(ctx, 504, "The monitoring PC did not answer in time or went offline. Try again.");
             else ctx.Abort(); // half-sent download: break it so the browser shows a failed download, not a short file
@@ -275,6 +301,8 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
         {
             a.Pending.TryRemove(id, out _);
             Interlocked.Decrement(ref inFlight);
+        }
+        return;
         }
     }
 
@@ -345,11 +373,11 @@ public static class RelayCert
 
 public static class RelayAgent
 {
-    public enum Outcome { Closed, WrongKey }
+    public enum Outcome { Closed, WrongKey, Busy }
 
     /// <summary>Runs one connection until it closes. Throws on connect errors.</summary>
     /// <param name="remoteLogin">Whether this PC allows people to sign in through the relay (only ever true on a wss:// relay address).</param>
-    public static async Task<Outcome> RunAsync(Uri server, string key, Uri local, HttpClient http, Action? connected, CancellationToken ct, Func<bool>? remoteLogin = null, string? pin = null)
+    public static async Task<Outcome> RunAsync(Uri server, string key, Uri local, HttpClient http, Action? connected, CancellationToken ct, Func<bool>? remoteLogin = null, string? pin = null, string? pcId = null, bool take = false)
     {
         using var ws = new ClientWebSocket();
         ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
@@ -360,7 +388,7 @@ public static class RelayAgent
         var send = new SemaphoreSlim(1, 1);
         var hello = await RelayRules.ReceiveAsync(ws, 1024, ct) ?? throw new IOException("relay closed before the challenge");
         var nonce = JsonDocument.Parse(hello.Data).RootElement.GetProperty("nonce").GetString()!;
-        await RelayRules.SendTextAsync(ws, send, new { proof = RelayRules.Proof(key, nonce) }, ct);
+        await RelayRules.SendTextAsync(ws, send, new { proof = RelayRules.Proof(key, nonce), pc = pcId, take }, ct);
         var running = new ConcurrentDictionary<int, CancellationTokenSource>();
         var first = true;
         try
@@ -368,7 +396,7 @@ public static class RelayAgent
             while (true)
             {
                 var m = await RelayRules.ReceiveAsync(ws, 32 * 1024, ct);
-                if (m is null) return ws.CloseStatus == WebSocketCloseStatus.PolicyViolation ? Outcome.WrongKey : Outcome.Closed;
+                if (m is null) return ws.CloseStatus == WebSocketCloseStatus.PolicyViolation ? Outcome.WrongKey : ws.CloseStatus == WebSocketCloseStatus.EndpointUnavailable ? Outcome.Busy : Outcome.Closed;
                 if (m.Value.Type != WebSocketMessageType.Text) continue;
                 using var doc = JsonDocument.Parse(m.Value.Data);
                 if (first && doc.RootElement.TryGetProperty("ok", out _)) { first = false; connected?.Invoke(); continue; }
@@ -382,8 +410,14 @@ public static class RelayAgent
                 running[id] = cts;
                 _ = Task.Run(async () =>
                 {
-                    try { await AnswerAsync(ws, send, id, method, path, cookie, body, local, http, remoteLogin?.Invoke() ?? false, cts.Token); }
-                    catch { } // the viewer's request fails on the server side; this connection carries on
+                    var sent = new System.Runtime.CompilerServices.StrongBox<bool>();
+                    try { await AnswerAsync(ws, send, id, method, path, cookie, body, local, http, remoteLogin?.Invoke() ?? false, cts.Token, sent); }
+                    catch
+                    {
+                        // The app on this PC failed to answer (restarting, busy, crashed): say so at once instead of leaving the viewer to wait out the 180 s limit.
+                        if (!sent.Value && !cts.IsCancellationRequested)
+                            try { await RelayRules.SendTextAsync(ws, send, new { id, status = 502, headers = new Dictionary<string, string> { ["Content-Type"] = "text/plain" } }, CancellationToken.None); await RelayRules.SendChunkAsync(ws, send, id, Encoding.UTF8.GetBytes("The monitor on the PC did not answer. Try again."), CancellationToken.None); await RelayRules.SendChunkAsync(ws, send, id, ReadOnlyMemory<byte>.Empty, CancellationToken.None); } catch { }
+                    } // the viewer's request fails on the server side; this connection carries on
                     finally { running.TryRemove(id, out _); cts.Dispose(); }
                 }, CancellationToken.None);
             }
@@ -394,7 +428,7 @@ public static class RelayAgent
         static void Stop(CancellationTokenSource c) { try { c.Cancel(); } catch (ObjectDisposedException) { } }
     }
 
-    static async Task AnswerAsync(WebSocket ws, SemaphoreSlim send, int id, string method, string path, string? cookie, byte[]? body, Uri local, HttpClient http, bool remoteLogin, CancellationToken ct)
+    static async Task AnswerAsync(WebSocket ws, SemaphoreSlim send, int id, string method, string path, string? cookie, byte[]? body, Uri local, HttpClient http, bool remoteLogin, CancellationToken ct, System.Runtime.CompilerServices.StrongBox<bool> sent)
     {
         if (!RelayRules.Allowed(method, path)) // second guard: never trust the server's filter alone
         {
@@ -412,6 +446,7 @@ public static class RelayAgent
         }
         using var req = new HttpRequestMessage(new HttpMethod(method), new Uri(local, path));
         req.Headers.Add("X-ApmIa-Remote", "1");
+        if (!write) req.Headers.Add("Accept-Encoding", "gzip"); // the PC compresses scripts and lists; every browser reads gzip
         if (write) req.Headers.Add("X-APM-Request", "local"); // the relay already required the viewer to send its own
         if (RelayRules.SessionCookie(cookie) is { } session) req.Headers.Add("Cookie", session);
         if (body is { Length: > 0 and <= RelayRules.MaxBody }) { req.Content = new ByteArrayContent(body); req.Content.Headers.ContentType = new("application/json"); }
@@ -421,6 +456,7 @@ public static class RelayAgent
             if (res.Headers.TryGetValues(h, out var v) || res.Content.Headers.TryGetValues(h, out v)) headers[h] = string.Join(", ", v);
         if (res.Headers.TryGetValues("Set-Cookie", out var cookies))
             foreach (var raw in cookies) if (RelayRules.NormalizeSetCookie(raw, false) is { } kept) { headers["Set-Cookie"] = kept; break; }
+        sent.Value = true;
         await RelayRules.SendTextAsync(ws, send, new { id, status = (int)res.StatusCode, headers }, ct);
         await using var answer = await res.Content.ReadAsStreamAsync(ct);
         var buffer = new byte[RelayRules.Chunk];

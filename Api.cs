@@ -501,6 +501,7 @@ public static partial class Api
             try { r = cfg.Read(); } catch (Exception e) when (e is IOException or System.Text.Json.JsonException or System.Security.SecurityException) { }
             return Results.Ok(new { address = r?.Address ?? "ws://78.46.190.117:50201/relay/connect", keySet = r is not null, state = agent.State, problem = agent.LastError, remoteLogin = r?.RemoteLogin ?? false, certSha256 = r?.CertSha256 ?? "" });
         });
+        app.MapPost("/api/relay/takeover", (RelayAgentService agent) => { IssueLog.Current?.Write("relay", "info", "Remote viewer: this PC took over the relay"); agent.TakeOver(); return Results.Ok(new { state = "Connecting" }); });
         app.MapPost("/api/relay", (RelayRequest body, RelayConfig cfg, RelayAgentService agent) =>
         {
             RelaySettings? old = null;
