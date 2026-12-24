@@ -122,6 +122,10 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         CREATE TABLE device_snapshots(id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, owner_id INTEGER, summary TEXT, packets TEXT);
         CREATE INDEX ix_snap_imei ON device_snapshots(imei, at);
         """,
+        """
+        -- Pages an admin lets a Support person open (comma list: devices, reports, dealers, overview).
+        ALTER TABLE users ADD COLUMN access TEXT NOT NULL DEFAULT '';
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

@@ -257,3 +257,38 @@ NEW IN VERSION 2.18.4
 NEW IN VERSION 2.19.0
   Before and after: when a device is closed as live, the 10 newest packets of that check are saved. If it goes offline on APM again, the last 10 packets before it stopped are saved too, and when it comes online by itself the first 10 after. The follow-up card shows them side by side (Before and after) for whoever holds the device; Lead and Admin can open any. Raw packets are shown only there, never in lists or Excel, and are deleted after 30 days. The holder is told when a held device comes online by itself.
   Follow-up report for Lead and Admin: new sheets "Per person" (devices worked, made live, went offline again, came online by themselves, commands sent, still inactive now) and "Devices" (result, commands sent by name with the APM answer, offline again, why still inactive). Command text is never shown. Support still gets only their own.
+
+NEW IN VERSION 2.20.0
+  TN report summary. Under the TN report row on the Live monitor, a second row "Of those, today" sorts the devices in TN's inactive report by where they stand now on both servers: live on both, live on APM only, live on TN only, not live on either, not checked yet, plus the ones that went quiet after TN refreshed. Click a box to open that device list. Button "Re-check these devices" asks the TN rotation to read the report's devices again (APM already reads every device on its own interval).
+  Status now Excel: the Summary now also counts the report's devices by the category they started in and the category they are in now, in each box. New sheet "TN report timeline" (starting category, one column per TN loop, final category, same as the Summary report). The cross-check sheet adds APM now, APM last data, box, starting category and category now.
+
+
+NEW IN VERSION 2.20.1
+Live monitor: the "Of those, today" row now shows five cards that line up with the rows above. The count of devices that went quiet after TN refreshed its report is a link in the sentence below the row.
+
+NEW IN VERSION 2.21.0
+Signed in for 30 days: nobody is signed out after 8 or 12 hours any more; a session ends after 30 days without use, or on Sign out. The Sign in box lets Chrome offer to save the password (the app itself never stores it).
+Admin on the web: add people, give a new one-time password and deactivate from the Users page through the remote link (https only). This needs the new relay on the server.
+Access page (Admin): tick the extra pages a Support person may open: Devices, Reports, Dealers, Overview.
+Status now Excel: only TN's inactive report, in soft colours with three charts: Summary, TN inactive devices and TN report timeline. The all-devices sheet is gone.
+Downloads show "Preparing... N s" with a spinner, then "Downloaded", or a clear reason if it fails. Pages that take over a second show Loading.
+Customer category: counts each device's latest C or Z answer, including pending devices and those closed in the last 7 days, and the Tracker has a Customer said column.
+My work no longer shows the Alerts card (the bell stays). The Sign in button is centred.
+
+NEW IN VERSION 2.21.1
+Follow-up Check now shows the date and time of the last data received on TN and on APM.
+Live monitor: the TN report row says when the readings behind the five boxes were taken (oldest and newest, TN and APM).
+Remote link: no Recalculate now button; blocked actions say they are not available through the remote link.
+
+NEW IN VERSION 2.22.0
+Overall search: a box in the middle of the top bar on every page (Ctrl K or / to jump to it). Type a full IMEI, the last 6 or more digits, or a vehicle number. One match opens a popup with TN and APM status and the date and time of last data, today's box, category, who holds it and the last note. Several matches give a short list. Power, signal, GPS and firmware show to leads, admins and the person holding the device. Owner, address and mobile are never shown.
+
+NEW IN VERSION 2.23.0
+Smart summary: a new page in the menu that explains today in plain sentences: devices right now, TN's inactive report, follow-up, and today's work as buttons. It refreshes every 30 seconds and has a Copy as text button for the daily meeting. Support sees their own work; leads and admins see the team.
+Sign in: a Remember me box hands the password to the browser's own password manager (Chrome asks once, then signs in by itself). The app never keeps the password. Sign out stops the automatic sign-in.
+
+NEW IN VERSION 2.23.1
+Follow-up page: the header now shows the category the device has today next to the one the follow-up started in. When a check shows both servers live and the category cleared, it says so and a button fills in "Solved - Device Live" in the close form; you still add the remarks and press Close. In My work, devices whose category has cleared show a green "live now" tag.
+
+NEW IN VERSION 2.23.2
+- Smart summary now says "about every 1 minute" instead of "1 minutes".

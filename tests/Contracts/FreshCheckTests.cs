@@ -54,6 +54,7 @@ static class FreshCheckTests
         T.Equal("B4", r.MainBefore, "before"); T.True(r.CategoriesNow.Count == 0 && r.MainNow is null, "nothing matches now");
         T.True(r.Changed, "changed_when_main_category_differs");
         T.Equal("done", r.TnState, "TN finished");
+        T.True(r.ApmLastDataAt is not null, "the check reports when APM last received data");
         T.True(sink.Got.Any(x => x.Imei == A && x.Server == Server.Apm && x.Status == Status.Active), "reading_written_to_history");
         T.Equal(r.At, svc.Latest(A)!.At, "the server remembers the latest check for closing");
 

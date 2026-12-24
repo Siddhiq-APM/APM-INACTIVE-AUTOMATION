@@ -198,9 +198,18 @@ public static partial class Api
             };
         });
 
-        app.MapGet("/api/reports/status-now.xlsx", (TnReportService report) =>
-            Results.File(StatusNow.Workbook(store.Read(), report.Data, DateTimeOffset.UtcNow), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                $"status-now_{DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(5.5)):yyyy-MM-dd_HHmm}.xlsx"));
+        app.MapGet("/api/reports/status-now.xlsx", async (TnReportService report, IWebHostEnvironment hostEnv, CancellationToken ct) =>
+        {
+            var today = JournalStore.IstDay(DateTimeOffset.UtcNow); var from = report.Data is { } rd ? JournalStore.IstDay(rd.RefreshedAt) : today; // loops since TN's refresh
+            var loops = await journal.ReadLoopsAsync(from, today, ct); var changes = await journal.ReadCategoryChangesAsync(from, today, ct);
+            return Results.File(await StatusNow.RenderAsync(StatusNow.Build(store.Read(), report.Data, DateTimeOffset.UtcNow, loops, changes), options.PythonExecutable, hostEnv.ContentRootPath, ct), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                $"status-now_{DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(5.5)):yyyy-MM-dd_HHmm}.xlsx");
+        });
+        app.MapPost("/api/tn-report/recheck", (TnReportService report) =>
+        {
+            var n = report.Recheck(store.Read(), DateTimeOffset.UtcNow);
+            return Results.Ok(new { message = n == 0 ? "Every device in TN's report was read in the last 30 minutes." : $"{n:N0} devices from TN's report are queued for a TN read, ahead of the normal rotation. APM already reads them every few minutes." });
+        });
         app.MapPost("/api/tn-report/check", async (TnReportService report, CancellationToken ct) => Results.Ok(new { message = await report.CheckNowAsync(ct) }));
 
         app.MapPost("/api/tn-list/read", async (TnListService list, CancellationToken ct) =>
@@ -277,17 +286,19 @@ public static partial class Api
             return Results.Ok(Full(imei));
         });
 
-        app.MapGet("/api/devices", async (HttpRequest req, CancellationToken ct) =>
+        app.MapGet("/api/devices", async (HttpRequest req, TnReportService tnRep, CancellationToken ct) =>
         {
             var filter = req.Query["filter"].ToString();
             var q = req.Query["q"].ToString().Trim();
             _ = int.TryParse(req.Query["page"], out var page);
             page = Math.Max(1, page);
             var s = store.Read();
+            var inRep = filter.StartsWith("rep-", StringComparison.Ordinal) ? (tnRep.Data?.Rows.Select(r => r.Imei).ToHashSet() ?? []) : null;
             // Today's events are read once per request, not per row.
             var perDevice = (await TodayEvents(ct)).GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
             var rows = s.Devices.Select(d => (Device: d, State: s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei))).Where(x => filter switch
             {
+                _ when inRep is not null => filter == "rep-quiet" ? !inRep.Contains(x.Device.Imei) && x.State.Tn.Confirmed == Status.Inactive : inRep.Contains(x.Device.Imei) && "rep-" + CrossCounts.Box(x.State) == filter, // TN's report, by today's box
                 _ when CrossCounts.Matches(filter, x.State) is { } both => both,
                 _ when ServerCounts.Matches(filter, x.State) is { } own => own, // tn-/apm- active, inactive, unknown: same rule as the tiles
                 "unknown" => x.State.Tn.Confirmed == Status.Unknown || x.State.Apm.Confirmed == Status.Unknown,

@@ -64,7 +64,7 @@
       const held = isHeld(m);
       const flags = [!m.notes ? 'never' : '', isDue(m) ? 'callback' : '', m.data.firmwareOlder ? 'fota' : '', m.data.mainOk === false ? 'power' : '', rank(m) < 2 ? 'pending' : ''].filter(Boolean).join(' ');
       const state = isDue(m) ? '<span class="hpill bad">Due today</span>' : held ? '<span class="hpill warn">Pending</span> <span class="sub">next ' + esc(m.next || when(m.holdUntil)) + '</span>' : '';
-      return '<tr data-flags="' + flags + '" data-cat="' + esc(m.category) + '"><td>' + imeiCell(m.imei) + '<div class="sub">' + esc(m.data.deviceType) + '</div></td><td>' + chip(m.category) + (m.claimed && m.claimed !== m.category ? ' <span class="sub" title="The category changed since you took it">(was ' + esc(m.claimed) + ')</span>' : '') + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (m.notes ? esc([m.outcome, m.said, m.bucket].filter(Boolean).map(x => (c.callOutcomes.concat(c.customerSaid).find(k => k.code === x) || { title: x }).title).join(' / ') || m.notes + ' note(s)') : '<span class="hpill warn">Never called</span>') + (m.next ? ' <span class="sub">next ' + esc(m.next) + '</span>' : '') + '</td><td>' + num(m.data.mainVolts, 1) + ' / ' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + esc(when(m.data.tnLastData)) + '</td>' +
+      return '<tr data-flags="' + flags + '" data-cat="' + esc(m.category) + '"><td>' + imeiCell(m.imei) + '<div class="sub">' + esc(m.data.deviceType) + '</div></td><td>' + (m.current && !m.current.category ? '<span class="hpill ok" title="The category has cleared since you took it">live now</span> <span class="sub">(started in ' + esc(m.claimed) + ')</span>' : chip(m.category)) + (m.claimed && m.claimed !== m.category && !(m.current && !m.current.category) ? ' <span class="sub" title="The category changed since you took it">(was ' + esc(m.claimed) + ')</span>' : '') + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (m.notes ? esc([m.outcome, m.said, m.bucket].filter(Boolean).map(x => (c.callOutcomes.concat(c.customerSaid).find(k => k.code === x) || { title: x }).title).join(' / ') || m.notes + ' note(s)') : '<span class="hpill warn">Never called</span>') + (m.next ? ' <span class="sub">next ' + esc(m.next) + '</span>' : '') + '</td><td>' + num(m.data.mainVolts, 1) + ' / ' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + esc(when(m.data.tnLastData)) + '</td>' +
         '<td class="mw-act">' + state + '<button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
     }).join('');
     const pend = sorted.filter(m => rank(m) < 2);
@@ -75,7 +75,7 @@
       (esc2.open.length ? '<div class="card"><div class="card-head"><h2>Open requests for help</h2></div><div class="card-body"><ul class="plain">' + esc2.open.map(e => '<li><b>' + esc(e.imei) + '</b> · ' + esc(e.cause) + ' · ' + esc(e.raisedBy) + ' → ' + esc(e.to) + '<br>' + esc(e.message) +
         '<form class="inline-form" data-answer="' + e.id + '"><label class="wide">Your answer <input name="result" maxlength="1000" required></label> <button class="button secondary" type="submit">Answer</button></form></li>').join('') + '</ul></div></div>' : '') +
       '<div class="card"><div class="card-body"><form id="find-form" class="inline-form"><label class="wide">Find a device <input name="q" placeholder="IMEI, last digits, vehicle or dealer" maxlength="40" autocomplete="off"></label> <button class="button secondary" type="submit">Find</button></form><div id="find-out"></div></div></div>' +
-      (alerts.length ? '<div class="card alert-card"><div class="card-head"><h2>Alerts</h2></div><div class="card-body"><ul class="plain">' + al + '</ul></div></div>' : '') + pendCard +
+      pendCard +
       todoCard(mine, c) +
       '<div class="card"><div class="card-head"><h2>Take devices</h2></div><div class="card-body"><form id="claim-form" class="inline-form">' +
       '<label>Category <select name="category">' + c.categories.map(k => '<option value="' + esc(k.code) + '"' + (k.code === best ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title + ' (' + freeOf(k.code) + ' free)') + '</option>').join('') + '</select></label> ' +
@@ -101,7 +101,7 @@
     const causes = esc0.causes, act = activityCard(hist), who = cc + dc + sc + cb;
     current = { imei, v };
     const o = v.open;
-    const head = (typeof catStale === 'function' ? catStale() : '') + '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category ' + chip(o.category) + ' · started ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + (v.firstInactiveAt ? ' · first seen inactive ' + esc(when(v.firstInactiveAt)) : '') + '</p></div>' +
+    const head = (typeof catStale === 'function' ? catStale() : '') + '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>' + esc(imei) + '</h1><p class="sub">' + (o ? 'Category now ' + (v.current && !v.current.category ? '<span class="hpill ok">none (cleared)</span>' : chip((v.current && v.current.category) || o.category)) + ' · started in ' + chip(o.category) + ' ' + esc(when(o.openedAt)) + ' · checklist version ' + o.sopVersion : 'No follow-up open.') + (v.firstInactiveAt ? ' · first seen inactive ' + esc(when(v.firstInactiveAt)) : '') + '</p></div>' +
       '<div>' + (privileged() ? '<select id="confirm-cat" title="Confirm the category">' + ['', ...c.categories.map(k => k.code)].map(k => '<option value="' + esc(k) + '"' + (k === (v.confirmedCategory || '') ? ' selected' : '') + '>' + (k ? 'Confirm ' + esc(k) : 'Confirm category…') + '</option>').join('') + '</select> ' : '') + '<button class="button secondary" data-fu="back">← My work</button></div></div>';
     if (!o) {
       box.innerHTML = head + '<div class="card"><div class="card-body"><button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">The device must be with you (or you are a lead or admin).</span></div></div>' + who + historyCard(v.history) + act;
@@ -118,7 +118,7 @@
     queueMicrotask(() => { const l = $('v-lang'); if (l) l.value = localStorage.getItem('voiceLang') || 'ta'; });
     box.innerHTML = head + who +
       '<div class="card"><div class="card-head"><h2>Check now</h2></div><div class="card-body"><button class="button" data-fu="check" data-imei="' + esc(imei) + '">Check now</button> <span id="check-note" class="sub">Reads APM and TN right now and shows the category the device is in today.</span><div id="check-result"></div></div></div>' +
-      '<div class="card"><div class="card-head"><h2>Checklist <span class="hpill ok" id="fu-percent">' + v.percent + '%</span></h2></div><div class="card-body">' +
+      '<div class="card"><div class="card-head"><h2>Checklist <span class="hpill ok" id="fu-percent">' + v.percent + '%</span></h2></div><div class="card-body">' + (v.current && !v.current.category ? '<p class="sub">Category has cleared since this started. These steps are for the original problem.</p>' : '') +
       '<div class="meter"><div class="meter-fill" id="fu-meter" data-w="' + v.percent + '"></div></div>' + steps + '</div></div>' +
       '<div class="card"><div class="card-head"><h2>Add a note</h2></div><div class="card-body"><form id="entry-form" class="grid-form">' +
       '<label>Call outcome <select name="callOutcome">' + opts(c.callOutcomes, '', '—') + '</select></label>' +
@@ -301,19 +301,23 @@
 
   async function runCheck(imei) {
     const run = ++checkRun, note = $('check-note'), out = $('check-result');
-    const began = new Date(), clock = d => d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', second: '2-digit' }), took = s => s >= 60 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : s + ' s';
+    const stamp = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + ' IST' : 'no data time',
+      began = new Date(), clock = d => d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', second: '2-digit' }), took = s => s >= 60 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : s + ' s';
     const r = await api('/api/followup/' + encodeURIComponent(imei) + '/check', {});
     for (;;) {
       await new Promise(res => setTimeout(res, TNPOLL));
       if (run !== checkRun) return;
       const p = await api('/api/followup/check/' + r.checkId);
       if (p.result) {
-        const x = p.result;
+        const x = p.result, op = current && current.v && current.v.open;
         const total = Math.round((new Date(x.at) - new Date(x.startedAt || began)) / 1000);
         note.textContent = 'Started ' + clock(new Date(x.startedAt || began)) + ' · finished ' + clock(new Date(x.at)) + ' · took ' + took(total) + ' (APM ' + took(x.apmSeconds || 0) + ', TN ' + took(x.tnSeconds || 0) + (x.tnQueuedSeconds > 5 ? ', of which waiting for a free Chrome ' + took(x.tnQueuedSeconds) : '') + ').';
         out.innerHTML = '<p>TN ' + mark(x.tn) + ' &nbsp; APM ' + mark(x.apm) + (x.tnState === 'failed' ? ' <span class="sub">(TN did not answer; not treated as not live)</span>' : '') + '</p>' +
-          '<p>Category before: ' + (x.categoriesBefore.map(chip).join(' ') || 'none') + ' → now: ' + (x.categoriesNow.map(chip).join(' ') || 'none') + '</p>' +
+          '<p class="sub">Last data received: TN ' + esc(stamp(x.tnLastDataAt)) + ' · APM ' + esc(stamp(x.apmLastDataAt)) + '</p>' +
+          '<p>Category: ' + (op ? 'was ' + chip(op.category) + ' when you started, ' : 'before this check ' + (x.categoriesBefore.map(chip).join(' ') || 'none') + ', ') + 'now ' + (x.categoriesNow.length ? x.categoriesNow.map(chip).join(' ') : '<span class="hpill ok">none (cleared)</span>') + '</p>' +
+          (!x.categoriesNow.length && x.tn === 'Active' && x.apm === 'Active' && op ? '<p><span class="hpill ok">Device is live on both servers and its category is cleared.</span> Record what fixed it, then close it.</p><p><button class="button" type="button" id="fu-solve">Fill in “Solved – Device Live”</button></p>' : '') +
           (x.changed ? '<p class="hpill warn">The main category changed (' + esc(x.mainBefore || 'none') + ' → ' + esc(x.mainNow || 'none') + ').</p>' : '');
+        $('fu-solve')?.addEventListener('click', () => { const sel = document.querySelector('#close-form [name=finalStatus]'); if (!sel) return; sel.value = 'Solved – Device Live'; sel.scrollIntoView({ block: 'center' }); sel.focus(); });
         deviceCard(imei).then(h => { const el = $('devcard'); if (el && current && current.imei === imei) el.outerHTML = h; }).catch(() => {}); // Device data now shows what the check just read
         return;
       }
@@ -492,14 +496,14 @@
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>SOP guide</h1><p class="sub">What to do for each category, and the sub-categories and solutions you can pick on a note. Checklist version ' + esc(s.version) + '.</p></div></div>' + cards;
   }
 
-  // ---------- Users (admin, on the monitoring PC only) ----------
+  // ---------- Users (admin; also through the https relay from 2.21) ----------
 
   let shown = null; // a one-time password is shown once, then gone
   async function renderUsers() {
     const box = startBox();
     let list;
     try { list = await api('/api/users'); }
-    catch (x) { box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Users</h1></div></div><div class="card"><div class="card-body"><p>Users can be added, reset and deactivated on the monitoring PC only, not through the remote link.</p><p class="sub">' + esc(x.message || '') + '</p></div></div>'; return; }
+    catch (x) { box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Users</h1></div></div><div class="card"><div class="card-body"><p>The user list could not be opened.</p><p class="sub">' + esc(x.message || '') + '</p></div></div>'; return; }
     const rows = list.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td><td>' + esc(u.role) + '</td><td>' + (u.active ? 'active' : 'deactivated') + (u.mustChange ? ' · must choose a password' : '') + '</td><td>' +
       (u.active ? '<button class="button secondary" data-fu="reset" data-id="' + u.id + '">New one-time password</button> <button class="button danger" data-fu="deactivate" data-id="' + u.id + '">Deactivate…</button>' : '') + '</td></tr>').join('');
     const people = list.filter(u => u.active);
@@ -528,6 +532,68 @@
   }
 
   window.renderSop = renderSop;
+  // ---------- Access (admin): which extra pages a Support person may open ----------
+  const GRANTS = [['devices', 'Devices', 'Every device and its readings'], ['reports', 'Reports', 'Excel reports, Status now and the tracker sheet'], ['dealers', 'Dealers', 'Devices needing follow-up by dealer'], ['overview', 'Overview', 'The follow-up overview page']];
+  async function renderAccess() {
+    const box = startBox();
+    const list = (await api('/api/users')).filter(u => u.active);
+    const rows = list.map(u => u.role !== 'Support'
+      ? '<tr><td>' + esc(u.displayName) + '</td><td>' + esc(u.role) + '</td><td colspan="' + GRANTS.length + '" class="sub">Opens every page already.</td></tr>'
+      : '<tr data-acc="' + u.id + '"><td>' + esc(u.displayName) + '</td><td>Support</td>' + GRANTS.map(g => '<td><label><input type="checkbox" data-grant="' + g[0] + '"' + ((u.grants || []).includes(g[0]) ? ' checked' : '') + '> allow</label></td>').join('') + '</tr>').join('');
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Access</h1><p class="sub">A Support person always has My work, Tracker, Team, Follow-up report, Send command and the SOP guide. Tick a page here to open it for them too. A tick saves at once; they see it the next time they open the app.</p></div></div>' +
+      '<div class="card"><div class="table-wrap"><table class="compact"><thead><tr><th>Person</th><th>Role</th>' + GRANTS.map(g => '<th title="' + esc(g[2]) + '">' + esc(g[1]) + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="card-body"><p class="sub">Settings, Users, Checklist, device removal and assigning work stay with team leads and admins. Change a person\'s role on the Users page.</p></div></div>';
+  }
+  document.addEventListener('change', async e => {
+    const tr = e.target.closest && e.target.closest('tr[data-acc]'); if (!tr || !e.target.dataset.grant) return;
+    const grants = [...tr.querySelectorAll('[data-grant]:checked')].map(x => x.dataset.grant);
+    try { await api('/api/users/' + tr.dataset.acc + '/access', { grants }); toast('Saved.'); } catch (x) { e.target.checked = !e.target.checked; toast(x.message, true); }
+  });
+  window.renderAccess = renderAccess;
+  // ---------- Smart summary (2.23): today's situation in plain sentences, with buttons ----------
+  async function renderSmart() {
+    const box = startBox(); box.classList.add('smart-page');
+    const me = window.ME || {}, lead = me.role !== 'Support', canDev = lead || (me.grants || []).includes('devices');
+    const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const [s, ov, pulse, pool, mine, team] = await Promise.all([api('/api/status'), api('/api/followup/overview'), api('/api/followup/pulse'), api('/api/followup/pool'), api('/api/followup/mine'),
+      lead ? api('/api/followup/team').catch(() => null) : Promise.resolve(null)]);
+    const n = v => (v || 0).toLocaleString('en-IN'), b = v => '<b>' + n(v) + '</b>', bad = t => '<span class="sm-bad">' + t + '</span>', good = t => '<span class="sm-good">' + t + '</span>', warn = t => '<span class="sm-warn">' + t + '</span>';
+    const clock = v => v ? new Date(v).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    const day = v => v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    const btn = (label, attrs) => '<button class="button secondary" type="button" ' + attrs + '>' + esc(label) + '</button>';
+    const tile = (label, f) => canDev ? btn(label, 'data-action="tile" data-filter="' + f + '"') : '';
+    const x = s.cross || {}, r = s.tnReport || {}, total = (s.counts || {}).devices || 0, bx = r.boxes || {};
+    // 1. devices now
+    const b1 = '<p>The app watches ' + b(total) + ' devices. ' + b(x.both) + ' are live on both servers. ' + b(x.apmOnly) + ' are live on APM only and ' + b(x.tnOnly) + ' on TN only. ' + bad(n(x.neither) + ' are not live on either.') + ' ' + n(x.unclear) + ' are not checked yet.' +
+      (s.tnRotationMinutes ? ' TN reads each device about every ' + s.tnRotationMinutes + (s.tnRotationMinutes === 1 ? ' minute.' : ' minutes.') : '') + '</p><div class="sm-btns">' + tile('Show the ' + n(x.neither), 'neither') + tile('Show APM only', 'apm-only') + tile('Show TN only', 'tn-only') + '</div>';
+    // 2. TN's inactive report
+    const b2 = !r.has ? '<p>TN\'s inactive report has not been read yet. It is read at 9:00 and 21:00.</p>' :
+      '<p>TN named ' + b(r.inactive) + ' devices as inactive when it refreshed at ' + esc(day(r.refreshedAt)) + (r.stale ? ' (that is over a day old)' : '') + '. ' + good(n(bx.both) + ' are live on both servers again today') + ', ' + n(bx.apmOnly) + ' are live on APM only, ' + n(bx.tnOnly) + ' on TN only, ' + bad(n(bx.neither) + ' are still not live anywhere') + ' and ' + n(bx.unclear) + ' are not checked yet. ' + b(r.notInReport) + ' more went quiet after the refresh.</p>' +
+      '<p class="sub">Readings behind this: TN ' + (r.tnReadFrom ? esc(clock(r.tnReadFrom)) + ' to ' + esc(clock(r.tnReadTo)) : 'not yet') + ' · APM ' + (r.apmReadFrom ? esc(clock(r.apmReadFrom)) + ' to ' + esc(clock(r.apmReadTo)) : 'not yet') + ' IST.</p>' +
+      '<div class="sm-btns">' + (lead && !s.remote ? btn('Re-check these devices', 'data-action="tn-report-recheck"') : '') + tile('Show the ' + n(r.notInReport) + ' that went quiet', 'rep-quiet') + '</div>';
+    // 3. follow-up
+    const overdue = team ? team.rows.reduce((a, t) => a + (t.overdue || 0), 0) : 0;
+    const due = mine.filter(m => m.next && m.next <= todayIst).length;
+    const b3 = lead ? '<p>The team holds ' + b(ov.totalHeld) + ' devices, ' + b(ov.totalInProgress) + ' with a follow-up open. ' + b(ov.closedToday) + ' were closed today and ' + good(n(ov.madeLive) + ' were made live') + '. ' + (overdue ? warn(n(overdue) + ' reminders are overdue') : 'No reminders are overdue') + ' and ' + b(ov.totalFree) + ' devices are free to take.</p><div class="sm-btns">' + btn('Open the Team page', 'data-view="team"') + btn('Open the Tracker', 'data-view="tracker"') + '</div>'
+      : '<p>You hold ' + b(pulse.myOpen) + ' devices' + (due ? ', ' + warn(n(due) + ' of them have a follow-up date today or earlier') : '') + '. The team closed ' + b(ov.closedToday) + ' today and ' + good(n(ov.madeLive) + ' were made live') + '. ' + b(ov.totalFree) + ' devices are free to take.</p><div class="sm-btns">' + btn('Open My work', 'data-view="mywork"') + '</div>';
+    // 4. today's work
+    const best = pool.slice().sort((p, q) => q.free - p.free)[0];
+    const acts = lead ? [ov.totalFree ? btn('Assign ' + n(ov.totalFree) + ' free devices', 'data-view="tracker"') : '', overdue ? btn('Review ' + n(overdue) + ' overdue reminders', 'data-view="team"') : '', r.has && r.notInReport ? tile('Check the ' + n(r.notInReport) + ' that went quiet', 'rep-quiet') : '']
+      : [pulse.myOpen ? btn('Continue my ' + n(pulse.myOpen) + ' open devices', 'data-view="mywork"') : '', best && best.free ? btn('Take ' + Math.min(20, best.free) + ' from ' + best.code, 'data-view="mywork"') : ''];
+    const b4 = acts.filter(Boolean).length ? '<div class="sm-btns">' + acts.join('') + '</div>' : '<p class="sub">Nothing needs doing right now.</p>';
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">TODAY</div><h1>Smart summary</h1><p class="sub">Updated ' + esc(clock(new Date())) + ' IST · refreshes every 30 seconds</p></div><div><button class="button secondary" type="button" id="sm-copy">Copy as text</button></div></div>' +
+      '<div class="card"><div class="card-head"><h2>Devices right now</h2></div><div class="card-body" data-sm>' + b1 + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>TN\'s inactive report</h2></div><div class="card-body" data-sm>' + b2 + '</div></div>' +
+      '<div class="card"><div class="card-head"><h2>Follow-up</h2></div><div class="card-body" data-sm>' + b3 + '</div></div>' +
+      '<div class="card sm-work"><div class="card-head"><h2>Today\'s work</h2></div><div class="card-body">' + b4 + '</div></div>';
+    box.querySelector('#sm-copy').addEventListener('click', async e => {
+      const text = 'Smart summary, ' + new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST\n\n' +
+        [...box.querySelectorAll('.card')].filter(c => c.querySelector('[data-sm]')).map(c => c.querySelector('h2').textContent + '\n' + [...c.querySelectorAll('[data-sm] p')].map(p => p.textContent).join('\n')).join('\n\n');
+      try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into the meeting notes or WhatsApp.'); } catch { toast('Copy is blocked in this browser. Select the text and copy it.', true); }
+    });
+  }
+  setInterval(() => { if (document.querySelector('.smart-page') && !document.hidden) renderSmart().catch(() => {}); }, 30000);
+  window.renderSmart = renderSmart;
   window.renderUsers = renderUsers;
   // ---------- Overview ----------
   async function renderOverview() {
@@ -561,7 +627,7 @@
     const pages = Math.max(1, Math.ceil(d.total / d.pageSize));
     const rows = d.rows.map(r => '<tr class="click" data-fu="' + (r.ownerId ? 'show' : 'noop') + '" data-imei="' + esc(r.imei) + '"><td class="num">' + r.row + '</td><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.vehicle) + '</td><td>' + esc(r.franchisee) + '</td><td>' + chip(r.category) + '</td><td>' +
       (privileged() ? '<select data-tr-assign="' + esc(r.imei) + '"><option value="">' + esc(r.owner || 'Nobody') + '</option>' + people.filter(p => p.id !== r.ownerId).map(p => '<option value="' + p.id + '">→ ' + esc(p.name) + '</option>').join('') + '</select>' : esc(r.owner || '—')) +
-      '</td><td><span class="hpill ' + (STATUS[r.status] || 'idle') + '">' + esc(r.status) + '</span></td><td>' + esc(short(r.since)) + '</td></tr>').join('');
+      '</td><td><span class="hpill ' + (STATUS[r.status] || 'idle') + '">' + esc(r.status) + '</span></td><td>' + esc(short(r.since)) + '</td><td>' + esc(r.customer || '') + '</td></tr>').join('');
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Tracker</h1><p class="sub">' + d.total + ' device' + (d.total === 1 ? '' : 's') + (privileged() ? '' : ' with you') + '. Click a row to open its follow-up.</p></div>' +
       (privileged() ? '<div><a class="button secondary" href="/api/followup/tracker.xlsx?' + trQuery() + '">Download sheet</a></div>' : '') + '</div>' +
       '<div class="card"><div class="card-body fu-filters"><input data-tr="q" placeholder="Search IMEI, vehicle or dealer" value="' + esc(tr.q) + '">' +
@@ -572,7 +638,7 @@
       '<select data-tr="outcome"><option value="">Any call outcome</option>' + c.callOutcomes.map(k => '<option value="' + esc(k.code) + '"' + (tr.outcome === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select>' +
       '<select data-tr="said"><option value="">Any customer said</option>' + c.customerSaid.map(k => '<option value="' + esc(k.code) + '"' + (tr.said === k.code ? ' selected' : '') + '>' + esc(k.code + ' · ' + k.title) + '</option>').join('') + '</select></div>' +
       '<div class="card-body fu-chips">' + [['', 'All'], ['Call Follow-Up (Customer / Dealer)', 'Customer calls'], ['SMS Commands', 'SMS & logs'], ['Firmware Command (FOTA)', 'FOTA'], ['Field Service / RMA', 'Field'], ['Escalate to Technical Solutions Head', 'Escalation'], ['Letter to Person', 'Letter']].map(([v, l]) => '<button class="button ' + (tr.bucket === v ? '' : 'secondary ') + 'small" data-fu="tr-bucket" data-v="' + esc(v) + '">' + l + '</button>').join(' ') + '</div>' +
-      '<div class="table-wrap"><table class="compact"><thead><tr><th title="Place in the category list, oldest first. Use it for Assign by rows.">Row</th><th>IMEI</th><th>Vehicle</th><th>Dealer</th><th>Category</th><th>Held by</th><th>Status</th><th>Category since</th></tr></thead><tbody>' +
+      '<div class="table-wrap"><table class="compact"><thead><tr><th title="Place in the category list, oldest first. Use it for Assign by rows.">Row</th><th>IMEI</th><th>Vehicle</th><th>Dealer</th><th>Category</th><th>Held by</th><th>Status</th><th>Category since</th><th>Customer said</th></tr></thead><tbody>' +
       (rows || '<tr><td colspan="8" class="sub">No devices match.</td></tr>') + '</tbody></table></div>' +
       '<div class="fu-pager"><button class="button secondary" data-fu="tr-page" data-d="-1"' + (tr.page <= 1 ? ' disabled' : '') + '>Previous</button><span class="sub">Page ' + d.page + ' of ' + pages + '</span><button class="button secondary" data-fu="tr-page" data-d="1"' + (tr.page >= pages ? ' disabled' : '') + '>Next</button></div></div>';
   }

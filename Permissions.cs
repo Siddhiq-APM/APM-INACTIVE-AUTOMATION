@@ -20,7 +20,7 @@ public static class Permissions
         ("GET", "/api/followup/contact/{imei}", Access.Support), ("GET", "/api/followup/snapshots/{imei}", Access.Support), ("GET", "/api/devices", Access.Lead), ("GET", "/api/devices/{imei}", Access.Lead),
         ("GET", "/api/events", Access.Support), ("GET", "/api/events/{id}", Access.Support), ("GET", "/api/issues", Access.Lead),
         // follow-up work: everyone claims for themselves and hands over their own; assigning is for leads
-        ("POST", "/api/followup/claim", Access.Support), ("POST", "/api/followup/handover", Access.Support), ("GET", "/api/followup/mine", Access.Support),
+        ("POST", "/api/followup/claim", Access.Support), ("GET", "/api/followup/lookup/{q}", Access.Support), ("POST", "/api/followup/handover", Access.Support), ("GET", "/api/followup/mine", Access.Support),
         ("GET", "/api/followup/pool", Access.Support), ("GET", "/api/followup/pulse", Access.Support), ("GET", "/api/followup/my-report.xlsx", Access.Support), ("GET", "/api/followup/commands", Access.Support), ("POST", "/api/followup/voice", Access.Support), ("POST", "/api/followup/voice/{id}/chunk", Access.Support), ("POST", "/api/followup/voice/{id}/finish", Access.Support), ("GET", "/api/followup/voice/install", Access.Admin), ("POST", "/api/followup/voice/install", Access.Admin), ("GET", "/api/followup/voice/{id}", Access.Support), ("POST", "/api/followup/command/send", Access.Support), ("POST", "/api/followup/command/preview", Access.Support), ("POST", "/api/followup/command/batch", Access.Support), ("GET", "/api/followup/command/batch/{id}", Access.Support), ("POST", "/api/followup/command/batch/{id}/stop", Access.Support), ("GET", "/api/followup/commands/all", Access.Lead), ("POST", "/api/followup/commands", Access.Lead), ("POST", "/api/followup/commands/custom", Access.Admin), ("POST", "/api/followup/commands/{id}/delete", Access.Lead), ("POST", "/api/followup/commands/{id}/active", Access.Lead), ("GET", "/api/followup/device/{imei}", Access.Support), ("GET", "/api/followup/device/{imei}/raw", Access.Support), ("GET", "/api/followup/my-report", Access.Support), ("GET", "/api/followup/people", Access.Support), ("GET", "/api/followup/alerts", Access.Support),
         ("POST", "/api/followup/alerts/{id}/read", Access.Support),
         ("GET", "/api/followup/sop", Access.Support), ("POST", "/api/followup/sop", Access.Admin), ("GET", "/api/followup/settings", Access.Admin), ("POST", "/api/followup/settings", Access.Admin),
@@ -33,16 +33,25 @@ public static class Permissions
         ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/status-now.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
         // admin only
         ("GET", "/api/users", Access.Admin), ("POST", "/api/users", Access.Admin),
-        ("POST", "/api/users/{id}/reset", Access.Admin), ("POST", "/api/users/{id}/deactivate", Access.Admin),
+        ("POST", "/api/users/{id}/access", Access.Admin), ("POST", "/api/users/{id}/reset", Access.Admin), ("POST", "/api/users/{id}/deactivate", Access.Admin),
         ("GET", "/api/settings", Access.Admin), ("POST", "/api/settings", Access.Admin),
         ("GET", "/api/credentials", Access.Admin), ("POST", "/api/credentials", Access.Admin), ("POST", "/api/credentials/test", Access.Admin),
         ("POST", "/api/portals/login", Access.Admin), ("GET", "/api/relay", Access.Admin), ("POST", "/api/categories/recalculate", Access.Admin), ("POST", "/api/relay", Access.Admin),
         ("POST", "/api/monitor/start", Access.Admin), ("POST", "/api/monitor/stop", Access.Admin),
         ("POST", "/api/devices/import", Access.Admin), ("POST", "/api/devices/import-xlsx", Access.Admin), ("DELETE", "/api/devices/{imei}", Access.Admin),
         ("GET", "/api/devices/{imei}/apm", Access.Admin), ("POST", "/api/devices/{imei}/apm/refresh", Access.Admin), // holds the owner's data
-        ("POST", "/api/tn-list/read", Access.Admin), ("POST", "/api/tn-report/check", Access.Admin), ("GET", "/api/diagnostics.zip", Access.Admin), ("GET", "/api/storage", Access.Admin),
+        ("POST", "/api/tn-list/read", Access.Admin), ("POST", "/api/tn-report/check", Access.Admin), ("POST", "/api/tn-report/recheck", Access.Lead), ("GET", "/api/diagnostics.zip", Access.Admin), ("GET", "/api/storage", Access.Admin),
         ("POST", "/api/storage/cleanup", Access.Admin), ("POST", "/api/data/clear", Access.Admin), ("POST", "/api/app/exit", Access.Admin),
     ];
+
+    /// <summary>The pages an admin can give a Support person (the Access page). Lead-level routes check the grant instead of the role.</summary>
+    public static readonly (string Key, string Label)[] Grants =
+        [("devices", "Devices page"), ("reports", "Reports page and downloads"), ("dealers", "Dealers page"), ("overview", "Overview page")];
+
+    public static string? GrantFor(string method, string path) =>
+        path.StartsWith("/api/reports/", StringComparison.OrdinalIgnoreCase) || path.Equals("/api/followup/tracker.xlsx", StringComparison.OrdinalIgnoreCase) ? "reports"
+        : path.StartsWith("/api/followup/dealers", StringComparison.OrdinalIgnoreCase) ? "dealers"
+        : method is "GET" or "HEAD" && (path.StartsWith("/api/devices", StringComparison.OrdinalIgnoreCase) || path.Equals("/api/issues", StringComparison.OrdinalIgnoreCase)) ? "devices" : null;
 
     // Literal routes are tried before templates, so /api/devices/import is never read as /api/devices/{imei}.
     static readonly (string Method, Regex Pattern, Access Access)[] Compiled = [.. Table

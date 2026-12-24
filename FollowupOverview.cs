@@ -37,14 +37,20 @@ public sealed class OverviewService(FollowupDb db, StateStore store, AssignmentS
         var ages = new List<AgeBand> { new("Under 1 day", Age(TimeSpan.MinValue, TimeSpan.FromDays(1))), new("1 to 3 days", Age(TimeSpan.FromDays(1), TimeSpan.FromDays(3))),
             new("3 to 7 days", Age(TimeSpan.FromDays(3), TimeSpan.FromDays(7))), new("Over 7 days", Age(TimeSpan.FromDays(7), null)) };
         // What customers told us (categories C and Z, picked on the follow-up note): the latest note of each open follow-up.
-        var customer = new List<CustomerCount>();
-        using (var c2 = db.Open()) using (var q2 = c2.CreateCommand())
-        {
-            q2.CommandText = "SELECT e.sub_category, COUNT(DISTINCT f.imei) FROM followup_entries e JOIN followups f ON f.id = e.followup_id " +
-                "WHERE f.closed_at IS NULL AND e.id = (SELECT MAX(id) FROM followup_entries WHERE followup_id = f.id) AND (e.sub_category LIKE 'C.%' OR e.sub_category LIKE 'Z.%') GROUP BY e.sub_category ORDER BY e.sub_category";
-            using var r2 = q2.ExecuteReader(); while (r2.Read()) customer.Add(new(r2.GetString(0)[..1], r2.GetString(0), (int)r2.GetInt64(1)));
-        }
+        var customer = LatestCustomer(db, now).Values.GroupBy(v => v).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => new CustomerCount(g.Key[..1], g.Key, g.Count())).ToList();
         return new(main.Count, rows.Sum(x => x.Held), rows.Sum(x => x.InProgress), rows.Sum(x => x.Free), rows.Sum(x => x.ClosedToday), rows.Sum(x => x.MadeLive), rows, ages, customer);
+    }
+
+    /// <summary>Each device's latest customer answer (a C or Z sub-category chosen on a note): devices with an open follow-up, and devices whose follow-up closed in the last 7 days
+    /// unless it was solved. One answer per device, even when it has had several follow-ups.</summary>
+    public static Dictionary<string, string> LatestCustomer(FollowupDb db, DateTimeOffset now)
+    {
+        var result = new Dictionary<string, string>();
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "SELECT f.imei, e.sub_category FROM followup_entries e JOIN followups f ON f.id = e.followup_id " +
+            $"WHERE (f.closed_at IS NULL OR (f.closed_at >= '{FollowupDb.Stamp(now.AddDays(-7))}' AND COALESCE(f.final_status, '') NOT LIKE 'Solved%')) AND (e.sub_category LIKE 'C.%' OR e.sub_category LIKE 'Z.%') ORDER BY e.id";
+        using var r = q.ExecuteReader(); while (r.Read()) result[r.GetString(0)] = r.GetString(1); // later notes overwrite earlier ones
+        return result;
     }
 
     static void Count(Microsoft.Data.Sqlite.SqliteConnection c, string sql, Dictionary<string, string> mainOf, Dictionary<string, int> into)
@@ -55,7 +61,7 @@ public sealed class OverviewService(FollowupDb db, StateStore store, AssignmentS
 }
 
 public sealed record TrackerQuery { public string? Category { get; init; } public long? Owner { get; init; } public string? Status { get; init; } public string? Q { get; init; } public string? Dealer { get; init; } public string? Outcome { get; init; } public string? Said { get; init; } public string? Bucket { get; init; } public int Page { get; init; } = 1; public int PageSize { get; init; } = 50; }
-public sealed record TrackerRow(string Imei, string Vehicle, string Franchisee, string Category, string? Owner, long? OwnerId, string Status, DateTimeOffset Since, int Row = 0, string? Outcome = null, string? Said = null, string? Bucket = null);
+public sealed record TrackerRow(string Imei, string Vehicle, string Franchisee, string Category, string? Owner, long? OwnerId, string Status, DateTimeOffset Since, int Row = 0, string? Outcome = null, string? Said = null, string? Bucket = null, string? Customer = null);
 public sealed record TrackerPage(int Total, int Page, int PageSize, IReadOnlyList<TrackerRow> Rows);
 
 /// <summary>Every device with an open category, who holds it and how far it is; filtered and paged on the server. Support sees only their own devices.</summary>
@@ -85,6 +91,7 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
                 r => last[r.GetString(0)] = (r.IsDBNull(1) ? null : r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3)));
             Read(c, "SELECT imei, until FROM watches WHERE ended_at IS NULL", r => { if (DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture) > now) watching.Add(r.GetString(0)); });
         }
+        var customerSaid = OverviewService.LatestCustomer(db, now);
         var rows = new List<TrackerRow>();
         var rank = new Dictionary<string, int>(); var next = new Dictionary<string, int>(); // row = place in the category list, oldest first (the number assign-by-rows uses)
         foreach (var g in state.Categories.Where(kv => Categories.MainCategory(kv.Value.Keys) is not null).GroupBy(kv => Categories.MainCategory(kv.Value.Keys)!))
@@ -96,7 +103,7 @@ public sealed class TrackerService(FollowupDb db, StateStore store, UserService 
             if (!privileged && !(held && o.Id == viewerId)) continue;
             var status = held ? (o.Hold is { } h && h > now ? "on hold" : open.Contains(imei) ? "in progress" : "taken") : watching.Contains(imei) ? "watching" : "not taken";
             vehicles.TryGetValue(imei, out var d);
-            rows.Add(new(imei, d?.Vehicle ?? "", d?.Franchisee ?? "", main, held ? names.GetValueOrDefault(o.Id) : null, held ? o.Id : null, status, cats[main].Since, rank[imei], last.GetValueOrDefault(imei).Outcome, last.GetValueOrDefault(imei).Said, last.GetValueOrDefault(imei).Bucket));
+            rows.Add(new(imei, d?.Vehicle ?? "", d?.Franchisee ?? "", main, held ? names.GetValueOrDefault(o.Id) : null, held ? o.Id : null, status, cats[main].Since, rank[imei], last.GetValueOrDefault(imei).Outcome, last.GetValueOrDefault(imei).Said, last.GetValueOrDefault(imei).Bucket, customerSaid.GetValueOrDefault(imei)));
         }
         IEnumerable<TrackerRow> f = rows;
         if (!string.IsNullOrWhiteSpace(q.Category)) f = f.Where(r => r.Category == q.Category);

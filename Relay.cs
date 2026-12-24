@@ -26,7 +26,7 @@ public static partial class RelayRules
     {
         "/", "/index.html", "/app.js", "/login.js", "/followup.js", "/styles.css", "/logo.png", "/favicon.ico", "/api/me", "/api/auth/state",
         "/api/status", "/api/attention", "/api/categories", "/api/devices", "/api/events", "/api/health", "/api/issues",
-        "/api/reports/summary.xlsx", "/api/reports/categories.xlsx", "/api/reports/status-now.xlsx", "/api/reports/logs.zip", "/api/diagnostics.zip",
+        "/api/reports/summary.xlsx", "/api/reports/categories.xlsx", "/api/reports/status-now.xlsx", "/api/reports/logs.zip", "/api/diagnostics.zip", "/api/users",
     };
 
     [GeneratedRegex(@"^/api/devices/\d{15}$|^/api/events/[A-Za-z0-9-]{1,64}$", RegexOptions.CultureInvariant)]
@@ -36,6 +36,9 @@ public static partial class RelayRules
     static readonly HashSet<string> AuthPosts = new(StringComparer.Ordinal) { "/api/auth/login", "/api/auth/logout", "/api/auth/password" };
     [GeneratedRegex(@"^/api/followup/[A-Za-z0-9._/-]+$", RegexOptions.CultureInvariant)]
     private static partial Regex FollowupPattern();
+    // Admin user management (add, new one-time password, deactivate): the PC still checks the session and the Admin role.
+    [GeneratedRegex(@"^/api/users/\d{1,9}/(reset|deactivate|access)$", RegexOptions.CultureInvariant)]
+    private static partial Regex UserPattern();
     [GeneratedRegex(@"^apm_session=[A-Za-z0-9_-]{1,200}$", RegexOptions.CultureInvariant)]
     private static partial Regex SessionPair();
 
@@ -44,7 +47,7 @@ public static partial class RelayRules
     public const string SessionCookieName = "apm_session";
 
     /// <summary>These two carry a password: refused unless the viewer's connection is https and the PC has remote login switched on.</summary>
-    public static bool IsCredentialPost(string method, string target) => method == "POST" && target.Split('?', 2)[0] is "/api/auth/login" or "/api/auth/password";
+    public static bool IsCredentialPost(string method, string target) => method == "POST" && (target.Split('?', 2)[0] is "/api/auth/login" or "/api/auth/password" or "/api/users" || UserPattern().IsMatch(target.Split('?', 2)[0]));
 
     /// <summary>Of a viewer's Cookie header, only <c>apm_session=value</c> goes on; everything else is dropped.</summary>
     public static string? SessionCookie(string? header)
@@ -62,7 +65,7 @@ public static partial class RelayRules
         var value = pair[(SessionCookieName.Length + 1)..];
         if (value.Length > 0 && !SessionPair().IsMatch(pair)) return null;
         var flags = "; Path=/; HttpOnly; SameSite=Strict" + (secure ? "; Secure" : "");
-        return value.Length == 0 ? pair + flags + "; Max-Age=0" : pair + flags + "; Max-Age=43200";
+        return value.Length == 0 ? pair + flags + "; Max-Age=0" : pair + flags + "; Max-Age=31536000";
     }
 
     /// <summary>Response headers passed through to the viewer; nothing else is copied.</summary>
@@ -75,7 +78,7 @@ public static partial class RelayRules
         var path = target.Split('?', 2)[0];
         if (path.Length == 0 || path.Contains('%') || path.Contains('\\') || path.Contains("//") || path.Contains("..")) return false;
         if (method is "GET" or "HEAD") return Exact.Contains(path) || Pattern().IsMatch(path) || FollowupPattern().IsMatch(path);
-        if (method is "POST" or "PUT" or "PATCH" or "DELETE") return (method == "POST" && AuthPosts.Contains(path)) || FollowupPattern().IsMatch(path);
+        if (method is "POST" or "PUT" or "PATCH" or "DELETE") return (method == "POST" && (AuthPosts.Contains(path) || path == "/api/users" || UserPattern().IsMatch(path))) || FollowupPattern().IsMatch(path);
         return false;
     }
 

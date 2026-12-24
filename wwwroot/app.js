@@ -48,7 +48,7 @@ async function api(path, body, method) {
   const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
   if ((r.status === 401 || r.status === 428) && window.ME) { location.reload(); throw Error(data.error || 'Please sign in again.'); } // session ended or a password change is due
-  if (!r.ok) throw Error(data.error || (data.title ? 'The request was not accepted: ' + data.title : 'The local request failed.'));
+  if (!r.ok) throw Error(data.error || (data.title ? 'The request was not accepted: ' + data.title : (r.status === 404 || r.status === 405 ? 'This is not available through the remote link (or the relay on the server is an older version). Do it on the monitoring PC.' : 'The local request failed.')));
   return data;
 }
 function arrayBufferToBase64(buffer) { let b = ''; const u = new Uint8Array(buffer); for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b); }
@@ -269,15 +269,20 @@ function renderMonitor() {
     const tile = (n, sub, label, cls) => '<div class="kpi ' + cls + '"><strong>' + n + '</strong><em>' + esc(sub) + '</em><span>' + esc(label) + '</span></div>';
     const btn = remote ? '' : ' <button class="button secondary" data-action="tn-report-check"' + (r.reading ? ' disabled' : '') + '>' + (r.reading ? 'Checking…' : 'Check TN report now') + '</button>';
     const lab = '<div class="slab">TN report<small>TN\'s own list</small></div>';
+    const rbtn = remote ? '' : ' <button class="button secondary" data-action="tn-report-recheck">Re-check these devices</button>';
     if (!r.has) return '<div class="srow srow-rep">' + lab + tile('–', 'twice a day, 9:00 and 21:00', 'Not read yet', 'k-gray') + '</div><p class="sub both-sum">' + esc(r.message || 'TN\'s inactive report has not been read yet.') + btn + '</p>';
+    const bx = r.boxes || {};
+    const rb = (label, n, f, cls) => '<button class="kpi ' + cls + '" data-action="tile" data-filter="rep-' + f + '"><strong>' + (n || 0).toLocaleString() + '</strong><span>' + esc(label) + '</span></button>';
+    const today = '<div class="srow srow-rep"><div class="slab">Of those, today<small>both servers now</small></div>' + rb('Live on both', bx.both, 'both-live', 'k-green') + rb('Live on APM only', bx.apmOnly, 'apm-only', 'k-amber') + rb('Live on TN only', bx.tnOnly, 'tn-only', 'k-amber') +
+      rb('Not live on either', bx.neither, 'neither', 'k-red') + rb('Not checked yet', bx.unclear, 'unclear', 'k-gray') + '</div>';
     const amber = r.stale ? 'k-amber' : 'k-gray';
     return '<div class="srow srow-rep">' + lab +
       tile(r.inactive.toLocaleString(), 'silent for ' + (r.durationHours ?? '?') + ' hours', 'Inactive in TN\'s report', r.stale ? 'k-amber' : 'k-red') +
       tile(date(r.refreshedAt), r.stale ? 'TN has not refreshed it for over 24 hours' : 'TN refreshed it', 'TN refreshed', amber) +
       tile(date(r.checkedAt), 'we last looked', 'We checked', 'k-gray') +
       tile(r.backLive.toLocaleString(), 'live on TN since that refresh', 'Back live since', 'k-green') +
-      tile(r.stillInactive.toLocaleString(), 'no newer reading says live', 'Still inactive', 'k-red') + '</div>' +
-      '<p class="sub both-sum">' + (r.stale ? 'TN\'s report is old: it is shown for comparison only. ' : '') + r.notInReport.toLocaleString() + ' devices are inactive in the app but not in TN\'s report.' + (r.message ? ' ' + esc(r.message) : '') + btn + '</p>';
+      tile(r.stillInactive.toLocaleString(), 'no newer reading says live', 'Still inactive', 'k-red') + '</div>' + today +
+      '<p class="sub both-sum">The five boxes use each device\'s latest reading. TN read ' + (r.tnReadFrom ? date(r.tnReadFrom) + ' to ' + date(r.tnReadTo) : 'not yet') + ' · APM read ' + (r.apmReadFrom ? date(r.apmReadFrom) + ' to ' + date(r.apmReadTo) : 'not yet') + '. They move by themselves as the app reads each device again; the button only asks for the report\'s devices to be read sooner.</p>' + '<p class="sub both-sum">' + (r.stale ? 'TN\'s report is old: it is shown for comparison only. ' : '') + '<button class="linkbtn" data-action="tile" data-filter="rep-quiet">' + r.notInReport.toLocaleString() + ' devices</button> are inactive in the app but not in TN\'s report (went quiet after TN refreshed it).' + (r.message ? ' ' + esc(r.message) : '') + rbtn + btn + '</p>';
   };
   const k = (label, n, action, filter, cls) => '<button class="kpi ' + cls + '" data-action="' + action + '" data-filter="' + filter + '"><strong>' + n + '</strong><span>' + esc(label) + '</span></button>';
   const tab = (v, label, n) => '<button class="mtab' + (monTab === v ? ' on' : '') + '" data-action="mtab" data-v="' + v + '">' + label + ' <span class="acount">' + n + '</span></button>';
@@ -375,13 +380,13 @@ function catStale() {
   const why = !status.running ? 'Monitoring is stopped, so categories show the last check' + (age !== null ? ' (' + Math.round(age) + ' min ago)' : '') + '.'
     : age === null ? 'Categories have not been checked yet.' : age > 3 ? 'Categories were last updated ' + Math.round(age) + ' minutes ago and may be out of date.' : '';
   if (!why) return '';
-  return '<div class="mbanner sev-high" role="alert"><span>⚠ ' + esc(why) + '</span>' + (window.ME && window.ME.role === 'Admin' ? '<button class="button small" data-action="cat-recalc">Recalculate now</button>' : '') + '</div>';
+  return '<div class="mbanner sev-high" role="alert"><span>⚠ ' + esc(why) + '</span>' + (window.ME && window.ME.role === 'Admin' && !(status && status.remote) ? '<button class="button small" data-action="cat-recalc">Recalculate now</button>' : '') + '</div>';
 }
 function renderDevices() {
   $('content').innerHTML = catStale() +
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div>' + (status?.tnList?.on ? '' : '<button class="button" data-action="import">Upload IMEIs</button>') + '</div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="tn-unknown">TN unknown</option><option value="apm-unknown">APM unknown</option>' +
-    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="both-live">Live on both</option><option value="apm-only">Live on APM only (A1)</option><option value="tn-only">Live on TN only (A3)</option><option value="neither">Not live on either</option><option value="unclear">One side unknown</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
+    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="both-live">Live on both</option><option value="rep-both-live">TN report: live on both</option><option value="rep-apm-only">TN report: live on APM only</option><option value="rep-tn-only">TN report: live on TN only</option><option value="rep-neither">TN report: not live on either</option><option value="rep-unclear">TN report: not checked yet</option><option value="rep-quiet">Went quiet after TN refreshed</option><option value="apm-only">Live on APM only (A1)</option><option value="tn-only">Live on TN only (A3)</option><option value="neither">Not live on either</option><option value="unclear">One side unknown</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
     '<div class="table-wrap"><table class="devtable mtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Categories</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
     '<div class="page-footer"><span id="dev-pages" class="sub"></span><span class="actions"><button class="button secondary" data-action="prev">← Previous</button><button class="button secondary" data-action="next">Next →</button></span></div></div>';
@@ -428,7 +433,7 @@ function srvBlock(name, s) {
     '<dt>' + esc(s.confirmed) + ' since</dt><dd>' + esc(date(s.since)) + '</dd><dt>Last checked</dt><dd>' + esc(date(s.lastCheckedAt)) + '</dd></dl></div>';
 }
 async function openDetail(imei, focusId) {
-  if (window.ME && window.ME.role === 'Support') { toast('Device details are for leads. Take the device from My work to see its data.'); return; }
+  if (window.ME && window.ME.role === 'Support' && !(window.ME.grants || []).includes('devices')) { toast('Device details are for leads. Take the device from My work to see its data.'); return; }
   try {
     const d = await api('/api/devices/' + encodeURIComponent(imei));
     const evs = d.events.map(e => {
@@ -637,11 +642,19 @@ async function saveSettings() {
 }
 
 // ---------- Navigation and actions ----------
-const titles = { sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', sop: 'Checklist' };
+const titles = { sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', access: 'Access', smart: 'Smart summary', sop: 'Checklist' };
+// A "Loading…" cover appears only when a page takes more than about a second, so quick pages do not flicker.
+let loadingTimer;
+function loadingWhile(fn) {
+  clearTimeout(loadingTimer);
+  const done = () => { clearTimeout(loadingTimer); $('content').classList.remove('slow-load'); };
+  loadingTimer = setTimeout(() => $('content').classList.add('slow-load'), 1000);
+  try { Promise.resolve(fn()).then(done, done); } catch (x) { done(); throw x; }
+}
 function setView(v) {
-  view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page');
+  view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page', 'smart-page');
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === (v === 'followup' ? 'mywork' : v)));
-  ({ sendcmd: () => window.renderSendCommand(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), sop: () => window.renderSop() })[v]();
+  loadingWhile(({ sendcmd: () => window.renderSendCommand(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), smart: () => window.renderSmart(), access: () => window.renderAccess(), sop: () => window.renderSop() })[v]);
   if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {
@@ -668,6 +681,7 @@ document.addEventListener('click', async e => {
     else if (a === 'logs' || a === 'details') openDetail(p.imei, p.id);
     else if (a === 'apm-refresh') { t.disabled = true; try { await loadApmFull(p.imei, true); toast('Details read from APM.'); } finally { t.disabled = false; } }
     else if (a === 'import') importDialog();
+    else if (a === 'tn-report-recheck') { t.disabled = true; try { const r = await api('/api/tn-report/recheck', {}); toast(r.message); } catch (x) { toast(x.message, true); } finally { t.disabled = false; } }
     else if (a === 'tn-report-check') { t.disabled = true; try { const r = await api('/api/tn-report/check', {}); toast(r.message); } catch (x) { toast(x.message, true); } finally { t.disabled = false; poll(); } }
     else if (a === 'tn-list-read') {
       t.disabled = true; $('tn-list-note').textContent = 'Reading TN\'s list: about 45 minutes on one Chrome. Checking goes on.';
@@ -683,11 +697,11 @@ document.addEventListener('click', async e => {
       }
     }
     else if (a === 'range') { const day = k => istDay(Date.now() - k * 86400000); if (p.r === 'today') setRange(day(0), day(0)); else if (p.r === 'yesterday') setRange(day(1), day(1)); else setRange(day(6), day(0)); }
-    else if (a === 'dl-xlsx') window.location.assign('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
-    else if (a === 'dl-status') window.location.assign('/api/reports/status-now.xlsx');
-    else if (a === 'dl-cats') window.location.assign('/api/reports/categories.xlsx?from=' + rFrom + '&to=' + rTo);
-    else if (a === 'dl-zip') window.location.assign('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
-    else if (a === 'dl-diag') window.location.assign('/api/diagnostics.zip');
+    else if (a === 'dl-xlsx') window.apmDownload('/api/reports/summary.xlsx?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-status') window.apmDownload('/api/reports/status-now.xlsx');
+    else if (a === 'dl-cats') window.apmDownload('/api/reports/categories.xlsx?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-zip') window.apmDownload('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'dl-diag') window.apmDownload('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
     else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), motaFileNeoway: $('m-neo').value.trim(), motaFileQuicktel: $('m-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
     else if (a === 'cat-recalc') { t.disabled = true; const r = await api('/api/categories/recalculate', {}); toast('Categories recalculated for ' + r.devices + ' devices.'); await poll(true); renderDevices(); }
@@ -729,3 +743,85 @@ let qTimer;
 document.addEventListener('input', e => { if (e.target.id === 'dev-q') { clearTimeout(qTimer); qTimer = setTimeout(() => { devQ = e.target.value.trim(); devPage = 1; loadDevices(); }, 250); } });
 
 poll(true).then(() => setView(window.ME && window.ME.role === 'Support' ? 'mywork' : 'monitor'));
+
+// ---------- Downloads with feedback (2.21): a visible "preparing" box with a timer, a "downloaded" note, and a clear reason when it fails ----------
+(function () {
+  let box, timer, hideTimer;
+  const show = (cls, title, sub, withClose) => {
+    if (!box) { box = document.createElement('div'); box.className = 'dlbox'; box.setAttribute('role', 'status'); document.body.append(box); }
+    clearTimeout(hideTimer); box.hidden = false; box.className = 'dlbox ' + cls;
+    box.innerHTML = (cls === 'run' ? '<span class="spin"></span>' : cls === 'ok' ? '<b class="dlmark">✔</b>' : '<b class="dlmark">!</b>') + '<div><b></b><div class="sub"></div></div>' + (withClose ? '<button class="button secondary" type="button">Close</button>' : '');
+    box.querySelector('div b').textContent = title; box.querySelector('.sub').textContent = sub || '';
+    if (withClose) box.querySelector('button').addEventListener('click', () => { box.hidden = true; });
+  };
+  window.apmDownload = async function (url) {
+    if (timer) return; // one at a time
+    const t0 = Date.now(), name = (url.split('?')[0].split('/').pop() || 'download');
+    const tick = () => show('run', 'Preparing ' + name + '…', Math.round((Date.now() - t0) / 1000) + ' s. Large reports can take a minute. Please keep this page open.');
+    tick(); timer = setInterval(tick, 1000);
+    try {
+      const r = await fetch(url, { credentials: 'same-origin' });
+      if (!r.ok) {
+        let why = ''; try { const j = await r.clone().json(); why = j.error || j.title || ''; } catch { /* not JSON */ }
+        throw Error(why || (r.status === 404 ? 'The server does not have this download (HTTP 404). On the remote link this means the relay server needs the newest version.' : r.status === 403 ? 'Your role may not download this.' : r.status === 401 ? 'You are signed out. Sign in again.' : 'The server answered HTTP ' + r.status + '.'));
+      }
+      const blob = await r.blob(), cd = r.headers.get('Content-Disposition') || '', m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = m ? decodeURIComponent(m[1]) : name; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      show('ok', 'Downloaded ' + a.download, 'Took ' + Math.round((Date.now() - t0) / 1000) + ' s. It is in your Downloads folder.');
+      hideTimer = setTimeout(() => { box.hidden = true; }, 6000);
+    } catch (x) {
+      show('err', 'The download did not finish', x.message || 'Unknown error.', true);
+    } finally { clearInterval(timer); timer = null; }
+  };
+  // Any link to a generated report goes through the box above.
+  document.addEventListener('click', e => {
+    const a = e.target.closest && e.target.closest('a[href]'); if (!a) return;
+    const h = a.getAttribute('href') || '';
+    if (/^\/api\/.+\.(xlsx|zip)(\?|$)/.test(h)) { e.preventDefault(); window.apmDownload(h); }
+  });
+})();
+
+// ---------- Overall search (2.22): IMEI (full or last 6+ digits) or vehicle number, from any page ----------
+(function () {
+  const form = document.getElementById('lookup-form'), input = document.getElementById('lookup-q'); if (!form || !input) return;
+  let pop;
+  const stamp = v => v ? new Date(v + '+05:30').toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : 'no data time';
+  const tone = s => s === 'Active' ? 'ok' : s === 'Inactive' ? 'bad' : 'idle';
+  const BOX = { 'both-live': 'Live on both', 'apm-only': 'Live on APM only', 'tn-only': 'Live on TN only', neither: 'Not live on either', unclear: 'Not checked yet' };
+  const close = () => { if (pop) { pop.remove(); pop = null; } };
+  const show = html => { close(); pop = document.createElement('div'); pop.className = 'lookup-pop'; pop.innerHTML = '<div class="lookup-card" role="dialog" aria-modal="true" aria-label="Device details">' + html + '</div>'; document.body.append(pop); pop.addEventListener('click', e => { if (e.target === pop || e.target.closest('[data-lk=close]')) close(); }); };
+  const row = (k, v) => '<tr><td>' + esc(k) + '</td><td>' + v + '</td></tr>';
+  function detail(d) {
+    const me = window.ME || {}, mine = d.holder && d.holder === me.displayName, lead = me.role !== 'Support', h = d.health;
+    const srv = (n, x) => '<div class="lk-srv ' + tone(x.status) + '"><small>' + n + '</small><b>' + esc(x.status) + '</b><span>Last data ' + esc(stamp(x.lastData)) + '</span></div>';
+    show('<div class="lk-head"><div><b>' + esc(d.imei) + '</b><div class="sub">' + esc(d.vehicle || 'no vehicle number') + (d.dealer ? ' · Dealer: ' + esc(d.dealer) : '') + '</div></div><button class="button secondary" data-lk="close" type="button" aria-label="Close">Close</button></div>' +
+      '<div class="lk-srvs">' + srv('TN', d.tn) + srv('APM', d.apm) + '</div><table class="lk-table">' +
+      row('Box today', esc(BOX[d.box] || d.box)) + row('Category', d.category ? esc(d.category) + ' <span class="sub">since ' + esc(stamp(d.categorySince)) + '</span>' : 'None') +
+      (h ? row('Power / battery', (h.power ?? '–') + ' V · ' + (h.battery ?? '–') + ' V') + row('Signal / GPS', 'CSQ ' + (h.csq ?? '–') + ' · ' + (h.gps === true ? 'GPS fixed' : h.gps === false ? 'No GPS fix' : 'GPS unknown')) + row('Firmware', esc(h.firmware || '–')) + row('Latest packet', esc(stamp(h.at))) : '') +
+      row('Follow-up', d.holder ? 'Held by ' + esc(d.holder) + (d.lastNote ? ' <span class="sub">· last note ' + esc(stamp(d.lastNote)) + '</span>' : '') : 'Not held by anyone') + '</table>' +
+      (!h && !lead ? '<p class="sub">Power, signal, GPS and firmware show for the person holding the device.</p>' : '') +
+      '<div class="lk-actions">' + (lead || mine ? '<button class="button" type="button" data-fu="show" data-imei="' + esc(d.imei) + '" data-lk="close">Open follow-up (checks it now)</button>' : '') +
+      (lead && (me.role === 'Admin' || (me.grants || []).includes('devices') || me.role === 'Lead') ? '<button class="button secondary" type="button" data-lk-dev="' + esc(d.imei) + '">Full device page</button>' : '') + '</div>');
+    pop.querySelector('[data-lk-dev]')?.addEventListener('click', e => { const i = e.target.dataset.lkDev; close(); openDetail(i); });
+  }
+  function pick(r) {
+    show('<div class="lk-head"><b>' + r.count + ' devices match</b><button class="button secondary" data-lk="close" type="button">Close</button></div>' + (r.count > r.matches.length ? '<p class="sub">Showing the first ' + r.matches.length + '. Type more digits or letters to narrow it.</p>' : '') +
+      '<ul class="plain lk-list">' + r.matches.map(m => '<li><button class="linkbtn" data-lk-pick="' + esc(m.imei) + '" type="button">' + esc(m.imei) + '</button> <span class="sub">' + esc(m.vehicle) + (m.dealer ? ' · ' + esc(m.dealer) : '') + '</span></li>').join('') + '</ul>');
+    pop.querySelectorAll('[data-lk-pick]').forEach(b => b.addEventListener('click', () => go(b.dataset.lkPick)));
+  }
+  async function go(q) {
+    q = (q || '').replace(/[^A-Za-z0-9]/g, ''); if (q.length < 3) { show('<div class="lk-head"><b>Type at least 6 digits of an IMEI or 3 characters of a vehicle number.</b><button class="button secondary" data-lk="close" type="button">Close</button></div>'); return; }
+    try {
+      const r = await api('/api/followup/lookup/' + encodeURIComponent(q));
+      if (r.count === 0) show('<div class="lk-head"><b>No device with that IMEI or vehicle number in this app\'s list.</b><button class="button secondary" data-lk="close" type="button">Close</button></div>');
+      else if (r.device) detail(r.device); else pick(r);
+    } catch (x) { show('<div class="lk-head"><b>' + esc(x.message) + '</b><button class="button secondary" data-lk="close" type="button">Close</button></div>'); }
+  }
+  form.addEventListener('submit', e => { e.preventDefault(); go(input.value); });
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); input.focus(); input.select(); }
+    else if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable) { e.preventDefault(); input.focus(); }
+    else if (e.key === 'Escape') close();
+  });
+})();

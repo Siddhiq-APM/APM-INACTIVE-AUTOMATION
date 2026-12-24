@@ -249,7 +249,7 @@ public static class Reports
 
     /// <summary>One row per device: cause, TN/APM status with separate date and time, starting category and why, then one cell
     /// per full TN pass (Start / Retained / Updated, with why on Start and Updated), final category, status and APM packet.</summary>
-    static List<string[]> TimelineRows(AppState state, ILookup<string, CategoryChange> changesBy, IReadOnlyList<CategoryLoop> loops)
+    internal static List<string[]> TimelineRows(AppState state, ILookup<string, CategoryChange> changesBy, IReadOnlyList<CategoryLoop> loops, Func<string, bool>? only = null)
     {
         static string Part(DateTimeOffset? t, string f) => t is { } v ? v.ToOffset(Ist).ToString(f, CultureInfo.InvariantCulture) : "";
         static string Name(string? code) => code is null ? "None" : $"{code} {Categories.Title(code)}";
@@ -258,7 +258,7 @@ public static class Reports
         header.AddRange(loops.Select((l, i) => $"Loop {i + 1}\n{Part(l.At, "dd-MM-yyyy HH:mm")}"));
         header.AddRange(["Final category", "Final status", "Last APM packet"]);
         var rows = new List<(string? Main, string[] Row)>();
-        foreach (var d in state.Devices)
+        foreach (var d in state.Devices.Where(d => only is null || only(d.Imei)))
         {
             var st = state.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
             var info = state.Latest(d.Imei);

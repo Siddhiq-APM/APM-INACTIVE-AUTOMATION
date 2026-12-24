@@ -206,6 +206,9 @@ def scenario(data_dir, restart):
     # Unknown -> first reading is a baseline, not a transition: APM must be baselined Active before it flips.
     wait_for("3 devices APM Active", lambda: call("/api/status")[1]["counts"]["apmActive"] == 3)
 
+    code, found = call("/api/followup/lookup/" + A[-7:])
+    check("overall search by the last digits finds one device with details", code == 200 and found["count"] == 1 and found["device"]["imei"] == A and found["device"]["tn"]["status"] == "Active")
+    check("overall search says nothing for an unknown IMEI", call("/api/followup/lookup/999999999999999")[1]["count"] == 0)
     check("several IMEIs in one APM request", max(APM_BATCHES) == 3, APM_BATCHES[:10])
     # Devices whose logs hold no readable position packet are named in the issue log, with what APM returned and never the packets.
     wait_for("issue log says what APM returned", lambda: any("no readable position packet" in i["message"] and "HBT x1" in (i.get("detail") or "")
@@ -462,7 +465,7 @@ def main():
         check("support cannot download reports (403)", call("/api/reports/summary.xlsx")[0] == 403)
         check("support cannot change settings (403)", call("/api/settings", {}, "POST")[0] == 403)
         check("support cannot list users (403)", call("/api/users")[0] == 403)
-        check("users are not managed through the relay (403 with the relay header)", call("/api/users", headers={"X-ApmIa-Remote": "1"})[0] == 403)
+        check("support still cannot list users through the relay (403: role, not the relay)", call("/api/users", headers={"X-ApmIa-Remote": "1"})[0] == 403)
         code, claim = call("/api/followup/claim", {"category": "A2", "count": 1}, "POST")
         check("support can claim (nothing categorised yet gives an empty batch)", code == 200 and claim["count"] == 0, (code, claim))
         check("support cannot assign (403)", call("/api/followup/assign", {"assigneeId": 1, "category": "A2", "count": 1}, "POST")[0] == 403)
