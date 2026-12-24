@@ -26,7 +26,8 @@ public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffH
     int ApmIntervalSeconds = 300, int TnMinRecheckSeconds = 300, int ConfirmDelaySeconds = 120,
     int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true, int WorkerCount = 10,
     int CatOfflineDays = 10, double CatBatteryHours = 6, int CatFlapCount = 3, int CatCsqBelow = 12, int CatSatsBelow = 7, double CatMainVoltsBelow = 10,
-    bool UseTnList = false, string FirmwareNeoway = "1.6.3", string FirmwareQuicktel = "1.6.2", string FotaFileNeoway = "", string FotaFileQuicktel = "", string FotaHost = "", int FotaPort = 21, string MotaFileNeoway = "", string MotaFileQuicktel = "");
+    bool UseTnList = false, string FirmwareNeoway = "1.6.3", string FirmwareQuicktel = "1.6.2", string FotaFileNeoway = "", string FotaFileQuicktel = "", string FotaHost = "", int FotaPort = 21, string MotaFileNeoway = "", string MotaFileQuicktel = "",
+    string SimMakeUrl = "http://78.46.190.117:50001/api/sim/simmake/", string FotaFilesBySimMake = "IDEMIA3P=FV_TN1_1.6.4_ID3.bin\nGND=FV_TN1_1.6.4_GND.bin");
 /// <summary>Chrome TN workers: ports 9323.. one per slot. Arrays are sized for Max; only the first Count are used.</summary>
 public static class Workers
 {

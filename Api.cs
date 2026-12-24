@@ -97,6 +97,8 @@ public static partial class Api
         if (FotaFileError(s.MotaFileQuicktel) is { } e4) return "Quicktel GPS firmware file: " + e4;
         if (s.FotaHost.Length > 200 || s.FotaHost.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ',')) return "FOTA server address cannot contain spaces or commas.";
         if (s.FotaPort is < 1 or > 65535) return "FOTA port must be 1-65535.";
+        if (SimFiles.TableError(s.FotaFilesBySimMake) is { } e5) return e5;
+        if (s.SimMakeUrl.Length > 200 || !Uri.TryCreate(s.SimMakeUrl, UriKind.Absolute, out var su) || su.Scheme is not ("http" or "https") || s.SimMakeUrl.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))) return "SIM make address must be a web address starting with http:// or https://.";
         return null;
     }
 

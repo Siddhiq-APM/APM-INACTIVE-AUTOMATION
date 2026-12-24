@@ -687,18 +687,28 @@
     const text = f.custom.value.trim(); if (!text) throw Error('Type the command first.');
     return (await api('/api/followup/commands/custom', { text })).id;
   }
-  document.addEventListener('change', e => { const s = e.target; if (s.name !== 'cmd' || !s.form) return; const b = s.form.querySelector('[data-custom-box]'); if (b) b.hidden = s.value !== 'custom'; });
+  // The Neoway GSM firmware file depends on the SIM make: show which make and file this device would get before anything is sent.
+  async function showPlan(f) {
+    const out = $('cmd-one-plan'); f.dataset.plan = ''; if (!out) return; out.textContent = '';
+    if (f.cmd.value === 'custom') return;
+    try {
+      const r = await api('/api/followup/command/plan/' + f.dataset.imei + '/' + f.cmd.value);
+      if (!r.applies) return;
+      out.textContent = f.dataset.plan = r.error ? 'Firmware file: ' + r.error : 'SIM make ' + r.make + ' → firmware file ' + r.file;
+    } catch (x) { /* the send itself repeats every check */ }
+  }
+  document.addEventListener('change', e => { const s = e.target; if (s.name !== 'cmd' || !s.form) return; const b = s.form.querySelector('[data-custom-box]'); if (b) b.hidden = s.value !== 'custom'; if (s.form.id === 'cmd-one') showPlan(s.form); });
   async function commandBlock(imei) {
     let list; try { list = await api('/api/followup/commands'); } catch (x) { return ''; }
     return '<div class="card"><div class="card-head"><h2>Send command</h2></div><div class="card-body">' + (list.length
-      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.filter(c => c.label !== 'Custom (admin)').map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label> ' + CUSTOM_BOX + '<button class="button" type="submit">Send</button> <span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-out" class="sub"></p>'
+      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.filter(c => c.label !== 'Custom (admin)').map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label> ' + CUSTOM_BOX + '<button class="button" type="submit">Send</button> <span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-plan" class="sub"></p><p id="cmd-one-out" class="sub"></p>'
       : '<p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p>') + '</div></div>';
   }
   document.addEventListener('submit', async e => {
     if (e.target.id !== 'cmd-one') return;
     e.preventDefault(); const f = e.target, out = $('cmd-one-out'), label = f.cmd.value === 'custom' ? f.custom.value.trim() : f.cmd.options[f.cmd.selectedIndex].text;
     if (f.cmd.value === 'custom' && !label) { out.textContent = 'Type the command first.'; return; }
-    if (!confirm('Send "' + label + '" to ' + f.dataset.imei + '?\n\nThe device must be online on APM Connect.')) return;
+    if (!confirm('Send "' + label + '" to ' + f.dataset.imei + '?\n\n' + (f.dataset.plan ? f.dataset.plan + '\n\n' : '') + 'The device must be online on APM Connect.')) return;
     f.querySelector('button').disabled = true; out.textContent = 'Sending…';
     try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: await commandId(f) }); out.textContent = (r.sent ? 'Sent. ' : 'APM did not accept it. ') + (r.message || ''); }
     catch (x) { out.textContent = x.message; } finally { f.querySelector('button').disabled = false; }

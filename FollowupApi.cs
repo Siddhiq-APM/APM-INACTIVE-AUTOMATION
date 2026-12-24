@@ -223,6 +223,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/commands/{id:int}/active", (HttpContext c, int id, ActiveBody b) => AuthApi.Run(c, () => { commands.SetActive(Me(c), id, b.On); return Ok(new { id, active = b.On }); }));
         var cmdSvc = app.Services.GetRequiredService<CommandService>();
         app.MapPost("/api/followup/command/send", async (HttpContext c, SendBody b, CancellationToken ct) => await AuthApi.RunAsync(c, async () => { var r = await cmdSvc.SendOneAsync(Me(c), b.Imei ?? "", b.CommandId, now(), ct); return Ok(new { sent = r.Sent, message = r.Message }); }));
+        app.MapGet("/api/followup/command/plan/{imei}/{id:int}", async (HttpContext c, string imei, int id, CancellationToken ct) => await AuthApi.RunAsync(c, async () => Ok(await cmdSvc.PlanAsync(Me(c), imei, id, ct))));
         static IReadOnlyList<string> Imeis(ListBody b) { var l = b.Imeis is { Length: > 0 } ? [.. b.Imeis.Where(x => Imports.IsImei(x)).Distinct()] : ImeiList.Parse(b.Text).Valid; return l; }
         app.MapPost("/api/followup/command/preview", (HttpContext c, ListBody b) => AuthApi.Run(c, () =>
         {

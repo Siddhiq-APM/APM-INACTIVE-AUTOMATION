@@ -10,12 +10,16 @@ public static class CommandText
 {
     public const int MaxLength = 160;
     public const string FileMark = "{file}";
+    /// <summary>The only spaces allowed: the fixed words of the two firmware commands, which the device wants written "SET FOTA ..." and "SET MOTA ...". Everything after them has none.</summary>
+    public static readonly string[] SpacedStarts = ["SET FOTA ", "SET MOTA "];
 
     public static string? Check(string? text, bool takesFile = false)
     {
         if (string.IsNullOrEmpty(text)) return "Enter the command.";
         if (text.Length > MaxLength) return $"Command can be at most {MaxLength} characters.";
-        foreach (var ch in text)
+        var body = text;
+        foreach (var p in SpacedStarts) if (text.StartsWith(p, StringComparison.Ordinal)) { body = text[p.Length..]; break; }
+        foreach (var ch in body)
         {
             if (char.IsWhiteSpace(ch) || ch is '\u200B' or '\u200C' or '\u200D' or '\uFEFF' or '\u2060') return "Command cannot contain spaces.";
             if (char.IsControl(ch)) return "Command cannot contain control characters.";

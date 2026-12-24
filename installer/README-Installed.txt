@@ -292,3 +292,7 @@ Follow-up page: the header now shows the category the device has today next to t
 
 NEW IN VERSION 2.23.2
 - Smart summary now says "about every 1 minute" instead of "1 minutes".
+
+NEW IN VERSION 2.24.0
+- Firmware commands are now sent as "SET FOTA ..." and "SET MOTA ..." (with the space the device wants). Stored commands are updated; they stay on or off as they were.
+- Neoway GSM firmware (SET FOTA): the file now depends on the SIM make. The app reads the SIM number (ICCID) from the device details, asks the SIM make service (address in Settings > Commands) and uses the file listed for that make (IDEMIA3P and GND to start; an Administrator edits the list). An unknown make, no SIM number or a failed lookup refuses the send and says why. Only the SIM make is written to the log; the SIM number is never logged. Quicktel and GPS (SET MOTA) files still come from the device type. A device page shows "SIM make ... -> firmware file ..." before you send.

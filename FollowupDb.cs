@@ -126,6 +126,11 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         -- Pages an admin lets a Support person open (comma list: devices, reports, dealers, overview).
         ALTER TABLE users ADD COLUMN access TEXT NOT NULL DEFAULT '';
         """,
+        """
+        -- The device wants the firmware commands written with a space: SET FOTA ... and SET MOTA ... (still switched off or on as they were).
+        UPDATE allowed_commands SET text = 'SET FOTA {fota},{file}' WHERE text = 'SETFOTA{fota},{file}';
+        UPDATE allowed_commands SET text = 'SET MOTA {fota},{file}' WHERE text = 'SETMOTA{fota},{file}';
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

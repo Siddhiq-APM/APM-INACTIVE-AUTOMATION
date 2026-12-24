@@ -11,9 +11,12 @@ static class CommandTests
             T.True(CommandText.Check(bad) is not null, "refused: " + bad.Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t").Replace("\u00A0", "NBSP").Replace("\u200B", "ZWSP"));
         T.Equal("Command cannot contain spaces.", CommandText.Check("A B"), "the message the Settings page shows");
         T.True(CommandText.Check(new string('A', 160)) is null, "160 characters is the limit");
-        T.True(CommandText.Check("SETFOTAx,{file}", true) is null, "one {file} mark");
-        T.True(CommandText.Check("SETFOTAx", true) is not null, "a firmware command needs the mark");
-        T.True(CommandText.Check("SETFOTA{file}{file}", true) is not null, "and not two");
+        T.True(CommandText.Check("SET FOTA x,{file}", true) is null, "one {file} mark");
+        T.True(CommandText.Check("SET FOTA x", true) is not null, "a firmware command needs the mark");
+        T.True(CommandText.Check("SET FOTA {file}{file}", true) is not null, "and not two");
+        T.True(CommandText.Check("SET MOTA 1.2.3.4,21,u,p,f.bin") is null, "SET MOTA has its one space");
+        foreach (var bad in new[] { "SET FOTA a b", "SET  FOTA x", "SET DEFAULT", "SET FOTAx", "SETFOTA x", "SET FOTA \tx", "SET FOTA x\u00A0y", "GET FOTA x" })
+            T.True(CommandText.Check(bad) is not null, "spaces only in the fixed words: " + bad.Replace("\t", "TAB").Replace("\u00A0", "NBSP"));
         T.True(CommandText.Check("GETX{file}", false) is not null, "a mark outside a firmware command");
 
         PasswordHasher.Iterations = 1_000;
@@ -24,13 +27,13 @@ static class CommandTests
         Session S(string n, Role r) => new(users.Create(n, n, r, "Alpha-Bravo-1234").Id, n, n, r, false);
         var sup = S("sue", Role.Support); var lead = S("lena", Role.Lead); var admin = S("adam", Role.Admin);
 
-        T.True(store.List(Role.Admin).All(c => !c.Text.Any(char.IsWhiteSpace)), "no seeded command contains a space");
+        T.True(store.List(Role.Admin).All(c => !c.Text.Replace("SET FOTA ", "").Replace("SET MOTA ", "").Any(char.IsWhiteSpace)), "no seeded command contains a space except the fixed words SET FOTA / SET MOTA");
         T.True(store.List(Role.Admin).Where(c => c.Active).All(c => c.Text.StartsWith("GET", StringComparison.Ordinal)), "only the read commands (GET...) are switched on");
         T.True(store.List(Role.Admin).All(c => !c.Text.StartsWith("SET", StringComparison.Ordinal) || !c.Active), "no SET... command (firmware, reset) is switched on");
         T.True(store.List(Role.Admin).Count(c => c.Active) == 6, "the six read commands are on");
         T.False(store.List(Role.Admin).Any(c => new[] { "MRESET", "SETMRESET", "VRESET", "SETDEFAULT", "SETDFTP" }.Any(x => c.Text.Contains(x))), "no dangerous command is seeded");
-        T.True(store.List(Role.Admin).Any(c => c.Text == "SETMOTA{fota},{file}" && c.TakesFile && !c.Active), "GPS firmware (SETMOTA) is seeded, off");
-        T.True(store.List(Role.Admin).Any(c => c.Text == "SETFOTA{fota},{file}" && c.TakesFile && !c.Active), "GSM firmware (SETFOTA) stays off");
+        T.True(store.List(Role.Admin).Any(c => c.Text == "SET MOTA {fota},{file}" && c.TakesFile && !c.Active), "GPS firmware (SET MOTA) is seeded, off");
+        T.True(store.List(Role.Admin).Any(c => c.Text == "SET FOTA {fota},{file}" && c.TakesFile && !c.Active), "GSM firmware (SET FOTA) stays off");
         // admin-only custom command
         var denyCustom = false; try { store.SaveCustom(lead, "GETVSTATUS"); } catch (ForbiddenException) { denyCustom = true; }
         T.True(denyCustom, "a lead cannot send a custom command");

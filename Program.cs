@@ -43,6 +43,8 @@ builder.Services.AddHttpClient<ApmClient>()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
 builder.Services.AddHttpClient<ApmCommandApi>().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
 builder.Services.AddSingleton<IApmCommandApi>(sp => sp.GetRequiredService<ApmCommandApi>());
+builder.Services.AddHttpClient<SimMakeApi>().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
+builder.Services.AddSingleton<ISimMakeApi>(sp => sp.GetRequiredService<SimMakeApi>());
 builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<ApmClient>())
     .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
     .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
