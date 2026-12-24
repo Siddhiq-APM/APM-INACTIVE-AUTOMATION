@@ -131,6 +131,13 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         UPDATE allowed_commands SET text = 'SET FOTA {fota},{file}' WHERE text = 'SETFOTA{fota},{file}';
         UPDATE allowed_commands SET text = 'SET MOTA {fota},{file}' WHERE text = 'SETMOTA{fota},{file}';
         """,
+        """
+        -- Commands sent by SMS from the company Android phone: paired phones (token kept as a hash), one-time pairing codes, and the queue of jobs.
+        CREATE TABLE phones(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, paired_by INTEGER NOT NULL, paired_at TEXT NOT NULL, last_seen TEXT, removed INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE phone_codes(code_hash TEXT PRIMARY KEY, created_by INTEGER NOT NULL, expires_at TEXT NOT NULL);
+        CREATE TABLE sms_queue(id INTEGER PRIMARY KEY AUTOINCREMENT, imei TEXT NOT NULL, user_id INTEGER NOT NULL, command_id INTEGER NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, state TEXT NOT NULL, phone_id INTEGER, delivered_at TEXT, reply TEXT);
+        CREATE INDEX ix_sms_state ON sms_queue(state, id);
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

@@ -19,6 +19,8 @@ public static class FollowupApi
     public sealed record VoiceFinish(int Count);
     public sealed record CustomBody(string? Text);
     public sealed record SendBody(string? Imei, int CommandId);
+    public sealed record PairBody(string? Code, string? Name);
+    public sealed record PhoneResultBody(bool Ok, string? Reply);
     public sealed record ListBody(int CommandId, string[]? Imeis, string? Text, int ConfirmCount);
     public sealed record LeaveBody(string? Reason, DateTimeOffset RemindAt);
     public sealed record EscalateBody(string? Imei, long ToUserId, string? Cause, string? Message);
@@ -224,6 +226,17 @@ public static class FollowupApi
         var cmdSvc = app.Services.GetRequiredService<CommandService>();
         app.MapPost("/api/followup/command/send", async (HttpContext c, SendBody b, CancellationToken ct) => await AuthApi.RunAsync(c, async () => { var r = await cmdSvc.SendOneAsync(Me(c), b.Imei ?? "", b.CommandId, now(), ct); return Ok(new { sent = r.Sent, message = r.Message }); }));
         app.MapGet("/api/followup/command/plan/{imei}/{id:int}", async (HttpContext c, string imei, int id, CancellationToken ct) => await AuthApi.RunAsync(c, async () => Ok(await cmdSvc.PlanAsync(Me(c), imei, id, ct))));
+        var smsq = app.Services.GetRequiredService<SmsQueue>();
+        app.MapPost("/api/followup/command/sms", (HttpContext c, SendBody b) => AuthApi.Run(c, () => Ok(new { id = smsq.Queue(Me(c), b.Imei ?? "", b.CommandId, now()) })));
+        app.MapGet("/api/followup/command/sms/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () => Ok(smsq.Recent(imei))));
+        app.MapPost("/api/followup/phone/code", (HttpContext c) => AuthApi.Run(c, () => Ok(new { code = smsq.NewCode(Me(c), now()), minutes = SmsQueue.CodeMinutes })));
+        app.MapGet("/api/followup/phone", (HttpContext c) => AuthApi.Run(c, () => Ok(smsq.Phones())));
+        app.MapPost("/api/followup/phone/{id:long}/remove", (HttpContext c, long id) => AuthApi.Run(c, () => { smsq.Remove(Me(c), id); return Ok(new { removed = true }); }));
+        // The phone has no session: it sends its own token as the apm_session cookie (the relay already carries that one cookie) and these three routes check it themselves.
+        Outcome Phone(HttpContext c, Func<long, Outcome> f) => smsq.PhoneFor(c.Request.Cookies[AuthGuard.Cookie], now()) is { } pid ? f(pid) : new(401, new { error = "This phone is not paired." });
+        app.MapPost("/api/followup/phone/pair", (HttpContext c, PairBody b) => AuthApi.Run(c, () => { var (_, token) = smsq.Pair(b.Code, b.Name, now()); return Ok(new { token }); }));
+        app.MapGet("/api/followup/phone/next", (HttpContext c) => AuthApi.Run(c, () => Phone(c, pid => Ok(new { job = smsq.Next(pid, now()) }))));
+        app.MapPost("/api/followup/phone/{id:long}/result", (HttpContext c, long id, PhoneResultBody b) => AuthApi.Run(c, () => Phone(c, pid => { smsq.Result(pid, id, b.Ok, b.Reply, now()); return Ok(new { saved = true }); })));
         static IReadOnlyList<string> Imeis(ListBody b) { var l = b.Imeis is { Length: > 0 } ? [.. b.Imeis.Where(x => Imports.IsImei(x)).Distinct()] : ImeiList.Parse(b.Text).Valid; return l; }
         app.MapPost("/api/followup/command/preview", (HttpContext c, ListBody b) => AuthApi.Run(c, () =>
         {

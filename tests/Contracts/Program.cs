@@ -45,6 +45,7 @@ FollowupMapTests.Run();
 SnapshotTests.Run();
 CommandTests.Run();
 CommandSendTests.Run();
+SmsQueueTests.Run();
 VoiceTests.Run();
 VoiceEngineTests.Run();
 IssueLogTests.Run();

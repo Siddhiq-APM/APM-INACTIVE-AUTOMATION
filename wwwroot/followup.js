@@ -680,6 +680,7 @@
   const SENDNOTE = 'The device must be online on APM Connect, or the command is not sent.';
   // Admin only: type any command (no spaces). It is saved as the one "Custom (admin)" command, so the usual checks, log and bulk send apply.
   const isAdmin = () => window.ME && window.ME.role === 'Admin';
+  const isLead = () => window.ME && (window.ME.role === 'Admin' || window.ME.role === 'Lead');
   const CUSTOM_OPT = isAdmin() ? '<option value="custom">Custom command…</option>' : '';
   const CUSTOM_BOX = isAdmin() ? '<label class="wide" hidden data-custom-box>Command text <input name="custom" maxlength="160" placeholder="no spaces, e.g. GETVSTATUS" autocomplete="off"></label> ' : '';
   async function commandId(f) {
@@ -701,7 +702,7 @@
   async function commandBlock(imei) {
     let list; try { list = await api('/api/followup/commands'); } catch (x) { return ''; }
     return '<div class="card"><div class="card-head"><h2>Send command</h2></div><div class="card-body">' + (list.length
-      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.filter(c => c.label !== 'Custom (admin)').map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label> ' + CUSTOM_BOX + '<button class="button" type="submit">Send</button> <span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-plan" class="sub"></p><p id="cmd-one-out" class="sub"></p>'
+      ? '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.filter(c => c.label !== 'Custom (admin)').map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label> ' + CUSTOM_BOX + '<button class="button" type="submit">Send</button> ' + (isLead() ? '<button class="button secondary" type="button" data-sms>Send by SMS (phone)</button> ' : '') + '<span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-plan" class="sub"></p><p id="cmd-one-out" class="sub"></p>'
       : '<p class="sub">No commands are switched on for you yet. A team lead switches them on in Settings.</p>') + '</div></div>';
   }
   document.addEventListener('submit', async e => {
@@ -712,6 +713,24 @@
     f.querySelector('button').disabled = true; out.textContent = 'Sending…';
     try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: await commandId(f) }); out.textContent = (r.sent ? 'Sent. ' : 'APM did not accept it. ') + (r.message || ''); }
     catch (x) { out.textContent = x.message; } finally { f.querySelector('button').disabled = false; }
+  });
+
+  // Send by SMS: the phone app picks the job up within a minute, sends it from its SIM and brings the answer back. This shows the state until it is final.
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-sms]'); if (!b) return;
+    const f = b.form, out = $('cmd-one-out'), label = f.cmd.value === 'custom' ? f.custom.value.trim() : f.cmd.options[f.cmd.selectedIndex].text;
+    if (f.cmd.value === 'custom' && !label) { out.textContent = 'Type the command first.'; return; }
+    if (!confirm('Send "' + label + '" to ' + f.dataset.imei + ' by SMS from the company phone?\n\nThe phone must be on and online. If it has not sent it within 10 minutes it is dropped.')) return;
+    b.disabled = true; out.textContent = 'Queued…';
+    try {
+      const { id } = await api('/api/followup/command/sms', { imei: f.dataset.imei, commandId: await commandId(f) });
+      for (let i = 0; i < 40 && f.isConnected; i++) {
+        await new Promise(r => setTimeout(r, 5000));
+        const row = (await api('/api/followup/command/sms/' + f.dataset.imei)).find(x => x.id === id); if (!row) break;
+        if (row.state === 'sent' || row.state === 'failed') { out.textContent = (row.state === 'sent' ? 'Sent by SMS. ' : 'SMS failed. ') + (row.reply || ''); return; }
+        out.textContent = row.state === 'queued' ? 'Waiting for the phone…' : row.state === 'handed' ? 'The phone is sending it…' : 'Not sent: ' + row.state + '.'; if (row.state === 'expired') return;
+      }
+    } catch (x) { out.textContent = x.message; } finally { b.disabled = false; }
   });
 
   let cmdBatch = null, cmdTimer = 0;

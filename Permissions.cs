@@ -29,6 +29,9 @@ public static class Permissions
         ("POST", "/api/followup/{imei}/check", Access.Support), ("GET", "/api/followup/check/{checkId}", Access.Support),
         ("POST", "/api/followup/{id}/entry", Access.Support), ("POST", "/api/followup/{imei}/confirm-category", Access.Lead), ("POST", "/api/followup/{id}/close", Access.Support),
         ("POST", "/api/followup/assign", Access.Lead), ("POST", "/api/followup/assign-device", Access.Lead),
+        // commands by SMS through the company phone: a lead queues, an admin pairs; the phone's own three routes check its token
+        ("POST", "/api/followup/command/sms", Access.Lead), ("GET", "/api/followup/command/sms/{imei}", Access.Lead), ("POST", "/api/followup/phone/code", Access.Admin), ("GET", "/api/followup/phone", Access.Admin),
+        ("POST", "/api/followup/phone/{id}/remove", Access.Admin), ("POST", "/api/followup/phone/pair", Access.Public), ("GET", "/api/followup/phone/next", Access.Public), ("POST", "/api/followup/phone/{id}/result", Access.Public),
         // team lead and admin: report downloads
         ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/status-now.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
         // admin only

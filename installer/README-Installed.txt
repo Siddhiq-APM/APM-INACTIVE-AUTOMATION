@@ -296,3 +296,8 @@ NEW IN VERSION 2.23.2
 NEW IN VERSION 2.24.0
 - Firmware commands are now sent as "SET FOTA ..." and "SET MOTA ..." (with the space the device wants). Stored commands are updated; they stay on or off as they were.
 - Neoway GSM firmware (SET FOTA): the file now depends on the SIM make. The app reads the SIM number (ICCID) from the device details, asks the SIM make service (address in Settings > Commands) and uses the file listed for that make (IDEMIA3P and GND to start; an Administrator edits the list). An unknown make, no SIM number or a failed lookup refuses the send and says why. Only the SIM make is written to the log; the SIM number is never logged. Quicktel and GPS (SET MOTA) files still come from the device type. A device page shows "SIM make ... -> firmware file ..." before you send.
+
+NEW IN VERSION 2.25.0
+- Commands by SMS from a company Android phone. A team lead or admin can press "Send by SMS (phone)" next to Send on a device's follow-up card. A small private Android app on one company phone (the phone folder in the source; installed by hand) fetches the job, sends it from its SIM and brings the device's SMS answer back to the follow-up note. An admin pairs the phone in Settings > Commands > SMS phone with a one-time code.
+- The same rules as a normal send apply (switched on, device held, one command a minute, one word with no spaces, no reset-type commands). Firmware commands (SET FOTA / SET MOTA) are never sent by SMS. A job the phone does not pick up within 10 minutes is dropped and never sent late. The command text and the device's SIM number go only to the phone, never into a log or the audit.
+- The Android app has not been built or tried on a phone yet. Try it on one named device with a harmless command before relying on it.
