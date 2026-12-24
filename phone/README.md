@@ -12,5 +12,5 @@ A small private Android app. It sends the SMS commands a team lead queues on the
 
 ## Rules the phone keeps
 - It asks the server for a job every 15 seconds and sends one at a time.
-- It re-checks every job: one word, no spaces, at most 160 characters, never a reset-type command, never firmware.
+- It re-checks every job: one word with no spaces (only the fixed start of a firmware command, SET FOTA or SET MOTA, has one), at most 160 characters, never a reset-type command. Firmware commands carry the FTP login, which travels by SMS in clear text, so use a FTP login that only the firmware server needs.
 - It waits up to 90 seconds for the device's SMS answer and reports it. The command text and numbers are never written to a file or log on the phone.

@@ -113,12 +113,13 @@ public sealed class CommandService
         return null;
     }
 
-    /// <summary>The refusals that apply to a command sent by SMS (no APM online check: an SMS can reach a device that is off the data network). Firmware commands carry the FTP login, so they only go through APM.</summary>
-    public string? SmsRefusal(Session s, string imei, int commandId, DateTimeOffset now)
-    {
-        var cmd = commands.Get(commandId);
-        return cmd is { TakesFile: true } ? "Firmware commands are sent through APM, not by SMS." : Refusal(s, imei, cmd, now);
-    }
+    /// <summary>The refusals that apply to a command sent by SMS (no APM online check: an SMS can reach a device that is off the data network, which is why SMS is used).</summary>
+    public string? SmsRefusal(Session s, string imei, int commandId, DateTimeOffset now) => Refusal(s, imei, commands.Get(commandId), now);
+
+    /// <summary>The final text for an SMS (firmware file and FTP login filled in, SIM make looked up), exactly as a send through APM would build it.</summary>
+    internal async Task<(string Text, string? Secret, string? Make)> BuildForSmsAsync(int commandId, string imei, CancellationToken ct) =>
+        await BuildAsync(commands.Get(commandId) ?? throw new ClaimRefused("That command is not available to you."), imei, ct);
+    internal static string ScrubReply(string message, string text, string? secret) => Scrub(message, text, secret);
 
     public const string Offline = "Device is not online on APM Connect. Try again when it is.";
 

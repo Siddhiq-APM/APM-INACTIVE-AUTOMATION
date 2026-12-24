@@ -5,10 +5,14 @@ object Rules {
     private val dangerous = listOf("MRESET", "VRESET", "SETDEFAULT", "SETDFTP", "SETMRESET")
     private val number = Regex("^\\+?\\d{8,15}$")
 
-    /** One word, no spaces or control characters, at most 160 characters, never a reset-type command. Firmware (SET FOTA / SET MOTA) is never sent by SMS. */
-    fun commandOk(text: String): Boolean =
-        text.isNotEmpty() && text.length <= 160 && text.none { it.isWhitespace() || it.isISOControl() } &&
-            dangerous.none { text.uppercase().contains(it) }
+    private val spaced = listOf("SET FOTA ", "SET MOTA ")
+
+    /** One word with no spaces or control characters (only the fixed "SET FOTA " / "SET MOTA " start has a space), at most 160 characters, never a reset-type command. */
+    fun commandOk(text: String): Boolean {
+        val body = spaced.firstOrNull { text.startsWith(it) }?.let { text.substring(it.length) } ?: text
+        return body.isNotEmpty() && text.length <= 160 && body.none { it.isWhitespace() || it.isISOControl() } &&
+            dangerous.none { text.uppercase().replace(" ", "").contains(it) }
+    }
 
     fun numberOk(n: String): Boolean = number.matches(n)
 
