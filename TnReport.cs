@@ -35,11 +35,12 @@ public static class TnReportMath
         if (d is null) return new(false, null, null, null, 0, 0, 0, 0, false, message, reading);
         var listed = d.Rows.Select(r => r.Imei).ToHashSet();
         var back = d.Rows.Count(r => s.Status.GetValueOrDefault(r.Imei)?.Tn is { } tn && tn.LastCheckedAt > d.RefreshedAt && tn.LastReading == Status.Active);
-        var boxes = CrossCounts.Of(d.Rows.Where(r => s.Devices.Any(x => x.Imei == r.Imei)).Select(r => s.Status.GetValueOrDefault(r.Imei) ?? DeviceState.New(r.Imei)));
+        var byImei = s.Devices.ToDictionary(x => x.Imei);
+        var boxes = CrossCounts.Of(d.Rows.Where(r => byImei.ContainsKey(r.Imei)).Select(r => s.StateOf(byImei[r.Imei])));
         // When the readings behind the five boxes were taken: the oldest and newest reading of the report's devices, per server.
         var mine = d.Rows.Select(r => s.Status.GetValueOrDefault(r.Imei)).Where(x => x is not null).ToList();
         var tnAt = mine.Select(x => x!.Tn.LastCheckedAt).Where(x => x is not null).ToList(); var apmAt = mine.Select(x => x!.Apm.LastCheckedAt).Where(x => x is not null).ToList();
-        var notIn = s.Devices.Count(x => !listed.Contains(x.Imei) && s.Status.GetValueOrDefault(x.Imei)?.Tn.Confirmed == Status.Inactive);
+        var notIn = s.Devices.Count(x => !listed.Contains(x.Imei) && s.StateOf(x).Tn.Confirmed == Status.Inactive);
         return new(true, d.RefreshedAt, d.CheckedAt, d.DurationHours, d.Rows.Count, back, d.Rows.Count - back, notIn, now - d.RefreshedAt > TimeSpan.FromHours(24), message, reading, boxes, tnAt.Min(), tnAt.Max(), apmAt.Min(), apmAt.Max());
     }
 }
@@ -71,10 +72,10 @@ public static class StatusNow
             return new(new { title = Title, generated, report = (object?)null, message = msg },
                 [("Summary", [[Title, ""], ["Generated (IST)", generated], ["Note", msg]])]);
         }
-        var states = s.Devices.ToDictionary(d => d.Imei, d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei));
+        var states = s.Devices.ToDictionary(d => d.Imei, s.StateOf);
         var view = TnReportMath.Cross(report, s, now, null, false);
         var inReport = report.Rows.Select(r => r.Imei).Where(i => states.ContainsKey(i)).ToList();
-        static string Main(IEnumerable<string>? codes) => codes?.Order(StringComparer.Ordinal).FirstOrDefault() ?? "None";
+        static string Main(IEnumerable<string>? codes) => (codes is null ? null : ApmIa.Categories.MainCategory(codes)) ?? "None";
         string StartOf(string imei) => loops is { Count: > 0 } ? Main(loops[0].Open.GetValueOrDefault(imei)?.Keys) : Main(s.Categories.GetValueOrDefault(imei)?.Keys);
         string FinalOf(string imei) => Main(s.Categories.GetValueOrDefault(imei)?.Keys);
         var boxNames = CrossCounts.Filters;

@@ -244,7 +244,7 @@ function renderMonitor() {
   // One server's row (15 Dec): inactive, active, unknown, went offline / came online today, counting that server only.
   const serverRow = (name, r, total, unknownNote) => {
     const id = name.toLowerCase(), srv = name === 'TN' ? 'Tn' : 'Apm';
-    const share = n => { const pc = total ? Math.round(n * 100 / total) : 0; return '<em>of ' + total + ' · ' + pc + '%</em><i class="kbar"><i style="width:' + pc + '%"></i></i>'; };
+    const share = n => { const pc = total ? Math.round(n * 100 / total) : 0; return '<em>of ' + total + ' · ' + pc + '%</em><i class="kbar"><i data-w="' + pc + '"></i></i>'; };
     const t = (label, n, sub, attrs, cls) => '<button class="kpi ' + cls + '" ' + attrs + '><strong>' + n + '</strong>' + sub + '<span>' + esc(label) + '</span></button>';
     return '<div class="srow"><div class="slab">' + name + '<small>server</small></div>' +
       t(name + ' inactive', r.inactive, share(r.inactive), 'data-action="tile" data-filter="' + id + '-inactive"', 'k-red') +
@@ -253,15 +253,20 @@ function renderMonitor() {
       t('Went offline on ' + name, r.offlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Inactive"', 'k-amber') +
       t('Came online on ' + name, r.onlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Active"', 'k-blue') + '</div>';
   };
+  // Why "All devices" is not TN's own total: TN's list, plus devices the app still watches that the list does not have.
+  const listLine = (l, total) => {
+    if (!l || !l.on || !l.at) return '';
+    const part = (n, label, f) => n ? ' + <button class="linkbtn" data-action="tile" data-filter="' + f + '">' + n + ' ' + label + '</button>' : '';
+    return '<p class="sub both-sum">' + total + ' = ' + l.inList + ' in TN\'s list (read ' + esc(date(l.at)) + ')' + part(l.offTn, 'no longer on TN', 'off-tn') + part(l.notInList, 'not in TN\'s list', 'not-in-list') + '. The TN row counts only devices TN still lists.</p>';
+  };
   // Both servers: each device in exactly one box, so the five add up to all devices.
   const bothRow = (x, total) => {
     if (!x) return '';
     const t = (label, n, sub, filter, cls) => '<button class="kpi ' + cls + '" data-action="tile" data-filter="' + filter + '"><strong>' + n + '</strong><em>' + esc(sub) + '</em><span>' + esc(label) + '</span></button>';
-    const net = x.apmOnly - x.tnOnly;
     return '<div class="srow srow-both"><div class="slab">Both<small>TN + APM</small></div>' +
-      t('Live on both', x.both, 'all good', 'both-live', 'k-green') + t('Live on APM only', x.apmOnly, 'includes category A1', 'apm-only', 'k-amber') + t('Live on TN only', x.tnOnly, 'includes category A3', 'tn-only', 'k-amber') +
+      t('Live on both', x.both, 'all good', 'both-live', 'k-green') + t('Live on APM only', x.apmOnly, 'same as category A1', 'apm-only', 'k-amber') + t('Live on TN only', x.tnOnly, 'same as category A3', 'tn-only', 'k-amber') +
       t('Not live on either', x.neither, 'really inactive', 'neither', 'k-red') + t('One side unknown', x.unclear, 'not checked yet', 'unclear', 'k-gray') + '</div>' +
-      '<p class="sub both-sum">Every device is in one box: ' + [x.both, x.apmOnly, x.tnOnly, x.neither, x.unclear].join(' + ') + ' = ' + total + '. The gap between APM active and TN active is ' + net + ' = ' + x.apmOnly + ' (APM only) minus ' + x.tnOnly + ' (TN only).</p>';
+      '<p class="sub both-sum">Every device is in one box: ' + [x.both, x.apmOnly, x.tnOnly, x.neither, x.unclear].join(' + ') + ' = ' + total + '.</p>';
   };
   // TN's own inactive report: how old it is, how many it names, how many are live again by the app's later readings.
   const tnReportRow = (r, remote) => {
@@ -292,14 +297,15 @@ function renderMonitor() {
       (s.tnPass.minutesLeft ? ' (~' + (s.tnPass.minutesLeft >= 60 ? Math.floor(s.tnPass.minutesLeft / 60) + ' h ' : '') + s.tnPass.minutesLeft % 60 + ' min left)' : '') +
       ' · full passes done: <b>' + s.tnPass.done + '</b>' : '') + ' · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</span></div>' + alerts +
     ccBanner +
-    '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only · % of all devices</span></div>' +
-    serverRow('TN', s.tn, c.devices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
+    '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only</span></div>' + listLine(s.tnList, c.devices) +
+    serverRow('TN', s.tn, c.tnDevices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
     serverRow('APM', s.apm, c.devices, 'no APM data yet') +
     tnReportRow(s.tnReport, s.remote) + bothRow(s.cross, c.devices) +
-    '<div class="catstrip"><span class="sub il">Categories now:</span>' + CATS.map(([code, title]) => '<button class="catbtn cat-' + code[0] + '" data-action="tile" data-filter="cat-' + code + '" title="' + esc(title) + '"><b>' + code + '</b> ' + esc(title) + ' <strong>' + ((c.categories || {})[code] ?? 0) + '</strong></button>').join('') + '</div>' +
-    '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now', attention ? attention.length : '…') + tab('events', 'Live events today', events.length + catChanges.length) + '</div>' +
+    '<div class="catstrip"><span class="sub il">Categories now (a device can be in more than one):</span>' + CATS.map(([code, title]) => '<button class="catbtn cat-' + code[0] + '" data-action="tile" data-filter="cat-' + code + '" title="' + esc(title) + '"><b>' + code + '</b> ' + esc(title) + ' <strong>' + ((c.categories || {})[code] ?? 0) + '</strong></button>').join('') + '</div>' +
+    '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now (inactive on TN or APM)', attention ? attention.length : '…') + tab('events', 'Live events today', events.length + catChanges.length + (events.length >= 500 || catChanges.length >= 500 ? '+' : '')) + '</div>' +
     '<div class="mbody">' + (monTab === 'attention' ? renderAttention() : renderEvents()) + '</div></section>';
   if ($('ev-filter')) $('ev-filter').value = evFilter;
+  $('content').querySelectorAll('[data-w]').forEach(i => { i.style.width = i.dataset.w + '%'; }); // the page's security policy blocks style="" in the markup
 }
 
 // ---------- Polling ----------
@@ -386,7 +392,7 @@ function renderDevices() {
   $('content').innerHTML = catStale() +
     '<div class="page-head"><div><div class="eyebrow">DEVICES</div><h1>Devices</h1><p class="sub">Most recently updated first. Click a row for details.</p></div>' + (status?.tnList?.on ? '' : '<button class="button" data-action="import">Upload IMEIs</button>') + '</div>' +
     '<div class="card"><div class="toolbar"><select id="dev-filter" aria-label="Filter devices"><option value="">All devices</option><option value="tn-inactive">TN inactive</option><option value="apm-inactive">APM inactive</option><option value="tn-unknown">TN unknown</option><option value="apm-unknown">APM unknown</option>' +
-    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="both-live">Live on both</option><option value="rep-both-live">TN report: live on both</option><option value="rep-apm-only">TN report: live on APM only</option><option value="rep-tn-only">TN report: live on TN only</option><option value="rep-neither">TN report: not live on either</option><option value="rep-unclear">TN report: not checked yet</option><option value="rep-quiet">Went quiet after TN refreshed</option><option value="apm-only">Live on APM only (A1)</option><option value="tn-only">Live on TN only (A3)</option><option value="neither">Not live on either</option><option value="unclear">One side unknown</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
+    '<option value="tn-active">TN active</option><option value="apm-active">APM active</option><option value="both-live">Live on both</option><option value="rep-both-live">TN report: live on both</option><option value="rep-apm-only">TN report: live on APM only</option><option value="rep-tn-only">TN report: live on TN only</option><option value="rep-neither">TN report: not live on either</option><option value="rep-unclear">TN report: not checked yet</option><option value="rep-quiet">Went quiet after TN refreshed</option><option value="apm-only">Live on APM only (A1)</option><option value="tn-only">Live on TN only (A3)</option><option value="neither">Not live on either</option><option value="unclear">One side unknown</option><option value="mismatch">TN and APM disagree</option><option value="unknown">Unknown status</option><option value="not-on-tn">Not on TN</option><option value="off-tn">No longer on TN</option><option value="not-in-list">Not in TN\'s list</option><option value="suspected">Being confirmed</option>' + CATS.map(([c, t]) => '<option value="cat-' + c + '">' + c + ' ' + esc(t) + '</option>').join('') + '</select>' +
     '<input id="dev-q" type="search" placeholder="Search IMEI or vehicle" aria-label="Search devices"><span id="dev-count" class="sub"></span></div>' +
     '<div class="table-wrap"><table class="devtable mtable"><thead><tr><th>Device</th><th>TN</th><th>APM</th><th>Categories</th><th>Health (latest APM packet)</th><th>Events today</th></tr></thead><tbody id="dev-body"></tbody></table></div>' +
     '<div class="page-footer"><span id="dev-pages" class="sub"></span><span class="actions"><button class="button secondary" data-action="prev">← Previous</button><button class="button secondary" data-action="next">Next →</button></span></div></div>';
@@ -566,13 +572,16 @@ async function renderSettings() {
   if (status?.remote) sTab = 'health'; // remote viewers only get the health log
   try {
     const remote = !!status?.remote;
-    const [s, cr, st, iss, rv, cmds] = await Promise.all([remote ? {} : api('/api/settings'), remote ? {} : api('/api/credentials'), remote ? { bytes: 0 } : api('/api/storage'),
-      sTab === 'health' ? api('/api/issues?limit=40') : [], sTab === 'remote' ? api('/api/relay') : {}, sTab === 'commands' ? api('/api/followup/commands/all') : []]);
+    const [s, cr, st, iss, rv, cmds, phones] = await Promise.all([remote ? {} : api('/api/settings'), remote ? {} : api('/api/credentials'), remote ? { bytes: 0 } : api('/api/storage'),
+      sTab === 'health' ? api('/api/issues?limit=40') : [], sTab === 'remote' ? api('/api/relay') : {}, sTab === 'commands' ? api('/api/followup/commands/all') : [], sTab === 'commands' && !remote ? api('/api/followup/phone').catch(() => []) : []]);
     settingsCache = s; credsCache = cr;
     const num = (id, label, v, min, max, help) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="number" step="any" min="' + min + '" max="' + max + '" value="' + v + '">' + (help ? '<small class="sub">' + help + '</small>' : '') + '</div>';
     const cred = (id, name) => '<div class="cred-row"><strong>' + name + '</strong><input id="u-' + id + '" autocomplete="off" placeholder="' + esc(cr[id] ? 'Saved: ' + mask(cr[id]) + ' (type to change)' : 'Username') + '" aria-label="' + name + ' username">' +
       '<input id="p-' + id + '" type="password" placeholder="Password" autocomplete="new-password" aria-label="' + name + ' password"><div class="actions"><button class="button" data-action="save-cred" data-p="' + id + '">Save</button><button class="button secondary" data-action="test-cred" data-p="' + id + '">Test login</button></div></div>';
     const tab = (v, label) => '<button class="seg-btn' + (sTab === v ? ' on' : '') + '" data-action="stab" data-v="' + v + '">' + label + '</button>';
+    const smsCard = '<div class="card"><div class="card-head"><h2>SMS phone</h2></div><div class="card-body"><p class="sub">Commands can also be sent by SMS from a company Android phone with the APM IA Phone app. Every user pairs their own phone (Send command > My phone) and presses <strong>Send by SMS</strong> on a device; their phone sends it from its SIM and brings the answer back. This list shows every paired phone. Firmware commands can be sent this way too; the FTP login then travels in the SMS text.</p>' +
+      (phones.length ? '<ul class="plain">' + phones.map(p => '<li><strong>' + esc(p.name) + '</strong> <span class="sub">of ' + esc(p.owner) + ', paired ' + esc(new Date(p.pairedAt).toLocaleString()) + (p.lastSeen ? ', last seen ' + esc(new Date(p.lastSeen).toLocaleString()) : ', not seen yet') + '</span> <button class="button small secondary" data-action="sms-remove" data-id="' + p.id + '">Remove</button></li>').join('') + '</ul>' : '<p class="sub">No phone is paired yet. Every user pairs their own from Send command > My phone.</p>') +
+      '</div></div>';
     const body = {
       logins: '<div class="card"><div class="card-head"><h2>Portal logins</h2><button class="button secondary" data-action="login">Open Chrome login</button></div><div class="card-body"><p class="sub">Saved logins are hidden. Type a new username only to change it.</p>' + cred('tn-suraksha', 'TN server') + cred('apmconnect', 'APM Connect') + '</div></div>',
       monitoring: '<div class="card"><div class="card-head"><h2>Monitoring</h2></div><div class="card-body"><div class="set-grid">' +
@@ -606,8 +615,8 @@ async function renderSettings() {
         '<div class="field wide"><label for="rv-pin">Relay certificate fingerprint (SHA-256)</label><input id="rv-pin" class="mono" value="' + esc((rv.certSha256 || '').replace(/(..)(?!$)/g, '$1:')) + '" placeholder="Only for a relay with its own certificate: copy it from the relay\'s start-up line"></div></div>' +
         '<p class="sub">With a fingerprint saved, this PC trusts the relay only if its certificate matches it exactly. Leave it empty for a relay with a normal certificate.</p>' +
         '<label class="check"><input id="rv-login" type="checkbox"' + (rv.remoteLogin ? ' checked' : '') + '> Allow sign-in through the relay <span class="sub">(only with a wss:// address; passwords never travel over plain ws://)</span></label>' +
-        '<div class="actions"><button class="button" data-action="save-relay">Save and connect</button>' + (rv.keySet ? '<button class="button secondary" data-action="relay-off">Turn off</button>' : '') + '</div></div></div>',
-      commands: '<div class="card"><div class="card-head"><h2>Commands people may send</h2></div><div class="card-body"><p class="sub">Sent through APM Connect to a device that is online there. A command is one word: no spaces. Support sees only the label. Commands start switched off.</p>' +
+        '<div class="actions"><button class="button" data-action="save-relay">Save and connect</button>' + (rv.state === 'Busy' ? '<button class="button" data-action="relay-take">Take over here</button>' : '') + (rv.keySet ? '<button class="button secondary" data-action="relay-off">Turn off</button>' : '') + '</div></div></div>',
+      commands: '<div class="card"><div class="card-head"><h2>Commands people may send</h2></div><div class="card-body"><p class="sub">Sent through APM Connect to a device that is online there. A command is one word: spaces are fine (tabs and line breaks are not). Support sees only the label. Commands start switched off.</p>' +
         '<div class="table-wrap"><table class="compact"><thead><tr><th>Label</th><th>Command</th><th>Who</th><th>Firmware</th><th>On</th><th></th></tr></thead><tbody>' +
         cmds.map(c => '<tr><td>' + esc(c.label) + '</td><td><code>' + esc(c.text) + '</code></td><td>' + ['Support', 'Lead', 'Admin'][c.who] + '</td><td>' + (c.takesFile ? 'yes' : '') + '</td><td><input type="checkbox" data-cmd-on="' + c.id + '"' + (c.active ? ' checked' : '') + ' aria-label="Switch ' + esc(c.label) + '"></td>' +
           '<td><button class="button secondary" data-cmd-edit="' + c.id + '" data-label="' + esc(c.label) + '" data-text="' + esc(c.text) + '" data-who="' + c.who + '" data-file="' + (c.takesFile ? 1 : 0) + '" data-active="' + (c.active ? 1 : 0) + '">Edit</button> <button class="button danger" data-cmd-del="' + c.id + '" data-label="' + esc(c.label) + '">Delete</button></td></tr>').join('') + '</tbody></table></div>' +
@@ -616,9 +625,10 @@ async function renderSettings() {
         '<label class="check"><input name="takesFile" type="checkbox"> Firmware command (put {file} where the file name goes)</label><label class="check"><input name="active" type="checkbox"> Switched on</label>' +
         '<button class="button" type="submit">Save command</button> <button class="button secondary" type="reset" id="cmd-reset">New</button></form></div></div>' +
         '<div class="card"><div class="card-head"><h2>Firmware files (FOTA)</h2></div><div class="card-body"><p class="sub">The file name used in a firmware command depends on the device type: Neoway IMEIs start 8618500, all others are Quicktel. The FTP login is saved here, encrypted, and never shown.</p>' +
-        '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div><div class="field"><label for="m-neo">Neoway GPS firmware file (SETMOTA)</label><input id="m-neo" value="' + esc(s.motaFileNeoway || '') + '" placeholder="GPS module file"></div><div class="field"><label for="m-qt">Quicktel GPS firmware file (SETMOTA)</label><input id="m-qt" value="' + esc(s.motaFileQuicktel || '') + '" placeholder="GPS module file"></div>' +
+        '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div><div class="field"><label for="m-neo">Neoway GPS firmware file (SET MOTA)</label><input id="m-neo" value="' + esc(s.motaFileNeoway || '') + '" placeholder="GPS module file"></div><div class="field"><label for="m-qt">Quicktel GPS firmware file (SET MOTA)</label><input id="m-qt" value="' + esc(s.motaFileQuicktel || '') + '" placeholder="GPS module file"></div>' +
+        '<div class="field wide"><label for="f-sim">Neoway GSM firmware file by SIM make (one line each, MAKE=file.bin)</label><textarea id="f-sim" rows="3" spellcheck="false">' + esc(s.fotaFilesBySimMake || '') + '</textarea><div class="sub">When this list is not empty, a Neoway SET FOTA command looks up the SIM make from the device ICCID and uses the file for that make. A make not listed here is refused. Empty = use the Neoway file above.</div></div><div class="field"><label for="f-simurl">SIM make service address</label><input id="f-simurl" value="' + esc(s.simMakeUrl || '') + '"></div>' +
         '<div class="field"><label for="f-host">FTP server address</label><input id="f-host" value="' + esc(s.fotaHost || '') + '"></div><div class="field"><label for="f-port">FTP port</label><input id="f-port" type="number" min="1" max="65535" value="' + (s.fotaPort || 21) + '"></div></div>' +
-        '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>',
+        '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>' + smsCard,
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
     };
     $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (remote ? 'HEALTH' : 'SETTINGS') + '</div><h1>' + (remote ? 'Health log' : 'Settings &amp; connection') + '</h1></div><div class="seg">' +
@@ -673,7 +683,7 @@ document.addEventListener('click', async e => {
     else if (a === 'mpage') { if (p.kind === 'att') attPage = +p.v; else evPage = +p.v; renderMonitor(); }
     else if (a === 'evrow') { openEv.has(p.id) ? openEv.delete(p.id) : openEv.add(p.id); renderMonitor(); }
     else if (a === 'toggle') {
-      if (status?.running && !confirm('Stop monitoring? Devices will no longer be checked and all Chrome worker windows will close. Start opens them again (TN CAPTCHA needed).')) return;
+      if (status?.running && !confirm('Stop monitoring? Devices will no longer be checked. The Chrome workers stay open and signed in.')) return;
       t.disabled = true; await api(status?.running ? '/api/monitor/stop' : '/api/monitor/start', {}); await poll();
     }
     else if (a === 'sound') { const s = await api('/api/settings'); await api('/api/settings', { ...s, sound: !s.sound }); toast(s.sound ? 'Alert sound off.' : 'Alert sound on.'); await poll(); }
@@ -701,11 +711,13 @@ document.addEventListener('click', async e => {
     else if (a === 'dl-status') window.apmDownload('/api/reports/status-now.xlsx');
     else if (a === 'dl-cats') window.apmDownload('/api/reports/categories.xlsx?from=' + rFrom + '&to=' + rTo);
     else if (a === 'dl-zip') window.apmDownload('/api/reports/logs.zip?from=' + rFrom + '&to=' + rTo);
+    else if (a === 'sms-remove') { if (confirm('Remove this phone? It stops working at once.')) { await api('/api/followup/phone/' + p.id + '/remove', {}); toast('Phone removed.'); renderSettings(); } }
     else if (a === 'dl-diag') window.apmDownload('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
-    else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), motaFileNeoway: $('m-neo').value.trim(), motaFileQuicktel: $('m-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
+    else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), motaFileNeoway: $('m-neo').value.trim(), motaFileQuicktel: $('m-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaFilesBySimMake: $('f-sim').value.replace(/\r/g, '').trim(), simMakeUrl: $('f-simurl').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
     else if (a === 'cat-recalc') { t.disabled = true; const r = await api('/api/categories/recalculate', {}); toast('Categories recalculated for ' + r.devices + ' devices.'); await poll(true); renderDevices(); }
     else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value, remoteLogin: $('rv-login').checked, certSha256: $('rv-pin').value.trim() }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
+    else if (a === 'relay-take') { if (!confirm('Take the relay from the other PC? That PC loses the remote viewer until you switch this one off.')) return; await api('/api/relay/takeover', {}); toast('Taking over the relay…'); setTimeout(renderSettings, 3000); }
     else if (a === 'relay-off') { if (!confirm('Turn off the remote viewer? The remote page will show "offline".')) return; await api('/api/relay', { off: true }); toast('Remote viewer turned off.'); renderSettings(); }
     else if (a === 'save-cred') {
       const id = p.p, username = $('u-' + id).value.trim() || credsCache[id] || '';

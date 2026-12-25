@@ -1,6 +1,7 @@
 // Add one `XTests.Run();` line per test class; each throws on failure.
 StoreTests.Run();
 ImportTests.Run();
+CountTests.Run();
 StatusTests.Run();
 TnReportTests.Run();
 TransitionTests.Run();
@@ -45,6 +46,7 @@ FollowupMapTests.Run();
 SnapshotTests.Run();
 CommandTests.Run();
 CommandSendTests.Run();
+SmsQueueTests.Run();
 VoiceTests.Run();
 VoiceEngineTests.Run();
 IssueLogTests.Run();

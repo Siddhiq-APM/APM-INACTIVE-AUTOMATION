@@ -15,7 +15,10 @@ public sealed record ServerState(Status Confirmed, DateTimeOffset? Since, DateTi
     DateTimeOffset? LastCheckedAt, Status LastReading, bool Suspected, int? SuspectSlot, DateTimeOffset? SuspectedAt)
 { public static ServerState New() => new(Status.Unknown, null, null, null, Status.Unknown, false, null, null); }
 public sealed record DeviceState(string Imei, ServerState Tn, ServerState Apm)
-{ public static DeviceState New(string imei) => new(imei, ServerState.New(), ServerState.New()); }
+{
+    /// <summary>TN does not have this device (not in its list, or no longer): set by <see cref="AppState.StateOf(string, bool)"/>, never saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool TnGone { get; init; }
+    public static DeviceState New(string imei) => new(imei, ServerState.New(), ServerState.New()); }
 /// <summary>Latest device details from an APM packet: CSQ, main/internal battery volts, SIM operator, firmware.</summary>
 public sealed record DeviceInfo(DateTimeOffset At, int? Csq, double? MainVolts, double? BatteryVolts, string? Sim, string? Firmware, bool? GpsFix = null,
     int? Sats = null, DateTimeOffset? BatteryLowSince = null, DateTimeOffset? OtaAt = null,
@@ -26,7 +29,8 @@ public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffH
     int ApmIntervalSeconds = 300, int TnMinRecheckSeconds = 300, int ConfirmDelaySeconds = 120,
     int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true, int WorkerCount = 10,
     int CatOfflineDays = 10, double CatBatteryHours = 6, int CatFlapCount = 3, int CatCsqBelow = 12, int CatSatsBelow = 7, double CatMainVoltsBelow = 10,
-    bool UseTnList = false, string FirmwareNeoway = "1.6.3", string FirmwareQuicktel = "1.6.2", string FotaFileNeoway = "", string FotaFileQuicktel = "", string FotaHost = "", int FotaPort = 21, string MotaFileNeoway = "", string MotaFileQuicktel = "");
+    bool UseTnList = false, string FirmwareNeoway = "1.6.3", string FirmwareQuicktel = "1.6.2", string FotaFileNeoway = "", string FotaFileQuicktel = "", string FotaHost = "", int FotaPort = 21, string MotaFileNeoway = "", string MotaFileQuicktel = "",
+    string SimMakeUrl = "http://78.46.190.117:50001/api/sim/simmake/", string FotaFilesBySimMake = "IDEMIA3P=FV_TN1_1.6.4_ID3.bin\nGND=FV_TN1_1.6.4_GND.bin");
 /// <summary>Chrome TN workers: ports 9323.. one per slot. Arrays are sized for Max; only the first Count are used.</summary>
 public static class Workers
 {
@@ -69,12 +73,13 @@ public sealed record CrossCounts(int Both, int ApmOnly, int TnOnly, int Neither,
 {
     public static readonly string[] Filters = ["both-live", "apm-only", "tn-only", "neither", "unclear"];
 
-    /// <summary>Which box a device is in: live on both; live on APM only (TN inactive or unknown, category A1); live on TN only (APM inactive or unknown, A3);
-    /// not live on either (both inactive); everything else has an unknown side and no live server on the other.</summary>
+    /// <summary>Which box a device is in, and the one definition of categories A1 and A3: "apm-only" (A1) is APM live with TN inactive or without the device;
+    /// "tn-only" (A3) is TN live with APM checked and not live; "neither" is down on both; anything with a side not read yet is "unclear".</summary>
     public static string Box(DeviceState d)
     {
-        bool tn = d.Tn.Confirmed == Status.Active, apm = d.Apm.Confirmed == Status.Active;
-        return tn && apm ? "both-live" : apm ? "apm-only" : tn ? "tn-only" : d.Tn.Confirmed == Status.Inactive && d.Apm.Confirmed == Status.Inactive ? "neither" : "unclear";
+        bool tn = !d.TnGone && d.Tn.Confirmed == Status.Active, apm = d.Apm.Confirmed == Status.Active;
+        bool tnOff = d.TnGone || d.Tn.Confirmed == Status.Inactive, apmOff = d.Apm.Confirmed == Status.Inactive;
+        return tn && apm ? "both-live" : apm && tnOff ? "apm-only" : tn && (apmOff || d.Apm.LastCheckedAt is not null && !apm) ? "tn-only" : tnOff && apmOff ? "neither" : "unclear";
     }
 
     public static CrossCounts Of(IEnumerable<DeviceState> states)
@@ -90,6 +95,13 @@ public sealed class AppState
 {
     public List<Device> Devices { get; set; } = [];
     public Dictionary<string, DeviceState> Status { get; set; } = [];
+    /// <summary>A device's state as every page shows it. One TN does not have has no TN status at all, whatever was read before.</summary>
+    public DeviceState StateOf(Device d) => StateOf(d.Imei, d.OffTn);
+    public DeviceState StateOf(string imei, bool offTn = false)
+    {
+        var st = Status.GetValueOrDefault(imei) ?? DeviceState.New(imei);
+        return offTn || NotOnTn.ContainsKey(imei) ? st with { Tn = ServerState.New() with { LastCheckedAt = st.Tn.LastCheckedAt }, TnGone = true } : st; // when TN was last asked stays true
+    }
     public MonitorSettings Settings { get; set; } = new();
     public Dictionary<string, DeviceInfo> Info { get; set; } = [];
     /// <summary>Power, battery, signal and GPS from the last APM check. Info holds the last $PVT packet, which can be hours older.</summary>

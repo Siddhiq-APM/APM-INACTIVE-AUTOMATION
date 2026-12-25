@@ -7,13 +7,17 @@ static class CommandTests
     public static void Run()
     {
         T.True(CommandText.Check("GETVSTATUS") is null, "a plain command is fine");
-        foreach (var bad in new[] { "GET VSTATUS", "GET\tVSTATUS", "GET\u00A0VSTATUS", "GET\u200BVSTATUS", "GET\nVSTATUS", "GET\r\nX", "", " ", new string('A', 161) })
+        foreach (var bad in new[] { "GET\tVSTATUS", "GET\u00A0VSTATUS", "GET\u200BVSTATUS", "GET\nVSTATUS", "GET\r\nX", "", " ", new string('A', 161) })
             T.True(CommandText.Check(bad) is not null, "refused: " + bad.Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t").Replace("\u00A0", "NBSP").Replace("\u200B", "ZWSP"));
-        T.Equal("Command cannot contain spaces.", CommandText.Check("A B"), "the message the Settings page shows");
+        foreach (var good in new[] { "GET VSTATUS", "SET SLEEP 30,90", "SET FOTA 1.1.1.1,21,u,p,f.bin", "A  B" }) T.True(CommandText.Check(good) is null, "ordinary spaces are allowed: " + good);
+        T.True(CommandText.Check(" A") is not null && CommandText.Check("A ") is not null, "but not at the start or end");
         T.True(CommandText.Check(new string('A', 160)) is null, "160 characters is the limit");
-        T.True(CommandText.Check("SETFOTAx,{file}", true) is null, "one {file} mark");
-        T.True(CommandText.Check("SETFOTAx", true) is not null, "a firmware command needs the mark");
-        T.True(CommandText.Check("SETFOTA{file}{file}", true) is not null, "and not two");
+        T.True(CommandText.Check("SET FOTA x,{file}", true) is null, "one {file} mark");
+        T.True(CommandText.Check("SET FOTA x", true) is not null, "a firmware command needs the mark");
+        T.True(CommandText.Check("SET FOTA {file}{file}", true) is not null, "and not two");
+        T.True(CommandText.Check("SET MOTA 1.2.3.4,21,u,p,f.bin") is null, "SET MOTA has its one space");
+        foreach (var bad in new[] { "SET FOTA \tx", "SET FOTA x\u00A0y" })
+            T.True(CommandText.Check(bad) is not null, "tabs and odd spaces stay refused: " + bad.Replace("\t", "TAB").Replace("\u00A0", "NBSP"));
         T.True(CommandText.Check("GETX{file}", false) is not null, "a mark outside a firmware command");
 
         PasswordHasher.Iterations = 1_000;
@@ -24,20 +28,31 @@ static class CommandTests
         Session S(string n, Role r) => new(users.Create(n, n, r, "Alpha-Bravo-1234").Id, n, n, r, false);
         var sup = S("sue", Role.Support); var lead = S("lena", Role.Lead); var admin = S("adam", Role.Admin);
 
-        T.True(store.List(Role.Admin).All(c => !c.Text.Any(char.IsWhiteSpace)), "no seeded command contains a space");
+        T.True(store.List(Role.Admin).All(c => !c.Text.Any(ch => char.IsWhiteSpace(ch) && ch != ' ')), "no seeded command contains a space except the fixed words SET FOTA / SET MOTA");
         T.True(store.List(Role.Admin).Where(c => c.Active).All(c => c.Text.StartsWith("GET", StringComparison.Ordinal)), "only the read commands (GET...) are switched on");
         T.True(store.List(Role.Admin).All(c => !c.Text.StartsWith("SET", StringComparison.Ordinal) || !c.Active), "no SET... command (firmware, reset) is switched on");
         T.True(store.List(Role.Admin).Count(c => c.Active) == 6, "the six read commands are on");
+        T.True(store.List(Role.Admin).Where(c => c.TakesFile).All(c => c.Who == 0), "the listed firmware commands are for every role once switched on");
         T.False(store.List(Role.Admin).Any(c => new[] { "MRESET", "SETMRESET", "VRESET", "SETDEFAULT", "SETDFTP" }.Any(x => c.Text.Contains(x))), "no dangerous command is seeded");
-        T.True(store.List(Role.Admin).Any(c => c.Text == "SETMOTA{fota},{file}" && c.TakesFile && !c.Active), "GPS firmware (SETMOTA) is seeded, off");
-        T.True(store.List(Role.Admin).Any(c => c.Text == "SETFOTA{fota},{file}" && c.TakesFile && !c.Active), "GSM firmware (SETFOTA) stays off");
-        // admin-only custom command
-        var denyCustom = false; try { store.SaveCustom(lead, "GETVSTATUS"); } catch (ForbiddenException) { denyCustom = true; }
-        T.True(denyCustom, "a lead cannot send a custom command");
-        foreach (var bad in new[] { "GET VSTATUS", "", "SETMRESET", "vreset", "SETDFTP1" }) { var refused = false; try { store.SaveCustom(admin, bad); } catch (ClaimRefused) { refused = true; } T.True(refused, "custom command refused: " + bad); }
-        var cust = store.SaveCustom(admin, "GETVSTATUS"); var cust2 = store.SaveCustom(admin, "GETLOCATION");
-        T.True(cust.Id == cust2.Id && cust2.Text == "GETLOCATION" && cust2.Who == 2 && cust2.Active, "one reserved admin-only custom command, rewritten each time");
-        T.False(store.List(Role.Support).Any(c => c.Id == cust.Id) || store.List(Role.Lead).Any(c => c.Id == cust.Id), "support and lead never see the custom command");
+        T.True(store.List(Role.Admin).Any(c => c.Text == "SET MOTA {fota},{file}" && c.TakesFile && !c.Active), "GPS firmware (SET MOTA) is seeded, off");
+        T.True(store.List(Role.Admin).Any(c => c.Text == "SET FOTA {fota},{file}" && c.TakesFile && !c.Active), "GSM firmware (SET FOTA) stays off");
+        // custom command: every role types its own; each distinct text is its own command, so one person's typing never changes what another has queued
+        foreach (var bad in new[] { "GET\tVSTATUS", "", "SETMRESET", "vreset", "SETDFTP1" }) { var refused = false; try { store.SaveCustom(sup, bad); } catch (ClaimRefused) { refused = true; } T.True(refused, "custom command refused: " + bad); }
+        foreach (var fw in new[] { "SET FOTA a,b", "set mota x", "SETFOTA 1", "SET F OTA 1" }) foreach (var who in new[] { sup, lead }) { var refused = false; try { store.SaveCustom(who, fw); } catch (ForbiddenException) { refused = true; } T.True(refused, "typed firmware command refused: " + fw); }
+        var cust = store.SaveCustom(sup, "GETVSTATUS"); var cust2 = store.SaveCustom(lead, "GETLOCATION");
+        T.True(cust.Id != cust2.Id && store.Get(cust.Id)!.Text == "GETVSTATUS" && cust2.Who == 0 && cust2.Active, "two texts are two commands");
+        T.Equal(cust.Id, store.SaveCustom(admin, " GETVSTATUS ").Id, "the same text is the same command");
+        T.Equal("Custom: GETVSTATUS", cust.Label, "the log names what was sent");
+        var long1 = store.SaveCustom(sup, "SET X " + new string('1', 100)); var long2 = store.SaveCustom(sup, "SET X " + new string('1', 99) + "2");
+        T.True(long1.Id != long2.Id && long1.Label.Length <= 60, "long texts stay apart and the label stays short");
+        T.False(store.List(Role.Admin).Any(c => c.Label.StartsWith("Custom", StringComparison.Ordinal)), "typed commands never fill the lists");
+        var fwCmd = store.SaveCustom(admin, "SET FOTA 10.0.0.1,21,user,secretpw,a.bin");
+        T.Equal(2, store.Get(fwCmd.Id)!.Who, "a typed firmware command stays the admin's: nobody else can send it by its number");
+        T.False(fwCmd.Label.Contains("secretpw") || fwCmd.Label.Contains("user"), "and its FTP login never reaches the label that is logged");
+        T.Equal(fwCmd.Id, store.SaveCustom(admin, "SET FOTA 10.0.0.1,21,user,secretpw,a.bin").Id, "same text, same command");
+        var copy = long1.Label["Custom: ".Length..];
+        store.SaveCustom(sup, copy);
+        T.Equal("SET X " + new string('1', 100), store.Get(long1.Id)!.Text, "typing another command's label never rewrites that command");
         T.True(store.List(Role.Support).All(c => c.Who == 0), "Support sees only Support commands");
 
         var denied = false; try { store.Save(sup, new(0, "X", "XCMD", 0, false, true)); } catch (ForbiddenException) { denied = true; }
@@ -46,8 +61,10 @@ static class CommandTests
         T.True(store.List(Role.Support, true).Any(c => c.Label == "My read"), "an active Support command shows for Support");
         var dup = false; try { store.Save(lead, new(0, "My read", "OTHER", 0, false, true)); } catch (ClaimRefused) { dup = true; }
         T.True(dup, "the same label twice is refused");
-        var spaced = false; try { store.Save(lead, new(0, "Spaced", "A B", 0, false, true)); } catch (ClaimRefused e) { spaced = e.Message.Contains("spaces"); }
-        T.True(spaced, "text with a space is refused with the spaces message");
+        store.Save(lead, new(0, "Spaced", "A B", 0, false, true));
+        T.True(store.List(Role.Lead).Any(c => c.Text == "A B"), "text with a space can be saved");
+        var sneaky = false; try { store.Save(lead, new(0, "Sneaky", "SET DEF AULT", 0, false, true)); } catch (ClaimRefused) { sneaky = true; }
+        T.True(sneaky, "a reset command is still refused when spaces are put inside its name");
         var adminOnly = false; try { store.Save(lead, new(0, "Secret", "SECRETCMD", 2, false, true)); } catch (ForbiddenException) { adminOnly = true; }
         T.True(adminOnly, "a lead cannot save an admin-only command");
         var ad = store.Save(admin, new(0, "Secret", "SECRETCMD", 2, false, true));

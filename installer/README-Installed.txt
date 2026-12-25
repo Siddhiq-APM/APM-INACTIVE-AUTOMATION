@@ -292,3 +292,28 @@ Follow-up page: the header now shows the category the device has today next to t
 
 NEW IN VERSION 2.23.2
 - Smart summary now says "about every 1 minute" instead of "1 minutes".
+
+NEW IN VERSION 2.24.0
+- Firmware commands are now sent as "SET FOTA ..." and "SET MOTA ..." (with the space the device wants). Stored commands are updated; they stay on or off as they were.
+- Neoway GSM firmware (SET FOTA): the file now depends on the SIM make. The app reads the SIM number (ICCID) from the device details, asks the SIM make service (address in Settings > Commands) and uses the file listed for that make (IDEMIA3P and GND to start; an Administrator edits the list). An unknown make, no SIM number or a failed lookup refuses the send and says why. Only the SIM make is written to the log; the SIM number is never logged. Quicktel and GPS (SET MOTA) files still come from the device type. A device page shows "SIM make ... -> firmware file ..." before you send.
+
+NEW IN VERSION 2.25.0
+- Commands by SMS from a company Android phone. A team lead or admin can press "Send by SMS (phone)" next to Send on a device's follow-up card. A small private Android app on one company phone (the phone folder in the source; installed by hand) fetches the job, sends it from its SIM and brings the device's SMS answer back to the follow-up note. An admin pairs the phone in Settings > Commands > SMS phone with a one-time code.
+- The same rules as a normal send apply (switched on, device held, one command a minute, one word with no spaces, no reset-type commands). Firmware commands (SET FOTA / SET MOTA) can be sent by SMS too (for devices that are off APM): the FTP login goes in the text, in clear text over SMS, and stays out of every log, note and audit line. They stay switched off until you try one on one named device. A job the phone does not pick up within 10 minutes is dropped and never sent late. The command text and the device's SIM number go only to the phone, never into a log or the audit.
+- The Android app has not been built or tried on a phone yet. Try it on one named device with a harmless command before relying on it.
+
+NEW IN VERSION 2.25.1
+- Pairing the SMS phone by scanning. Settings > Commands > SMS phone > Make a pairing code now shows a QR code (when the remote viewer is saved with its certificate fingerprint). In the phone app press Scan and point the camera at it: it brings the relay address, the fingerprint and the one-time code, and pairs. The code alone still works.
+
+NEW IN VERSION 2.25.2: SMS commands go to the number of the SIM the device is latched on (the network from its last packet), or the SIM a lead picks on the card. The phone app has a SIM choice, a last-job line and keeps running with the screen off.
+
+NEW IN VERSION 2.25.3: the card lists the recent SMS commands with their state and the reason when one failed; the phone app shows what happened (jobs, errors, crashes) and retries a result the relay drops.
+
+NEW IN VERSION 2.25.4: faster remote viewing. The dashboard files are compressed and kept by the browser; a plain page request that loses the PC link is asked again; the PC reconnects after 1 s; the phone reuses its connection. Install the new relay on the server too (see relay\README.md).
+
+NEW IN VERSION 2.25.5: an SMS command the phone never reports on no longer blocks the device (failed after 5 minutes), and a lead can cancel a waiting SMS command. The phone app picks up a new pairing without Stop and Start and says clearly when the PC does not know it.
+
+
+NEW IN VERSION 2.25.6: commands may contain spaces. Everyone with the app can send commands by SMS (firmware commands by SMS stay with team leads and admins), and there is a bulk send by SMS for up to 50 devices (one SMS every 5 seconds, each device on its own SIM, a table of the answers). A second PC no longer pushes the first one off the relay: it shows "Another PC is already connected" with a Take over button. The phone app is rebuilt: Home, Activity with an icon and the reply for every command, command details, bulk progress, history of the last 200 jobs.
+
+NEW IN VERSION 2.25.7: every user pairs their own phone (Send command > My phone, with a code or QR, also through the remote website) and their SMS commands, single or bulk, leave only from that phone. One active phone per user; pairing again replaces the old one; an admin sees and can remove every phone. A user who is switched off loses their phone and their waiting SMS commands.

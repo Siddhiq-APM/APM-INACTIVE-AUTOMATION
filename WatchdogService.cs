@@ -198,7 +198,7 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         if (!running) runningSince = default; else if (runningSince == default) { runningSince = now; ForgetChromes(); }
         if (running && store.Read() is { } st) // keeps counting TN passes while no dashboard is open
         {
-            var (done, _) = monitor.Passes.Update(st.RunningSince ?? now, [.. st.Devices.Select(d => st.Status.GetValueOrDefault(d.Imei)?.Tn.LastCheckedAt)], now);
+            var (done, _) = monitor.Passes.Update(st.RunningSince ?? now, [.. st.Devices.Where(d => !d.OffTn).Select(d => st.Status.GetValueOrDefault(d.Imei)?.Tn.LastCheckedAt)], now);
             // A full TN pass just finished: one loop for the report's device timeline.
             if (done > passesDone && done > 0) await journal.AppendLoopAsync(CategoryLoop.Of(st, now), ct);
             passesDone = done;
@@ -237,7 +237,8 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
                 trust.ProbeAll();
             }
             // Chrome opens only once monitoring is started (or via Settings > Open Chrome login), never on app startup.
-            if (running) await EnsureLoginMonitorAsync(now, ct);
+            // Chromes already open (monitoring stopped) still get their login forms filled.
+            if (running || alive > 0) await EnsureLoginMonitorAsync(now, ct);
             await ClearSessionIfLoggedInAsync(count, ct);
         }
         var dims = await Reachable("http://127.0.0.1:5187/api/health", ct, true);
@@ -388,7 +389,7 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         }
     }
 
-    /// <summary>Stop pressed: close every worker Chrome. The login monitor goes first, since it would reopen them;
+    /// <summary>Clear data: close every worker Chrome. The login monitor goes first, since it would reopen them;
     /// it restarts with the workers when monitoring is started again.</summary>
     public async Task CloseWorkersAsync(CancellationToken ct)
     {
@@ -442,6 +443,8 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         {
             var p = Process.Start(start);
             if (p is null) return;
+            // The helper says why it could not fill a login form; those lines (never a password) go to the issue log.
+            p.OutputDataReceived += (_, e) => { if (e.Data?.StartsWith("AUTOFILL: ", StringComparison.Ordinal) == true) issues?.Write("worker/autofill", "warning", e.Data[10..]); };
             loginErrors = Drain(p); loginMonitor = p;
             await journal.AppendWatchdogAsync(new { at = now, kind = "login-monitor-started" }, ct);
         }

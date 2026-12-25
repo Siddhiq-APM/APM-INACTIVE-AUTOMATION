@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <Version>2.23.2</Version>
+    <Version>2.29.0</Version>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -15,5 +15,8 @@
     <Compile Remove="relay\**" />
     <Content Remove="relay\**" />
     <Content Remove="tests\**" />
+    <Compile Remove="phone\**" />
+    <Content Remove="phone\**" />
+    <None Remove="phone\**" />
   </ItemGroup>
 </Project>

@@ -82,7 +82,7 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
         st = st with { Tn = st.Tn with { Confirmed = tnNow, LastDataAt = tnNow == Status.Active ? st.Tn.LastDataAt : null }, Apm = st.Apm with { Confirmed = apmNow, LastDataAt = a.LatestDataAt ?? st.Apm.LastDataAt } };
         var today = JournalStore.IstDay(begun);
         var offline = (await journal.ReadEventsAsync(today.AddDays(-2), today, ct)).Count(e => e.Imei == imei && e.Direction == Status.Inactive && e.ConfirmedAt > begun.AddHours(-48));
-        var now = Categories.Evaluate(st, s.Latest(imei), s.NotOnTn.ContainsKey(imei), offline, s.Settings, begun, s.Info.ContainsKey(imei));
+        var now = Categories.Evaluate(st, s.Latest(imei), s.NotOnTn.ContainsKey(imei) || s.Devices.Any(d => d.Imei == imei && d.OffTn), offline, s.Settings, begun, s.Info.ContainsKey(imei));
         var nowCodes = now.Keys.ToList();
         string? mainBefore = Categories.MainCategory(before), mainNow = Categories.MainCategory(nowCodes);
         var r = new FreshCheckResult(DateTimeOffset.UtcNow, tnNow, apmNow, before, nowCodes, mainBefore, mainNow, mainBefore != mainNow, tnState,

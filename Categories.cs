@@ -56,14 +56,16 @@ public static class Categories
         MonitorSettings s, DateTimeOffset now, bool hasPackets = true)
     {
         var c = new Dictionary<string, string>();
-        bool tnLive = st.Tn.Confirmed == Status.Active, apmLive = st.Apm.Confirmed == Status.Active;
+        notOnTn |= st.TnGone;
+        var box = CrossCounts.Box(notOnTn ? st with { TnGone = true } : st);
+        bool tnLive = !notOnTn && st.Tn.Confirmed == Status.Active, apmLive = st.Apm.Confirmed == Status.Active;
         bool tnOff = st.Tn.Confirmed == Status.Inactive || notOnTn, apmOff = st.Apm.Confirmed == Status.Inactive;
 
-        if (apmLive && tnOff) // an IMEI TN does not list is not live on TN either
+        if (box == "apm-only") // A1; an IMEI TN does not list is not live on TN either
             c["A1"] = $"APM live (last data {Ist(st.Apm.LastDataAt ?? now)}); " + (notOnTn ? "TN does not list this IMEI (not registered on TN)"
                 : $"TN last data {(st.Tn.LastDataAt is { } t ? Ist(t) : "never")}");
         // TN has it live: not an inactive device. If APM is not seeing it, the device may not point at APM (IP/port): check by SMS.
-        if (tnLive && !apmLive && st.Apm.LastCheckedAt is not null)
+        if (box == "tn-only") // A3
             c["A3"] = $"TN live (last data {(st.Tn.LastDataAt is { } tl ? Ist(tl) : "now")}); APM " + (st.Apm.LastDataAt is { } al ? $"last data {Ist(al)}" : "has no data for it") + ": send the SMS command to check the device points to APM";
         if (offlineEvents24h >= s.CatFlapCount)
             c["A2"] = $"Went offline {offlineEvents24h} times in the last 48 h";
@@ -100,7 +102,10 @@ public static class Categories
     /// <summary>Categories read straight off the newest packet: when it no longer shows the fault they clear on the first pass, so a recovered device does not keep its category.</summary>
     public static readonly HashSet<string> ReadingBased = ["B1", "B2", "B3"];
 
-    /// <summary>One pass: a category starts only if this pass and the previous one both saw it, and clears only if
+    /// <summary>A1 and A3 are the two server statuses side by side, each already confirmed before it changed: they start and clear on the same pass.</summary>
+    public static readonly HashSet<string> StatusBased = ["A1", "A3"];
+
+    /// <summary>One pass: any other category starts only if this pass and the previous one both saw it, and clears only if
     /// neither did (no flicker). Returns the new open periods and the changes to store.</summary>
     public static (Dictionary<string, CategoryPeriod> Open, List<CategoryChange> Changes) Step(string imei,
         IReadOnlyDictionary<string, CategoryPeriod> open, IReadOnlyDictionary<string, string> now,
@@ -109,14 +114,14 @@ public static class Categories
         var next = new Dictionary<string, CategoryPeriod>(open);
         var changes = new List<CategoryChange>();
         foreach (var (code, evidence) in now)
-            if (!next.ContainsKey(code) && previous?.ContainsKey(code) == true)
+            if (!next.ContainsKey(code) && (StatusBased.Contains(code) || previous?.ContainsKey(code) == true))
             {
                 next[code] = new(code, at, evidence);
                 changes.Add(new(imei, code, "Started", at, at, evidence));
             }
         foreach (var p in open.Values)
             if (now.TryGetValue(p.Code, out var newer)) { if (newer != p.Evidence) next[p.Code] = p with { Evidence = newer }; } // still met: show today's evidence, not the first
-            else if (ReadingBased.Contains(p.Code) || previous?.ContainsKey(p.Code) != true) // a recovered reading clears at once; the others need two clean passes
+            else if (StatusBased.Contains(p.Code) || ReadingBased.Contains(p.Code) || previous?.ContainsKey(p.Code) != true) // a recovered reading clears at once; the others need two clean passes
             {
                 next.Remove(p.Code);
                 changes.Add(new(imei, p.Code, "Cleared", at, p.Since, clearEvidence(p.Code)));
@@ -186,7 +191,7 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
         {
             try
             {
-                var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
+                var st = s.StateOf(d);
                 var info = s.Latest(d.Imei);
                 var cur = Categories.Evaluate(st, info, s.NotOnTn.ContainsKey(d.Imei), offline.GetValueOrDefault(d.Imei), s.Settings, now, s.Info.ContainsKey(d.Imei));
                 current[d.Imei] = cur;

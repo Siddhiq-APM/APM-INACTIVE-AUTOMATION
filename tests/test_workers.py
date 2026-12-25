@@ -260,3 +260,48 @@ _err = TnPage("This site can't be reached", url="chrome-error://chromewebdata/")
 assert asyncio.run(tn_page(type("C", (), {"pages": [_err]})(), lambda: 1)) is _err, "error page is a TN tab"
 assert asyncio.run(page_state(_err)) == "dead"
 print("PY OK (final review)")
+
+# A Chrome that restarts loses TN's session cookie. The login monitor keeps each worker's cookies, encrypted for this
+# Windows user, and puts them back once into a freshly launched Chrome.
+import tn_session as _tns
+_tns.FOLDER = pathlib.Path(tempfile.mkdtemp())
+_cookie = {"name": "JSESSIONID", "value": "SECRET-SESSION", "domain": "stavlts.tn.gov.in", "path": "/", "expires": -1}
+
+
+class _Jar:
+    def __init__(self, cookies=()): self.jar, self.added = list(cookies), []
+    async def cookies(self, *_): return self.jar
+    async def add_cookies(self, c): self.added += c
+
+
+_live = _Jar([_cookie])
+asyncio.run(_tns.keep(_live, TnPage(MENU), 1, "in"))
+_file = _tns.FOLDER / "session_1.dpapi"
+assert _file.is_file() and b"SECRET-SESSION" not in _file.read_bytes(), "saved, and not readable on disk"
+_saved = _file.read_bytes()
+asyncio.run(_tns.keep(_Jar([dict(_cookie, value="LOGIN-PAGE")]), TnPage(login=True), 1, "login"))
+assert _file.read_bytes() == _saved, "a logged-out page never overwrites a good session"
+_fresh, _page = _Jar(), TnPage(login=True)
+asyncio.run(_tns.keep(_fresh, _page, 1, "login"))
+assert _fresh.added == [] and _page.loads == 0, "a Chrome we did not just launch is left alone (someone may be typing the CAPTCHA)"
+_tns.launched(1)
+asyncio.run(_tns.keep(_fresh, _page, 1, "unknown"))
+assert _fresh.added == [], "a page still loading is waited for"
+asyncio.run(_tns.keep(_fresh, _page, 1, "login"))
+assert _fresh.added == [_cookie] and _page.loads == 1, "a fresh Chrome gets the session back and loads TN"
+asyncio.run(_tns.keep(_fresh, _page, 1, "login"))
+assert len(_fresh.added) == 1 and _page.loads == 1, "tried once only: TN may have ended the session"
+print("PY OK (saved sessions)")
+
+# Installed under C:\Program Files the whole --user-data-dir argument is quoted; the stop script then recognised no
+# worker, so a hung Chrome was never restarted (25 failures for worker 6 on 25 Dec).
+import subprocess as _sub2, stop_worker_browsers as _stop
+for _root in (r"C:\Program Files\APM Inactive Automation", r"D:\APMIA"):
+    _args = [r"C:\Program Files\Google\Chrome\Application\chrome.exe", "--remote-debugging-port=9328",
+             "--user-data-dir=" + _root + r"\data\profiles\worker_6_visible", "https://stavlts.tn.gov.in/"]
+    assert _stop.owned_worker_slot(_sub2.list2cmdline(_args), pathlib.Path(_root)) == 5, _root
+    _quoted = _sub2.list2cmdline(_args[:2]) + ' --user-data-dir="' + _root + r'\data\profiles\worker_6_visible"'
+    assert _stop.owned_worker_slot(_quoted, pathlib.Path(_root)) == 5, "value quoted on its own"
+    assert _stop.owned_worker_slot(_sub2.list2cmdline(_args + ["--type=renderer"]), pathlib.Path(_root)) is None
+assert _stop.owned_worker_slot(_sub2.list2cmdline(_args), pathlib.Path(r"C:\Somewhere Else")) is None, "not ours"
+print("PY OK (stop a worker installed in a folder with spaces)")

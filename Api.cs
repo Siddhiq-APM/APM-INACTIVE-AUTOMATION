@@ -63,18 +63,26 @@ public static partial class Api
     }
 
     /// <summary>Error message for invalid settings, else null. Timing minimums drop to 1 s in the Testing environment.</summary>
-    /// <summary>The one answer to "is this device in this category" for the filter and the counts: the same confirmed-plus-pending set its chips show.</summary>
-    static bool HasCat(AppState s, string imei, string code) =>
-        s.Categories.GetValueOrDefault(imei)?.ContainsKey(code) == true || CategoryService.LastPass.GetValueOrDefault(imei)?.ContainsKey(code) == true;
-    // Confirmed categories, plus pending ones (seen on the last pass, confirmed on the next, within 60 s).
+    /// <summary>The one answer to "is this device in this category" for the filter and the counts. A1 and A3 come from the statuses as they are now, so they equal the
+    /// live monitor's boxes; the others are the confirmed categories, the same ones the reports and follow-up pages count.</summary>
+    static bool HasCat(AppState s, DeviceState st, string code) =>
+        Categories.StatusBased.Contains(code) ? CrossCounts.Box(st) == (code == "A1" ? "apm-only" : "tn-only") : s.Categories.GetValueOrDefault(st.Imei)?.ContainsKey(code) == true;
+    // Confirmed categories, plus pending ones (seen on the last pass, confirmed on the next, within 60 s); pending ones are not counted yet.
     static IEnumerable<object> Cats(AppState s, string imei)
     {
+        var st = s.StateOf(imei, s.Devices.Count > 0 && offTnNow(s).Contains(imei));
         var open = s.Categories.GetValueOrDefault(imei) ?? [];
-        var pending = (CategoryService.LastPass.GetValueOrDefault(imei) ?? []).Where(kv => !open.ContainsKey(kv.Key))
-            .Select(kv => new { Code = kv.Key, title = Categories.Title(kv.Key), Since = (DateTimeOffset?)null, Evidence = kv.Value, pending = true });
-        return open.Values.Select(p => new { p.Code, title = Categories.Title(p.Code), Since = (DateTimeOffset?)p.Since, p.Evidence, pending = false })
-            .Concat(pending).OrderBy(p => p.Code, StringComparer.Ordinal);
+        var list = open.Values.Where(p => !Categories.StatusBased.Contains(p.Code) || HasCat(s, st, p.Code))
+            .Select(p => new { p.Code, title = Categories.Title(p.Code), Since = (DateTimeOffset?)p.Since, p.Evidence, pending = false }).ToList();
+        list.AddRange((CategoryService.LastPass.GetValueOrDefault(imei) ?? []).Where(kv => !open.ContainsKey(kv.Key) && !Categories.StatusBased.Contains(kv.Key))
+            .Select(kv => new { Code = kv.Key, title = Categories.Title(kv.Key), Since = (DateTimeOffset?)null, Evidence = kv.Value, pending = true }));
+        foreach (var (code, evidence) in Categories.Evaluate(st, null, st.TnGone, 0, s.Settings, DateTimeOffset.UtcNow, false))
+            if (Categories.StatusBased.Contains(code) && !open.ContainsKey(code)) list.Add(new { Code = code, title = Categories.Title(code), Since = (DateTimeOffset?)null, Evidence = evidence, pending = false });
+        return list.OrderBy(p => p.Code, StringComparer.Ordinal);
     }
+    // The devices TN no longer lists, worked out once per state snapshot.
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AppState, HashSet<string>> offTnSets = [];
+    static HashSet<string> offTnNow(AppState s) => offTnSets.GetValue(s, x => x.Devices.Where(d => d.OffTn).Select(d => d.Imei).ToHashSet());
 
     public static string? ValidateSettings(MonitorSettings s, bool testing)
     {
@@ -97,6 +105,8 @@ public static partial class Api
         if (FotaFileError(s.MotaFileQuicktel) is { } e4) return "Quicktel GPS firmware file: " + e4;
         if (s.FotaHost.Length > 200 || s.FotaHost.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ',')) return "FOTA server address cannot contain spaces or commas.";
         if (s.FotaPort is < 1 or > 65535) return "FOTA port must be 1-65535.";
+        if (SimFiles.TableError(s.FotaFilesBySimMake) is { } e5) return e5;
+        if (s.SimMakeUrl.Length > 200 || !Uri.TryCreate(s.SimMakeUrl, UriKind.Absolute, out var su) || su.Scheme is not ("http" or "https") || s.SimMakeUrl.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))) return "SIM make address must be a web address starting with http:// or https://.";
         return null;
     }
 
@@ -126,6 +136,8 @@ public static partial class Api
         foreach (var e in events) list.Add(e with { Findings = await FindingsFor(e, journal, s, ct) });
         return list;
     }
+
+    static bool InTnList(Device d) => d.ListedByTn && d.TnMissed == 0;
 
     /// <summary>Why a device is down right now: server side first (one server still receives), then what its
     /// last APM packet shows. Order is the order the dashboard groups them in.</summary>
@@ -165,10 +177,10 @@ public static partial class Api
         {
             var now = DateTimeOffset.UtcNow;
             var s = store.Read();
-            var states = s.Devices.Select(d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList();
+            var states = s.Devices.Select(s.StateOf).ToList();
             var today = await TodayEvents(ct);
             var remote = req.Headers["X-ApmIa-Remote"] == "1"; // asked through the remote viewer relay: the page shows view only
-            var onTn = s.Devices.Where(d => !d.OffTn).Select(d => s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList(); // a device TN no longer lists is not a TN device
+            var onTn = s.Devices.Where(d => !d.OffTn).Select(s.StateOf).ToList(); // a device TN no longer lists is not a TN device
             var ages = onTn.Where(d => d.Tn.LastCheckedAt is not null).Select(d => (now - d.Tn.LastCheckedAt!.Value).TotalMinutes).ToList();
             return new
             {
@@ -183,16 +195,16 @@ public static partial class Api
                     tnActive = onTn.Count(d => d.Tn.Confirmed == Status.Active), tnInactive = onTn.Count(d => d.Tn.Confirmed == Status.Inactive),
                     apmActive = states.Count(d => d.Apm.Confirmed == Status.Active), apmInactive = states.Count(d => d.Apm.Confirmed == Status.Inactive),
                     unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
-                    notOnTn = s.Devices.Count(d => s.NotOnTn.ContainsKey(d.Imei)),
+                    notOnTn = s.Devices.Count(d => !d.OffTn && s.NotOnTn.ContainsKey(d.Imei)), tnDevices = onTn.Count,
                     tnNotChecked = onTn.Count(d => d.Tn.LastCheckedAt is null),
-                    categories = Categories.All.ToDictionary(c => c.Code, c => s.Devices.Count(d => HasCat(s, d.Imei, c.Code))),
+                    categories = Categories.All.ToDictionary(c => c.Code, c => states.Count(d => HasCat(s, d, c.Code))),
                     offlineToday = today.Where(e => e.Direction == Status.Inactive).Select(e => e.Imei).Distinct().Count(),
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
-                tnList = new { on = s.Settings.UseTnList, at = s.TnListAt, total = s.TnListTotal, reading = tnList.Reading, last = tnList.Last, offTn = s.Devices.Count(d => d.OffTn) },
+                tnList = new { on = s.Settings.UseTnList, at = s.TnListAt, total = s.TnListTotal, reading = tnList.Reading, last = tnList.Last, offTn = s.Devices.Count(d => d.OffTn), inList = s.Devices.Count(InTnList), notInList = s.Devices.Count(d => !d.OffTn && !InTnList(d)) },
                 tnReport = tnReport.View(s, now),
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
-                tnPass = s.Running ? PassInfo(monitor.Passes, s, states, now) : null,
+                tnPass = s.Running ? PassInfo(monitor.Passes, s, onTn, now) : null,
                 categoryCheck = new { lastPassAt = CategoryService.Health.LastPassAt, error = CategoryService.Health.Error, devices = CategoryService.Health.Devices },
                 alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
             };
@@ -219,12 +231,8 @@ public static partial class Api
         });
 
         app.MapPost("/api/monitor/start", async (CancellationToken ct) => { await monitor.StartAsync(ct); return new { running = monitor.Running }; });
-        app.MapPost("/api/monitor/stop", async (WatchdogService watchdog, CancellationToken ct) =>
-        {
-            await monitor.StopAsync(ct);
-            await watchdog.CloseWorkersAsync(ct); // Stop closes every worker Chrome; Start opens them again
-            return new { running = monitor.Running };
-        });
+        // Stop ends the checking only. The worker Chromes stay open and are kept signed in: closing one logs it out of TN.
+        app.MapPost("/api/monitor/stop", async (CancellationToken ct) => { await monitor.StopAsync(ct); return new { running = monitor.Running }; });
 
         app.MapPost("/api/devices/import", async (DeviceImportRequest r, CancellationToken ct) =>
         {
@@ -296,16 +304,18 @@ public static partial class Api
             var inRep = filter.StartsWith("rep-", StringComparison.Ordinal) ? (tnRep.Data?.Rows.Select(r => r.Imei).ToHashSet() ?? []) : null;
             // Today's events are read once per request, not per row.
             var perDevice = (await TodayEvents(ct)).GroupBy(e => e.Imei).ToDictionary(g => g.Key, g => g.Count());
-            var rows = s.Devices.Select(d => (Device: d, State: s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei))).Where(x => filter switch
+            var rows = s.Devices.Select(d => (Device: d, State: s.StateOf(d))).Where(x => filter switch
             {
                 _ when inRep is not null => filter == "rep-quiet" ? !inRep.Contains(x.Device.Imei) && x.State.Tn.Confirmed == Status.Inactive : inRep.Contains(x.Device.Imei) && "rep-" + CrossCounts.Box(x.State) == filter, // TN's report, by today's box
                 _ when CrossCounts.Matches(filter, x.State) is { } both => both,
-                _ when ServerCounts.Matches(filter, x.State) is { } own => own, // tn-/apm- active, inactive, unknown: same rule as the tiles
+                _ when ServerCounts.Matches(filter, x.State) is { } own => own && !(x.Device.OffTn && filter.StartsWith("tn-", StringComparison.Ordinal)), // the TN tiles count only devices TN still lists // tn-/apm- active, inactive, unknown: same rule as the tiles
                 "unknown" => x.State.Tn.Confirmed == Status.Unknown || x.State.Apm.Confirmed == Status.Unknown,
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,
-                "not-on-tn" => s.NotOnTn.ContainsKey(x.Device.Imei),
-                _ when filter.StartsWith("cat-", StringComparison.Ordinal) => HasCat(s, x.Device.Imei, filter[4..]),
+                "not-on-tn" => !x.Device.OffTn && s.NotOnTn.ContainsKey(x.Device.Imei),
+                "off-tn" => x.Device.OffTn,
+                "not-in-list" => !x.Device.OffTn && !InTnList(x.Device),
+                _ when filter.StartsWith("cat-", StringComparison.Ordinal) => HasCat(s, x.State, filter[4..]),
                 _ => true
             }).Where(x => q.Length == 0 || x.Device.Imei.Contains(q, StringComparison.OrdinalIgnoreCase) || x.Device.Vehicle.Contains(q, StringComparison.OrdinalIgnoreCase))
                 // Most recently updated first: the newer of TN and APM last data; never-seen devices last.
@@ -323,7 +333,7 @@ public static partial class Api
             var s = store.Read();
             return s.Devices.Select(d =>
             {
-                var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
+                var st = s.StateOf(d);
                 var info = s.Latest(d.Imei);
                 if (Cause(st, info, s.Settings) is not { } c) return null;
                 var since = new[] { st.Tn.Confirmed == Status.Inactive ? st.Tn.LastDataAt ?? st.Tn.Since : null,
@@ -342,7 +352,7 @@ public static partial class Api
             var events = (await journal.ReadEventsAsync(today.AddDays(-90), today, ct)).Where(e => e.Imei == imei).OrderByDescending(e => e.ConfirmedAt).ToList();
             var readings = (await journal.RecentReadingsAsync(imei, 20, ct)).AsEnumerable().Reverse().ToList();
             var catHistory = (await journal.ReadCategoryChangesAsync(today.AddDays(-90), today, ct)).Where(c => c.Imei == imei).OrderByDescending(c => c.At).ToList();
-            return Results.Ok(new { device, state = s.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), events, readings, info = s.Latest(imei), notOnTn = s.NotOnTn.TryGetValue(imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, imei), catHistory });
+            return Results.Ok(new { device, state = s.StateOf(device), events, readings, info = s.Latest(imei), notOnTn = s.NotOnTn.TryGetValue(imei, out var nt) ? nt : (DateTimeOffset?)null, cats = Cats(s, imei), catHistory });
         });
 
         app.MapGet("/api/events", async (HttpRequest req, IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>
@@ -370,7 +380,7 @@ public static partial class Api
             {
                 var full = e with { Findings = await FindingsFor(e, journal, snapshot.Settings, ct) };
                 var node = System.Text.Json.JsonSerializer.SerializeToNode(full, json.Value.SerializerOptions)!.AsObject();
-                node["now"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Status.GetValueOrDefault(e.Imei) ?? DeviceState.New(e.Imei), json.Value.SerializerOptions);
+                node["now"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.StateOf(e.Imei, offTnNow(snapshot).Contains(e.Imei)), json.Value.SerializerOptions);
                 node["info"] = System.Text.Json.JsonSerializer.SerializeToNode(snapshot.Latest(e.Imei), json.Value.SerializerOptions);
                 list.Add(node);
             }
@@ -499,6 +509,7 @@ public static partial class Api
             try { r = cfg.Read(); } catch (Exception e) when (e is IOException or System.Text.Json.JsonException or System.Security.SecurityException) { }
             return Results.Ok(new { address = r?.Address ?? "ws://78.46.190.117:50201/relay/connect", keySet = r is not null, state = agent.State, problem = agent.LastError, remoteLogin = r?.RemoteLogin ?? false, certSha256 = r?.CertSha256 ?? "" });
         });
+        app.MapPost("/api/relay/takeover", (RelayAgentService agent) => { IssueLog.Current?.Write("relay", "info", "Remote viewer: this PC took over the relay"); agent.TakeOver(); return Results.Ok(new { state = "Connecting" }); });
         app.MapPost("/api/relay", (RelayRequest body, RelayConfig cfg, RelayAgentService agent) =>
         {
             RelaySettings? old = null;

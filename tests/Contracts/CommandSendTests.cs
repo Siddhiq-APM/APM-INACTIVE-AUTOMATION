@@ -15,6 +15,11 @@ static class CommandSendTests
         public async Task<CommandReply> SendAsync(string imei, string command, CancellationToken ct)
         { Sent.Add((imei, command)); if (DelayMs > 0) await Task.Delay(DelayMs); return new CommandReply(Ok, Ok ? 200 : 500, Echo ? "device said: " + command : "ok"); }
     }
+    sealed class FakeSim : ISimMakeApi
+    {
+        public string? Make; public List<string> Asked = [];
+        public Task<string?> MakeAsync(string iccid, CancellationToken ct) { Asked.Add(iccid); return Task.FromResult(Make); }
+    }
     sealed class FakeOnline : IApmEvidenceSource
     {
         public HashSet<string> Offline = [];
@@ -38,7 +43,7 @@ static class CommandSendTests
         var imeis = Enumerable.Range(0, 60).Select(Imei).Prepend(Neo).ToList();
         await store.UpdateAsync(s =>
         {
-            s.Settings = s.Settings with { FotaFileNeoway = "NEO.bin", FotaFileQuicktel = "QT.bin", FotaHost = "10.1.1.1", FotaPort = 21 };
+            s.Settings = s.Settings with { FotaFileNeoway = "NEO.bin", FotaFileQuicktel = "QT.bin", FotaHost = "10.1.1.1", FotaPort = 21, FotaFilesBySimMake = "" };
             foreach (var i in imeis)
             {
                 s.Devices.Add(new Device(i, "V", T0)); s.Categories[i] = new() { ["B4"] = new("B4", T0, "") };
@@ -55,7 +60,7 @@ static class CommandSendTests
         foreach (var i in imeis.Take(9)) assign.AssignDevice(lead, i, sup.UserId, T0);
         var audit = new Audit(db); var cmds = new CommandStore(db, audit);
         var read = cmds.Save(lead, new(0, "Read status", "GETSTATUSX", 0, false, true));
-        var fota = cmds.Save(lead, new(0, "Firmware", "SETFOTA{fota},{file}", 1, true, true));
+        var fota = cmds.Save(lead, new(0, "Firmware", "SET FOTA {fota},{file}", 1, true, true));
         var off = cmds.Save(lead, new(0, "Switched off", "NOPEX", 0, false, false));
         var api = new FakeApi(); var ev = new FakeOnline(); var now = T0.AddHours(1); var holder = new List<CommandService>();
         CommandService Make(Func<TimeSpan, CancellationToken, Task>? delay = null) => new(cmds, db, assign, fu, store, ev, api, vault, audit, () => now, delay ?? ((_, _) => Task.CompletedTask));
@@ -66,7 +71,7 @@ static class CommandSendTests
         fu.Open(sup, imeis[1], now);
         var r1 = await svc.SendOneAsync(sup, imeis[1], read.Id, now, default);
         T.True(r1.Sent, "sent"); T.Equal((imeis[1], "GETSTATUSX"), api.Sent[0], "the exact text reached the API");
-        T.True((await Refused(() => svc.SendOneAsync(sup, imeis[1], read.Id, now.AddSeconds(30), default)))!.Contains("last minute"), "not twice within a minute");
+        T.True((await Refused(() => svc.SendOneAsync(sup, imeis[1], read.Id, now.AddSeconds(30), default)))!.Contains("last minute. Try again in 30 seconds."), "not twice within a minute, and it says how long to wait");
         T.True(await Refused(() => svc.SendOneAsync(sup, imeis[1], read.Id, now.AddSeconds(61), default)) is null, "fine after a minute");
         T.True((await Refused(() => svc.SendOneAsync(sup, imeis[10], read.Id, now, default)))!.Contains("not yours"), "support cannot send to a device they do not hold");
         ev.Offline.Add(imeis[2]);
@@ -79,14 +84,42 @@ static class CommandSendTests
 
         // ---- firmware command: file by device type, FTP login from the vault ----
         await svc.SendOneAsync(lead, Neo, fota.Id, now, default);
-        T.Equal("SETFOTA10.1.1.1,21,ftpuser,ftppass9,NEO.bin", api.Sent[^1].Command, "Neoway IMEI gets the Neoway file");
+        T.Equal("SET FOTA 10.1.1.1,21,ftpuser,ftppass9,NEO.bin", api.Sent[^1].Command, "Neoway IMEI gets the Neoway file");
         await svc.SendOneAsync(lead, imeis[5], fota.Id, now, default);
-        T.Equal("SETFOTA10.1.1.1,21,ftpuser,ftppass9,QT.bin", api.Sent[^1].Command, "any other IMEI gets the Quicktel file");
+        T.Equal("SET FOTA 10.1.1.1,21,ftpuser,ftppass9,QT.bin", api.Sent[^1].Command, "any other IMEI gets the Quicktel file");
+        T.True(System.Text.Json.JsonSerializer.Serialize(await svc.PlanAsync(lead, imeis[5], fota.Id, default)).Contains("\"file\":\"QT.bin\""), "the file is shown before sending, for every firmware command");
+        using (var lc = db.Open()) { using var lq = lc.CreateCommand(); lq.CommandText = "SELECT label FROM command_log ORDER BY id DESC LIMIT 1"; T.True(((string)lq.ExecuteScalar()!).Contains("[file QT.bin]"), "and the history names it"); }
         await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFileQuicktel = "" }; return 0; }, false, default);
         T.True((await Refused(() => svc.SendOneAsync(lead, imeis[6], fota.Id, now, default)))!.Contains("firmware file"), "no file set for the type is refused");
         await vault.SaveAsync(new() { ["apmconnect"] = new("apmuser", "apmpass-zzz") }, default);
         T.True((await Refused(() => svc.SendOneAsync(lead, Neo, fota.Id, now.AddMinutes(5), default)))!.Contains("FTP"), "no FTP login is refused");
         await vault.SaveAsync(new() { ["apmconnect"] = new("apmuser", "apmpass-zzz"), ["fota-ftp"] = new("ftpuser", "ftppass9") }, default);
+
+        // ---- Neoway GSM firmware by SIM make (looked up from the ICCID); Quicktel and an empty table keep the old way ----
+        var dets = new ApmDetails(dir); var fakeSim = new FakeSim();
+        CommandService MakeSim() => new(cmds, db, assign, fu, store, ev, api, vault, audit, () => now, (_, _) => Task.CompletedTask, dets, fakeSim);
+        var simSvc = MakeSim();
+        await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFileQuicktel = "QT.bin", FotaFilesBySimMake = "IDEMIA3P=ID.bin\nGND=GN.bin" }; return 0; }, false, default);
+        var t1 = now.AddMinutes(10);
+        T.True((await Refused(() => simSvc.SendOneAsync(lead, Neo, fota.Id, t1, default)))!.Contains("No SIM number"), "no ICCID on record is refused");
+        Directory.CreateDirectory(Path.Combine(dir, "apm-details"));
+        File.WriteAllText(Path.Combine(dir, "apm-details", Neo + ".json"), "{\"at\":\"2026-12-21T07:00:00+00:00\",\"device\":{\"deviceInfo\":{\"sims\":[{\"slot\":2,\"iccid\":\"89910000000000000002\"},{\"slot\":1,\"iccid\":\"8991000000000000001F\"}]}}}");
+        fakeSim.Make = "IDEMIA3P";
+        var rs = await simSvc.SendOneAsync(lead, Neo, fota.Id, t1, default);
+        T.Equal("SET FOTA 10.1.1.1,21,ftpuser,ftppass9,ID.bin", api.Sent[^1].Command, "IDEMIA3P gets its own file"); T.Equal("8991000000000000001F", fakeSim.Asked[^1], "the lowest slot's ICCID is asked");
+        T.True(rs.Message.Contains("SIM make IDEMIA3P") && !rs.Message.Contains("ftppass9"), "the reply names the make and hides the login");
+        fakeSim.Make = "gnd"; await simSvc.SendOneAsync(lead, Neo, fota.Id, t1.AddMinutes(10), default);
+        T.Equal("SET FOTA 10.1.1.1,21,ftpuser,ftppass9,GN.bin", api.Sent[^1].Command, "the make is matched ignoring capitals");
+        var before = api.Sent.Count;
+        fakeSim.Make = "XYZ"; T.True((await Refused(() => simSvc.SendOneAsync(lead, Neo, fota.Id, t1.AddMinutes(20), default)))!.Contains("SIM make XYZ"), "a make not in the table is refused by name");
+        fakeSim.Make = null; T.True((await Refused(() => simSvc.SendOneAsync(lead, Neo, fota.Id, t1.AddMinutes(30), default)))!.Contains("could not be read"), "a failed lookup is refused");
+        T.Equal(before, api.Sent.Count, "refusals sent nothing");
+        var asked = fakeSim.Asked.Count; fakeSim.Make = "GND";
+        await simSvc.SendOneAsync(lead, imeis[5], fota.Id, t1.AddMinutes(40), default);
+        T.Equal("SET FOTA 10.1.1.1,21,ftpuser,ftppass9,QT.bin", api.Sent[^1].Command, "a Quicktel device keeps the device-type file"); T.Equal(asked, fakeSim.Asked.Count, "and the SIM service is not asked");
+        var plan = (await simSvc.PlanAsync(lead, Neo, fota.Id, default)).ToString()!; T.True(plan.Contains("GN.bin") && plan.Contains("GND"), "the preview names make and file");
+        T.True((await simSvc.PlanAsync(lead, imeis[5], fota.Id, default)).ToString()!.Contains("QT.bin"), "a Quicktel device shows its file too");
+        await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFilesBySimMake = "" }; return 0; }, false, default);
 
         // ---- nothing secret in any record ----
         using (var c = db.Open())
@@ -95,7 +128,7 @@ static class CommandSendTests
             {
                 using var q = c.CreateCommand(); q.CommandText = $"SELECT group_concat(COALESCE(detail, outcome, remarks, results, ''), ' ') FROM {table}".Replace("COALESCE(detail, outcome, remarks, results, '')", table switch { "audit" => "detail", "command_log" => "outcome || label", "followup_entries" => "remarks", _ => "results" });
                 var all = q.ExecuteScalar() as string ?? "";
-                T.False(all.Contains("ftppass9") || all.Contains("apmpass-zzz") || all.Contains("GETSTATUSX") || all.Contains("SETFOTA") || all.Contains("apmuser"), "no secret or command text in " + table);
+                T.False(all.Contains("ftppass9") || all.Contains("apmpass-zzz") || all.Contains("GETSTATUSX") || all.Contains("SET FOTA") || all.Contains("8991000000000000001F") || all.Contains("apmuser"), "no secret or command text in " + table);
             }
             using var n = c.CreateCommand(); n.CommandText = "SELECT COUNT(*) FROM followup_entries WHERE remarks LIKE 'Command sent: Read status to " + imeis[1] + "%'";
             T.True((long)n.ExecuteScalar()! >= 1, "the follow-up has a Command sent entry");

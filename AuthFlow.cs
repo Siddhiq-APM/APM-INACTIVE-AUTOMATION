@@ -17,7 +17,35 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
     static Outcome Bad(string message, int status = 400) => new(status, new { error = message });
     const string PolicyText = "Use at least 6 characters, and not the user name.";
 
-    public Outcome State() => new(200, new { setupNeeded = !users.AnyAdmin() });
+    public Outcome State(bool remote = false) => new(200, new { setupNeeded = !users.AnyAdmin(), canRegister = !remote });
+
+    /// <summary>Asked for on the monitoring PC only; the account does nothing until an admin approves it.</summary>
+    public Outcome Register(string username, string displayName, string password, bool remote, DateTimeOffset now)
+    {
+        if (remote) return Bad("New accounts are made in the app on the monitoring PC.", 403);
+        if (!users.AnyAdmin()) return Bad("Create the first admin first.", 409);
+        if (!PasswordOk(username, password)) return Bad(PolicyText);
+        try { users.Register(username, displayName, password); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return Bad(e.Message); }
+        audit.Write(null, "user.register", null, username.Trim(), now);
+        return new(200, new { waiting = true });
+    }
+
+    public Outcome Approve(Session admin, long id, string roleText)
+    {
+        var role = Enum.GetNames<Role>().FirstOrDefault(n => n.Equals(roleText, StringComparison.OrdinalIgnoreCase));
+        if (role is null) return Bad("Role must be Support, Lead or Admin.");
+        if (!users.Approve(id, Enum.Parse<Role>(role))) return Bad("That account is not waiting for approval.", 404);
+        audit.Write(admin.UserId, "user.approve", null, $"user {id} {role}");
+        return new(200, new { id, role });
+    }
+
+    public Outcome Reject(Session admin, long id)
+    {
+        if (!users.Reject(id)) return Bad("That account is not waiting for approval.", 404);
+        audit.Write(admin.UserId, "user.reject", null, $"user {id}");
+        return new(200, new { id });
+    }
 
     /// <summary>The very first admin. Refused from the relay, and once any admin exists.</summary>
     public Outcome Setup(string username, string displayName, string password, bool remote, DateTimeOffset now)
@@ -45,6 +73,7 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
     public Outcome Login(string username, string password, DateTimeOffset now)
     {
         if (users.IsLocked(username, now)) return Bad("Too many wrong attempts. Try again in 15 minutes.", 429);
+        if (users.IsWaiting(username, password)) return Bad("Your account is waiting for an admin to approve it.", 403);
         var user = users.Authenticate(username, password, now);
         if (user is null) return Bad(WrongLogin, 401); // the same words for an unknown name and a wrong password
         audit.Write(user.Id, "login", null, null, now);
@@ -68,7 +97,7 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
         return new(200, new { changed = true });
     }
 
-    public Outcome List() => new(200, users.List().Select(u => new { id = u.Id, username = u.Username, displayName = u.DisplayName, role = u.Role.ToString(), active = u.Active, mustChange = u.MustChange, grants = u.Grants.Split(',', StringSplitOptions.RemoveEmptyEntries) }).ToList());
+    public Outcome List() => new(200, users.List().Select(u => new { id = u.Id, username = u.Username, displayName = u.DisplayName, role = u.Role.ToString(), active = u.Active, mustChange = u.MustChange, pending = u.Pending, grants = u.Grants.Split(',', StringSplitOptions.RemoveEmptyEntries) }).ToList());
 
     static string OneTime() => RandomNumberGenerator.GetString(Alphabet, 16);
 

@@ -5,7 +5,7 @@ namespace ApmIa;
 public static class AlertKind
 {
     public const string Claim = "claim", Assigned = "assigned", HandOver = "handover", Reminder = "reminder", Late = "late",
-        Escalation = "escalation", CategoryChanged = "category", Relapse = "relapse", Stopped = "stopped", Online = "online";
+        Escalation = "escalation", CategoryChanged = "category", Relapse = "relapse", Stopped = "stopped", Online = "online", Sms = "sms", TnLogin = "tnlogin";
 }
 
 public sealed record Alert(long Id, long ToUserId, string Kind, string Subject, string? Imei, DateTimeOffset CreatedAt, DateTimeOffset? DueAt, DateTimeOffset? ReadAt);
@@ -22,6 +22,14 @@ public sealed class AlertService(FollowupDb db)
         q.Parameters.AddWithValue("$i", (object?)imei ?? DBNull.Value); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(at ?? DateTimeOffset.UtcNow));
         q.Parameters.AddWithValue("$d", dueAt is { } d ? FollowupDb.Stamp(d) : DBNull.Value);
         q.ExecuteNonQuery();
+    }
+
+    /// <summary>Tells every active lead and admin that a Chrome worker needs its CAPTCHA; not again while they have that one unread.</summary>
+    public void TnLoggedOut(IEnumerable<User> users, int slot)
+    {
+        var subject = $"TN logged out on Chrome worker {slot + 1}. Someone needs to type the CAPTCHA.";
+        foreach (var u in users.Where(u => u.Active && u.Role is Role.Lead or Role.Admin))
+            if (!For(u.Id, true).Any(a => a.Kind == AlertKind.TnLogin && a.Subject == subject)) Raise(u.Id, AlertKind.TnLogin, subject);
     }
 
     public IReadOnlyList<Alert> For(long userId, bool unreadOnly)
@@ -42,7 +50,7 @@ public sealed class AlertService(FollowupDb db)
     /// held another role when they were raised; and only the newest "you left devices unfinished" notice is kept, as each one replaces the last.</summary>
     public static IEnumerable<Alert> ForRole(IEnumerable<Alert> alerts, Role role)
     {
-        var list = alerts.Where(a => role is Role.Lead or Role.Admin || a.Kind is not (AlertKind.Claim or AlertKind.Late)).ToList();
+        var list = alerts.Where(a => role is Role.Lead or Role.Admin || a.Kind is not (AlertKind.Claim or AlertKind.Late or AlertKind.TnLogin)).ToList();
         var newestStopped = list.Where(a => a.Kind == AlertKind.Stopped).Select(a => (long?)a.Id).Max();
         return list.Where(a => a.Kind != AlertKind.Stopped || a.Id == newestStopped);
     }

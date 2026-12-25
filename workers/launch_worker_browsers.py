@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ia_config
+import tn_session
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES = ROOT / "data" / "profiles"
@@ -82,6 +83,7 @@ def launch_worker(slot: int, portal: str) -> None:
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
     process = subprocess.Popen(args, close_fds=True, creationflags=flags)
     remember_worker_pid(process.pid)
+    tn_session.launched(slot + 1)
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline and not available(port):
         time.sleep(0.25)

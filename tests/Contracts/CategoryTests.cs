@@ -75,13 +75,13 @@ static class CategoryTests
         T.Equal("Cleared:B1", string.Join(",", c4.Select(c => c.Change + ":" + c.Code)), "a recovered reading clears B1 at once");
         T.Equal(Now.AddMinutes(1), c4[0].Since, "clear keeps the period start");
         T.Equal(0, o4.Count, "nothing open");
-        // the others (A1 here) need two clean passes
-        var a1 = new Dictionary<string, string> { ["A1"] = "apm live, tn not" };
+        // the others (B5 here) need two clean passes
+        var a1 = new Dictionary<string, string> { ["B5"] = "stopped" };
         var (oa, _) = Categories.Step("x", none, a1, a1, Clear, Now);
         var (oa2, ca2) = Categories.Step("x", oa, empty, a1, Clear, Now.AddMinutes(1));
-        T.Equal(0, ca2.Count, "one miss does not clear A1");
+        T.Equal(0, ca2.Count, "one miss does not clear B5");
         var (oa3, ca3) = Categories.Step("x", oa2, empty, empty, Clear, Now.AddMinutes(2));
-        T.Equal("Cleared:A1", string.Join(",", ca3.Select(c => c.Change + ":" + c.Code)), "two misses clear A1");
+        T.Equal("Cleared:B5", string.Join(",", ca3.Select(c => c.Change + ":" + c.Code)), "two misses clear B5");
         T.True(c4[0].Evidence.StartsWith("No longer met: main power below 10 V", StringComparison.Ordinal) && c4[0].Evidence.Contains(" · now: TN "), "cleared says which rule stopped and what is true now");
         T.True(Categories.All.All(c => Categories.Rule(c.Code, new MonitorSettings()).Length > 0), "every category has a rule line");
 

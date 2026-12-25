@@ -53,7 +53,7 @@ public static class Reports
         {
             foreach (var d in state.Devices)
             {
-                if (!state.Status.TryGetValue(d.Imei, out var ds)) continue;
+                var ds = state.StateOf(d);
                 foreach (var (sv, ss) in new[] { (Server.Tn, ds.Tn), (Server.Apm, ds.Apm) })
                     if (ss.Confirmed == Status.Inactive)
                         offline.Add((d.Imei, d.Vehicle, sv, ss.Since ?? ss.LastDataAt, LastInactiveReason(d.Imei, sv)));
@@ -67,17 +67,19 @@ public static class Reports
         }
 
         // TN and APM side by side, never merged: each column adds up to the devices uploaded (14 Dec request).
-        var st = state.Devices.Select(d => state.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei)).ToList();
+        var st = state.Devices.Select(state.StateOf).ToList();
+        var onTn = state.Devices.Where(d => !d.OffTn).Select(state.StateOf).ToList(); // the TN column counts what TN still lists, as the live monitor does
         int Count(Func<DeviceState, ServerState> sv, Status x) => st.Count(d => sv(d).Confirmed == x);
+        int TnCount(Status x) => onTn.Count(d => d.Tn.Confirmed == x);
         string Newest(Func<DeviceState, ServerState> sv) => st.Select(d => sv(d).LastDataAt).Max() is { } t ? Time(t) : "";
         var loopsIn = (loops ?? []).Where(l => l.At >= periodStart && l.At < boundary).OrderBy(l => l.At).ToList();
         var summary = new List<string[]>
         {
             new[] { "Summary", "TN server", "APM server" },
-            new[] { "Active now", N(Count(d => d.Tn, Status.Active)), N(Count(d => d.Apm, Status.Active)) },
-            new[] { "Inactive now", N(Count(d => d.Tn, Status.Inactive)), N(Count(d => d.Apm, Status.Inactive)) },
-            new[] { "Unknown now", N(Count(d => d.Tn, Status.Unknown)), N(Count(d => d.Apm, Status.Unknown)) },
-            new[] { "Total devices", N(st.Count), N(st.Count) },
+            new[] { "Active now", N(TnCount(Status.Active)), N(Count(d => d.Apm, Status.Active)) },
+            new[] { "Inactive now", N(TnCount(Status.Inactive)), N(Count(d => d.Apm, Status.Inactive)) },
+            new[] { "Unknown now", N(TnCount(Status.Unknown)), N(Count(d => d.Apm, Status.Unknown)) },
+            new[] { "Total devices", N(onTn.Count), N(st.Count) },
             new[] { "Went offline in period", N(Distinct(Server.Tn, Status.Inactive)), N(Distinct(Server.Apm, Status.Inactive)) },
             new[] { "Came online in period", N(Distinct(Server.Tn, Status.Active)), N(Distinct(Server.Apm, Status.Active)) },
             new[] { "Newest data received (IST)", Newest(d => d.Tn), Newest(d => d.Apm) },
@@ -237,14 +239,15 @@ public static class Reports
 
     /// <summary>The dashboard's cause label for a device now.</summary>
     static string CauseLabel(AppState state, string imei) =>
-        Api.Cause(state.Status.GetValueOrDefault(imei) ?? DeviceState.New(imei), state.Latest(imei), state.Settings)?.Key switch
+        Api.Cause(state.StateOf(imei, state.Devices.Count > 0 && offTn.GetValue(state, x => x.Devices.Where(d => d.OffTn).Select(d => d.Imei).ToHashSet()).Contains(imei)), state.Latest(imei), state.Settings)?.Key switch
         {
             null => "No issue now", "tn-server" => "TN not receiving", "apm-server" => "APM not receiving", "power" => "Power cut",
             "signal" => "Weak signal", "gps" => "No GPS", "battery" => "Battery low", _ => "No data anywhere",
         };
 
-    /// <summary>A device counts once, under its main category: the lowest code (A1 before B6).</summary>
-    static string? MainCode(IEnumerable<string>? codes) => codes?.Order(StringComparer.Ordinal).FirstOrDefault();
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AppState, HashSet<string>> offTn = [];
+    /// <summary>A device counts once, under its main category: the same handover order the follow-up pages use.</summary>
+    static string? MainCode(IEnumerable<string>? codes) => codes is null ? null : Categories.MainCategory(codes);
     static string CodeList(IEnumerable<string>? codes) => codes?.Order(StringComparer.Ordinal).ToList() is { Count: > 0 } l ? string.Join(" + ", l) : "None";
 
     /// <summary>One row per device: cause, TN/APM status with separate date and time, starting category and why, then one cell
@@ -260,7 +263,7 @@ public static class Reports
         var rows = new List<(string? Main, string[] Row)>();
         foreach (var d in state.Devices.Where(d => only is null || only(d.Imei)))
         {
-            var st = state.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
+            var st = state.StateOf(d);
             var info = state.Latest(d.Imei);
             var open = state.Categories.GetValueOrDefault(d.Imei) ?? [];
             var perLoop = loops.Select(l => l.Open.GetValueOrDefault(d.Imei) ?? []).ToList();

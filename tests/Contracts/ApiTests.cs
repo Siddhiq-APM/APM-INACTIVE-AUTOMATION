@@ -33,6 +33,15 @@ static class ApiTests
             foreach (var badFile in new[] { "fw", "my fw.bin", "..\\fw.bin", "a/b.bin", "a\\b.bin", "x,y.bin", ".bin" })
                 T.True(Api.ValidateSettings(new MonitorSettings(FotaFileNeoway: badFile), false) is not null, "refused firmware file: " + badFile);
             T.True(Api.ValidateSettings(new MonitorSettings(FotaHost: "10.0.0.1 "), false) is not null, "host with a space refused");
+            T.True(Api.ValidateSettings(new MonitorSettings(), false) is null, "the shipped SIM make table and address are valid");
+            foreach (var bad in new[] { "IDEMIA3P", "IDEMIA3P=", "A B=x.bin", "A=x.txt", "A=x.bin\nA=y.bin", "A=../x.bin" })
+                T.True(Api.ValidateSettings(new MonitorSettings(FotaFilesBySimMake: bad), false) is not null, "SIM make table refused: " + bad.Replace("\n", "|"));
+            T.True(Api.ValidateSettings(new MonitorSettings(FotaFilesBySimMake: ""), false) is null, "an empty table means the old per-type file");
+            foreach (var bad in new[] { "", "ftp://x/", "78.46.190.117:50001/api", "http://a b/" })
+                T.True(Api.ValidateSettings(new MonitorSettings(SimMakeUrl: bad), false) is not null, "SIM make address refused: " + bad);
+            using (var d = System.Text.Json.JsonDocument.Parse("{\"deviceInfo\":{\"sims\":[{\"slot\":3,\"iccid\":\"8991000000000000003F\"},{\"slot\":2,\"iccid\":\"x/../y\"},{\"slot\":2,\"iccid\":\"89910000000000000002\"}]}}"))
+                T.Equal("89910000000000000002", SimFiles.IccidOf(d.RootElement), "lowest slot with a plain ICCID; a odd value is never put in the address");
+            using (var d = System.Text.Json.JsonDocument.Parse("{\"deviceInfo\":{}}")) T.True(SimFiles.IccidOf(d.RootElement) is null, "no SIMs, no ICCID");
             T.True(Api.ValidateSettings(new MonitorSettings(FotaPort: 0), false) is not null, "port 0 refused");
             T.True(Api.ValidateSettings(new MonitorSettings(WorkerCount: 15), false) is null, "15 workers allowed");
             T.True(Api.ValidateSettings(new MonitorSettings(WorkerCount: 16), false) is not null, "16 workers rejected");

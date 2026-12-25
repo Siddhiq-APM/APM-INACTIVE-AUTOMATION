@@ -9,6 +9,7 @@ public static class AuthApi
     public sealed record DeactivateBody(long? MoveTo);
     public sealed record AccessBody(string[]? Grants);
     public sealed record NewUserBody(string? Username, string? DisplayName, string? Role);
+    public sealed record ApproveBody(string? Role);
 
     // The relay adds this header to every request it forwards, so the PC can tell a remote caller from one on the PC itself.
     static bool Remote(HttpContext c) => c.Request.Headers.ContainsKey("X-ApmIa-Remote");
@@ -54,7 +55,9 @@ public static class AuthApi
         var flow = app.Services.GetRequiredService<AuthFlow>();
         var now = () => DateTimeOffset.UtcNow;
 
-        app.MapGet("/api/auth/state", (HttpContext c) => Run(c, flow.State));
+        app.MapGet("/api/auth/state", (HttpContext c) => Run(c, () => flow.State(Remote(c))));
+        app.MapPost("/api/auth/register", (HttpContext c, SetupBody b) =>
+            Run(c, () => flow.Register(b.Username ?? "", b.DisplayName ?? "", b.Password ?? "", Remote(c), now())));
         app.MapPost("/api/auth/setup", (HttpContext c, SetupBody b) =>
             Run(c, () => flow.Setup(b.Username ?? "", b.DisplayName ?? "", b.Password ?? "", Remote(c), now())));
         app.MapPost("/api/auth/login", (HttpContext c, LoginBody b) => Run(c, () => flow.Login(b.Username ?? "", b.Password ?? "", now())));
@@ -69,6 +72,8 @@ public static class AuthApi
         // Admin only (the guard). From 2.21 also through the relay, which refuses these POSTs unless the viewer is on https.
         app.MapGet("/api/users", (HttpContext c) => Run(c, flow.List));
         app.MapPost("/api/users", (HttpContext c, NewUserBody b) => Run(c, () => flow.CreateUser(Who(c)!, b.Username ?? "", b.DisplayName ?? "", b.Role ?? "")));
+        app.MapPost("/api/users/{id:long}/approve", (HttpContext c, long id, ApproveBody b) => Run(c, () => flow.Approve(Who(c)!, id, b.Role ?? "")));
+        app.MapPost("/api/users/{id:long}/reject", (HttpContext c, long id) => Run(c, () => flow.Reject(Who(c)!, id)));
         app.MapPost("/api/users/{id:long}/access", (HttpContext c, long id, AccessBody b) => Run(c, () => flow.SetAccess(Who(c)!, id, b.Grants)));
         app.MapPost("/api/users/{id:long}/reset", (HttpContext c, long id) => Run(c, () => flow.ResetUser(Who(c)!, id)));
         app.MapPost("/api/users/{id:long}/deactivate", (HttpContext c, long id, DeactivateBody? b) => Run(c, () => flow.DeactivateUser(Who(c)!, id, uid => c.RequestServices.GetRequiredService<AssignmentService>().MoveOpenWork(Who(c)!, uid, b?.MoveTo, now()))));

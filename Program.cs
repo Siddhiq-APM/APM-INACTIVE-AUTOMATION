@@ -13,6 +13,7 @@ builder.Logging.AddConsole();
 var dataDir = Path.GetFullPath(builder.Configuration["Monitor:DataDirectory"] ?? "data", builder.Environment.ContentRootPath);
 var issues = IssueLog.Current = new IssueLog(dataDir);
 builder.Services.AddSingleton(issues);
+builder.Services.AddResponseCompression(o => o.MimeTypes = ["text/javascript", "text/css", "text/html", "application/json"]);
 builder.Logging.AddProvider(new IssueLoggerProvider(issues));
 // Kestrel warns on every start that Program binds the port itself (deliberate): only its errors are issues.
 builder.Logging.AddFilter<IssueLoggerProvider>("Microsoft.AspNetCore.Server.Kestrel", LogLevel.Error);
@@ -29,7 +30,7 @@ builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
 builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>().AddSingleton<AuthFlow>().AddSingleton<AlertService>().AddSingleton<AssignmentService>().AddSingleton<SopService>().AddSingleton<FollowupService>().AddHostedService<ReminderService>().AddSingleton<StoppedService>().AddSingleton<EscalationService>().AddSingleton<WatchService>().AddSingleton<DealerService>().AddSingleton<OverviewService>().AddSingleton<TrackerService>().AddSingleton<TeamService>().AddSingleton<FreshCheckService>(sp => new(sp.GetRequiredService<IApmEvidenceSource>(), sp.GetRequiredService<IReadingSink>(), sp.GetRequiredService<TnQueue>(), sp.GetRequiredService<StateStore>(), sp.GetRequiredService<JournalStore>())).AddSingleton(new ShellKey(dataDir)).AddHostedService<FollowupBackup>(); // accounts (follow-up spec 2026-12-19)
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
-builder.Services.AddSingleton(new ApmDetails(dataDir)).AddSingleton<SnapshotService>().AddSingleton<ContactStore>().AddSingleton<ContactService>().AddSingleton<MyReports>().AddSingleton<FollowupDeviceService>().AddSingleton<CommandStore>().AddSingleton<CommandService>();
+builder.Services.AddSingleton(new ApmDetails(dataDir)).AddSingleton<SnapshotService>().AddSingleton<ContactStore>().AddSingleton<ContactService>().AddSingleton<MyReports>().AddSingleton<FollowupDeviceService>().AddSingleton<CommandStore>().AddSingleton<CommandService>().AddSingleton<SmsQueue>();
 builder.Services.AddSingleton<IProcessRunner, ProcessRunner>().AddSingleton(sp => new WhisperEngine(dataDir, sp.GetRequiredService<IProcessRunner>()))
     .AddSingleton<VoiceInstaller>(_ => new VoiceInstaller(dataDir, new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = true }) { Timeout = TimeSpan.FromHours(2) }));
 // The Testing environment may swap in a canned engine so the page can be tried without the 1.7 GB download.
@@ -43,6 +44,8 @@ builder.Services.AddHttpClient<ApmClient>()
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
 builder.Services.AddHttpClient<ApmCommandApi>().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
 builder.Services.AddSingleton<IApmCommandApi>(sp => sp.GetRequiredService<ApmCommandApi>());
+builder.Services.AddHttpClient<SimMakeApi>().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
+builder.Services.AddSingleton<ISimMakeApi>(sp => sp.GetRequiredService<SimMakeApi>());
 builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<ApmClient>())
     .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
     .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
@@ -51,6 +54,8 @@ builder.Services.AddSingleton<TnListService>().AddHostedService(sp => sp.GetRequ
     .AddHostedService(sp => sp.GetRequiredService<TnScheduler>()).AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var app = builder.Build();
+app.Services.GetRequiredService<TnScheduler>().LoggedOut += slot =>
+    app.Services.GetRequiredService<AlertService>().TnLoggedOut(app.Services.GetRequiredService<UserService>().List(), slot);
 issues.Prune();
 if (IssueLog.StartupMarker(dataDir))
     issues.Write("server", "warning", "The server did not shut down cleanly last time (crash, power cut or forced stop)");
@@ -103,6 +108,7 @@ app.Use(async (context, next) =>
         requestLog.LogError(ex, "Request {Method} {Path} failed", context.Request.Method, context.Request.Path.Value);
         context.Response.StatusCode = 500; await context.Response.WriteAsJsonAsync(new { error = "The operation could not be saved. Check local data access and try again." }); }
 });
+app.UseResponseCompression();
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
@@ -110,7 +116,9 @@ app.UseStaticFiles(new StaticFileOptions
     OnPrepareResponse = context =>
     {
         var name = context.File.Name;
-        if (name.Equals("index.html", StringComparison.OrdinalIgnoreCase) ||
+        // A file asked for with ?v=<release> is cached for a day: a new release changes the tag, so nothing stale is ever used.
+        if (context.Context.Request.Query.ContainsKey("v")) context.Context.Response.Headers.CacheControl = "public, max-age=86400";
+        else if (name.Equals("index.html", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("app.js", StringComparison.OrdinalIgnoreCase))
         {
             context.Context.Response.Headers.CacheControl = "no-store, max-age=0";

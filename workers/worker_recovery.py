@@ -45,7 +45,8 @@ def recover_slot(slot: int, portal: str, force: bool = False) -> bool:
         return True
     stop_slot(slot)
     if port_in_use(slot):
-        print(f"Worker {slot}: port is still occupied; refusing to replace an unknown process.", flush=True)
+        # stderr: the server records it with the failed recovery.
+        print(f"Worker {slot}: port {PORTS[slot-1]} is still in use by a process that is not this worker's Chrome; not replaced.", file=sys.stderr, flush=True)
         return False
     launch_slot(slot, portal)
     return cdp_available(slot)

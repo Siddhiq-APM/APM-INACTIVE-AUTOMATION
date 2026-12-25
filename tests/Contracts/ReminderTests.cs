@@ -102,6 +102,14 @@ static class ReminderTests
         await rem.TickAsync(later.AddHours(5));
         T.Equal(1, alerts.For(a.UserId, false).Count(x => x.Kind == AlertKind.Reminder && x.Imei == Imei(2)), "no reminder for a resumed pause");
         SqliteConnection.ClearAllPools();
+        {
+            var dbL = new FollowupDb(Microsoft.Extensions.Options.Options.Create(new MonitorOptions { DataDirectory = Path.Combine(Path.GetTempPath(), "apmia-" + Guid.NewGuid().ToString("N")) }), new TestEnv(Path.GetTempPath())); dbL.Migrate();
+            var uL = new UserService(dbL); var aL = new AlertService(dbL);
+            var (s1, l1, a1) = (uL.Create("s", "s", Role.Support, "Alpha-Bravo-1234").Id, uL.Create("l", "l", Role.Lead, "Alpha-Bravo-1234").Id, uL.Create("a", "a", Role.Admin, "Alpha-Bravo-1234").Id);
+            aL.TnLoggedOut(uL.List(), 2); aL.TnLoggedOut(uL.List(), 2);
+            T.Equal(1, aL.For(l1, true).Count(x => x.Kind == AlertKind.TnLogin && x.Subject.Contains("worker 3")), "a lead is told which worker, once while unread");
+            T.Equal(1, aL.For(a1, true).Count, "so is an admin"); T.Equal(0, aL.For(s1, true).Count, "a Support user is not");
+        }
         T.Equal("Device 861329081190358 is due for follow-up today.", AlertService.FullImei("Device 190358 is due for follow-up today.", "861329081190358"), "an old alert that names the last digits shows the whole IMEI");
         T.Equal("Device 861329081190358 is due", AlertService.FullImei("Device 861329081190358 is due", "861329081190358"), "a full IMEI is left alone");
     }

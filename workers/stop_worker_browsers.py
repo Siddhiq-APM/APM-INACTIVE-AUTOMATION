@@ -23,14 +23,15 @@ def owned_worker_slot(command: str, root: Path) -> int | None:
     if re.search(r'(?:^|\s)--type(?:=|\s)', command, re.I):
         return None
     port = re.search(r'(?:^|\s)--remote-debugging-port=(\d+)(?=\s|$)', command, re.I)
-    profile = re.search(r'(?:^|\s)--user-data-dir=(?:"([^"]+)"|(\S+))', command, re.I)
+    # Windows quotes the whole argument when the folder has spaces ("--user-data-dir=C:\Program Files\..."), or only the value.
+    profile = re.search(r'(?:^|\s)(?:"--user-data-dir=([^"]+)"|--user-data-dir=(?:"([^"]+)"|(\S+)))', command, re.I)
     if not port or not profile:
         return None
     try:
         slot = PORTS.index(int(port.group(1)))
     except ValueError:
         return None
-    actual = ntpath.normcase(ntpath.normpath(profile.group(1) or profile.group(2)))
+    actual = ntpath.normcase(ntpath.normpath(next(g for g in profile.groups() if g)))
     parent = ntpath.normcase(ntpath.normpath(ntpath.join(str(root), "data", "profiles")))
     if ntpath.dirname(actual) != parent:
         return None

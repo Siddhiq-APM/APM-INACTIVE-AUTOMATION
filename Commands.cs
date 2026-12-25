@@ -5,21 +5,25 @@ namespace ApmIa;
 /// <summary>One command a person may send through APM Connect. Who = the lowest role that may send it (0 Support, 1 Lead, 2 Admin).</summary>
 public sealed record AllowedCommand(int Id, string Label, string Text, int Who, bool TakesFile, bool Active);
 
-/// <summary>Command text is sent as one token: no space, tab or line break of any kind, so it cannot be altered on the way.</summary>
+/// <summary>Command text: ordinary spaces are fine (SET SLEEP 30,90); tabs, line breaks, odd or invisible spaces and control characters are not, so it cannot be altered on the way.</summary>
 public static class CommandText
 {
     public const int MaxLength = 160;
     public const string FileMark = "{file}";
+    /// <summary>Never sent from here, with or without spaces inside the name.</summary>
+    static readonly string[] Dangerous = ["MRESET", "VRESET", "SETDEFAULT", "SETDFTP"];
 
     public static string? Check(string? text, bool takesFile = false)
     {
         if (string.IsNullOrEmpty(text)) return "Enter the command.";
         if (text.Length > MaxLength) return $"Command can be at most {MaxLength} characters.";
+        if (text[0] == ' ' || text[^1] == ' ') return "Command cannot start or end with a space.";
         foreach (var ch in text)
         {
-            if (char.IsWhiteSpace(ch) || ch is '\u200B' or '\u200C' or '\u200D' or '\uFEFF' or '\u2060') return "Command cannot contain spaces.";
+            if (ch != ' ' && char.IsWhiteSpace(ch) || ch is '\u200B' or '\u200C' or '\u200D' or '\uFEFF' or '\u2060') return "Command cannot contain tabs, line breaks or hidden spaces.";
             if (char.IsControl(ch)) return "Command cannot contain control characters.";
         }
+        if (Dangerous.Any(d => text.Replace(" ", "").Contains(d, StringComparison.OrdinalIgnoreCase))) return "That command resets or re-programs the device and cannot be sent from here.";
         var marks = text.Split(FileMark).Length - 1;
         if (takesFile && marks != 1) return "A firmware command needs exactly one {file} where the file name goes.";
         if (!takesFile && marks != 0) return "{file} can only be used in a firmware command.";
@@ -34,7 +38,7 @@ public sealed class CommandStore(FollowupDb db, Audit audit)
     public List<AllowedCommand> List(Role viewer, bool activeOnly = false)
     {
         using var c = db.Open(); using var q = c.CreateCommand();
-        q.CommandText = "SELECT id, label, text, who, takes_file, active FROM allowed_commands WHERE who <= $r " + (activeOnly ? "AND active = 1 " : "") + "ORDER BY label";
+        q.CommandText = "SELECT id, label, text, who, takes_file, active FROM allowed_commands WHERE who <= $r " + (activeOnly ? "AND active = 1 " : "") + "AND label NOT LIKE 'Custom%' ORDER BY label";
         q.Parameters.AddWithValue("$r", (int)viewer);
         using var r = q.ExecuteReader(); var all = new List<AllowedCommand>();
         while (r.Read()) all.Add(Row(r));
@@ -48,17 +52,26 @@ public sealed class CommandStore(FollowupDb db, Audit audit)
         using var r = q.ExecuteReader(); return r.Read() ? Row(r) : null;
     }
 
-    /// <summary>Admin only: the one reserved "Custom (admin)" command, set to the text typed. Sending it then goes through the same checks, log and batch as any other command.</summary>
-    public const string CustomLabel = "Custom (admin)";
-    static readonly string[] Dangerous = ["MRESET", "VRESET", "SETDEFAULT", "SETDFTP"];
+    /// <summary>Anyone may type a command. Each distinct text is kept as its own command (labelled with the text, so the log says what went out);
+    /// sending it then goes through the same checks, device rules, log and batch as any other. Firmware stays with the admin.</summary>
+    public const string CustomLabel = "Custom";
     public AllowedCommand SaveCustom(Session s, string? text)
     {
-        if (s.Role != Role.Admin) throw new ForbiddenException("Only an admin can send a custom command.");
         text = (text ?? "").Trim();
         if (CommandText.Check(text) is { } err) throw new ClaimRefused(err);
-        if (Dangerous.Any(d => text.Contains(d, StringComparison.OrdinalIgnoreCase))) throw new ClaimRefused("That command resets or re-programs the device and cannot be sent from here.");
-        var id = List(Role.Admin).FirstOrDefault(x => x.Label == CustomLabel)?.Id ?? 0;
-        return Save(s, new(id, CustomLabel, text, 2, false, true));
+        var squeezed = text.Replace(" ", "");
+        var firmware = squeezed.Contains("FOTA", StringComparison.OrdinalIgnoreCase) || squeezed.Contains("MOTA", StringComparison.OrdinalIgnoreCase);
+        if (firmware && s.Role != Role.Admin) throw new ForbiddenException("Firmware commands cannot be typed here. Use the firmware command from the list.");
+        // A firmware command carries the FTP login: only the admin may send it again (who = 2) and the label, which is logged, never shows its text.
+        // A long label is longer than "Custom: " plus any short text, so typing one command's label can never land on another command.
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..12];
+        var label = firmware ? CustomLabel + " firmware: " + hash : CustomLabel + ": " + (text.Length <= 50 ? text : text[..38] + "… " + hash);
+        var who = firmware ? 2 : 0;
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "INSERT INTO allowed_commands(label, text, who, takes_file, active) VALUES($l, $t, $w, 0, 1) ON CONFLICT(label) DO UPDATE SET active = 1 WHERE text = $t RETURNING id"; // never rewrites a command someone may have queued
+        q.Parameters.AddWithValue("$l", label); q.Parameters.AddWithValue("$t", text); q.Parameters.AddWithValue("$w", who);
+        var id = q.ExecuteScalar() is long n ? (int)n : throw new ClaimRefused("Another command already has that name. Change the text slightly.");
+        return new(id, label, text, who, false, true);
     }
 
     static void RequireManager(Session s) { if (s.Role is not (Role.Lead or Role.Admin)) throw new ForbiddenException("Only a team lead or admin can manage commands."); }
@@ -68,6 +81,7 @@ public sealed class CommandStore(FollowupDb db, Audit audit)
         RequireManager(s);
         var label = (c.Label ?? "").Trim();
         if (label.Length is 0 or > 60) throw new ClaimRefused("Label must be 1 to 60 characters.");
+        if (label.StartsWith(CustomLabel, StringComparison.OrdinalIgnoreCase)) throw new ClaimRefused("A label cannot start with \"Custom\": that name is used for typed commands.");
         if (c.Who is < 0 or > 2) throw new ClaimRefused("Choose who may send it.");
         if (CommandText.Check(c.Text, c.TakesFile) is { } err) throw new ClaimRefused(err);
         // Only an admin may keep a command that no one else can send.
