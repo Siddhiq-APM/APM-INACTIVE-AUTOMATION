@@ -334,10 +334,15 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
         }
     }
 
+    /// <summary>A worker (0-based) has just shown TN's login form and was working until now.</summary>
+    public event Action<int>? LoggedOut;
+
     void SessionBroken(int slot)
     {
         lock (sessionGate)
         {
+            if (!trust.Broken(slot))
+                try { LoggedOut?.Invoke(slot); } catch (Exception e) { log.LogWarning(e, "TN worker {Slot}: the logout alert failed.", slot + 1); }
             trust.MarkBroken(slot);
             monitor.TnSessionError = SessionMessage(Enumerable.Range(0, Workers.Max).Where(trust.Broken));
         }

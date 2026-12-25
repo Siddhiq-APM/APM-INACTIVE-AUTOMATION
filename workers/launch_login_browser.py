@@ -19,6 +19,7 @@ import urllib.request
 from playwright.async_api import async_playwright
 import ia_config
 from login_lock import LoginLock
+import tn_session
 from tn_state import page_state
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,7 +58,7 @@ def load_credentials() -> dict:
         if username and password:
             supplied[portal] = {"Username": username, "Password": password}
     if not supplied:
-        print("Credentials were not supplied via environment; autofill disabled.", file=sys.stderr, flush=True)
+        print("AUTOFILL: no TN login is saved, or it could not be read. Save it again in Settings.", flush=True)
     return supplied
 
 async def tn_captcha_ready_for_manual_entry(page, user: str, secret: str) -> bool:
@@ -115,7 +116,7 @@ async def _autofill_locked(page, portal: str, credentials: dict) -> None:
                 break
         password_field = page.locator("#password:visible, input[type='password']:visible, input[placeholder*='password' i]:visible").first
         if user_field is None or await password_field.count() == 0:
-            print(f"Login form not ready for {portal}; will retry while Chrome remains open.", flush=True)
+            print(f"AUTOFILL: the {portal} login form is not ready; trying again.", flush=True)
             return
         # TN/APM briefly place a jQuery blockUI overlay over the form while
         # loading session data. Playwright sees the input, but the overlay
@@ -125,7 +126,7 @@ async def _autofill_locked(page, portal: str, credentials: dict) -> None:
             await overlay.wait_for(state="hidden", timeout=10000)
         except Exception:
             if await overlay.count():
-                print(f"Login form is still covered by a portal loading overlay for {portal}; retrying after it clears.", flush=True)
+                print(f"AUTOFILL: the {portal} login form is covered by a loading screen; trying again.", flush=True)
                 return
         await user_field.click(timeout=8000)
         await user_field.fill(user)
@@ -144,7 +145,7 @@ async def _autofill_locked(page, portal: str, credentials: dict) -> None:
         await page.wait_for_timeout(700)
         password_field = page.locator("#password:visible, input[type='password']:visible, input[placeholder*='password' i]:visible").first
         if await password_field.count() == 0:
-            print(f"Password control not ready for {portal}; will retry while Chrome remains open.", flush=True)
+            print(f"AUTOFILL: the {portal} password box is not ready; trying again.", flush=True)
             return
         # APM Connect's custom password control can clear a programmatic fill
         # while it hydrates. Type it after focusing and verify the DOM value.
@@ -153,7 +154,7 @@ async def _autofill_locked(page, portal: str, credentials: dict) -> None:
             await overlay.wait_for(state="hidden", timeout=5000)
         except Exception:
             if await overlay.count():
-                print(f"Password control is still covered by a portal loading overlay for {portal}; retrying.", flush=True)
+                print(f"AUTOFILL: the {portal} password box is covered by a loading screen; trying again.", flush=True)
                 return
         await password_field.click(timeout=8000)
         await password_field.fill(password)
@@ -173,10 +174,10 @@ async def _autofill_locked(page, portal: str, credentials: dict) -> None:
                 await password_field.fill("")
                 await password_field.press_sequentially(password, delay=35)
             if await password_field.input_value() != password:
-                print(f"Password verification failed for {portal}; submit skipped.", flush=True)
+                print(f"AUTOFILL: the {portal} password did not stay in its box.", flush=True)
                 return
         except Exception as error:
-            print(f"Password verification failed for {portal}: {type(error).__name__}", flush=True)
+            print(f"AUTOFILL: the {portal} password could not be checked ({type(error).__name__}).", flush=True)
             return
         if portal == "apmconnect":
             submit = page.locator("button[type='submit']:visible, input[type='submit']:visible").first
@@ -194,7 +195,7 @@ async def _autofill_locked(page, portal: str, credentials: dict) -> None:
         else:
             print(f"Autofilled {portal} credentials; CAPTCHA remains manual.", flush=True)
     except Exception as error:
-        print(f"Could not autofill {portal}: {type(error).__name__}", flush=True)
+        print(f"AUTOFILL: could not fill the {portal} form ({type(error).__name__}).", flush=True)
 
 
 def write_status(tn_ok: bool, apm_ok: bool, apm_error: str | None = None,
@@ -267,6 +268,7 @@ def start_chrome() -> None:
                 "--new-window", "--start-maximized", ia_config.TN_URL]
         process = subprocess.Popen(args, close_fds=True, creationflags=flags)
         remember_worker_pid(process.pid)
+        tn_session.launched(slot + 1)
         # A previously elevated Chrome instance can leave the visible profile
         # unusable to this process (Chrome exits with a ProcessSingleton access
         # error). Retry once with an isolated runtime profile; this keeps the
@@ -391,12 +393,22 @@ async def main() -> None:
             for page in pages:
                 install_safe_dialog_handler(page)
             states = await asyncio.gather(*(page_state(page) for page in pages))
+            for slot, port in WORKERS:  # keep each worker's sign-in, and give it back to a freshly launched Chrome
+                browser = browsers.get(port)
+                mine = [(p, s) for p, s in zip(pages, states) if browser and p.context in browser.contexts]
+                if not mine:
+                    continue
+                page, state = next((m for m in mine if m[1] == "in"), mine[0])
+                try:
+                    await asyncio.wait_for(tn_session.keep(page.context, page, slot + 1, state), 50)
+                except Exception as error:  # never let one worker's session stop the others
+                    print(f"AUTOFILL: the saved sign-in of worker {slot + 1} could not be kept or restored ({type(error).__name__}).", flush=True)
             for page, state in zip(pages, states):
                 if state == "login":  # dead pages are reloaded by the server, which owns the tab while it checks
                     try:
                         await asyncio.wait_for(autofill(page, TARGET_PORTAL, credentials), 60)
                     except asyncio.TimeoutError:  # one hung page must not stop the others being filled
-                        print("Autofill timed out on one page.", flush=True)
+                        print("AUTOFILL: filling one worker's form timed out.", flush=True)
             if not MONITOR_MODE and (fronted is None or await authenticated(fronted, "tn")):
                 # Walk the operator through each logged-out worker in turn: one CAPTCHA per tab.
                 fronted = None

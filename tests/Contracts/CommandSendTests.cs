@@ -71,7 +71,7 @@ static class CommandSendTests
         fu.Open(sup, imeis[1], now);
         var r1 = await svc.SendOneAsync(sup, imeis[1], read.Id, now, default);
         T.True(r1.Sent, "sent"); T.Equal((imeis[1], "GETSTATUSX"), api.Sent[0], "the exact text reached the API");
-        T.True((await Refused(() => svc.SendOneAsync(sup, imeis[1], read.Id, now.AddSeconds(30), default)))!.Contains("last minute"), "not twice within a minute");
+        T.True((await Refused(() => svc.SendOneAsync(sup, imeis[1], read.Id, now.AddSeconds(30), default)))!.Contains("last minute. Try again in 30 seconds."), "not twice within a minute, and it says how long to wait");
         T.True(await Refused(() => svc.SendOneAsync(sup, imeis[1], read.Id, now.AddSeconds(61), default)) is null, "fine after a minute");
         T.True((await Refused(() => svc.SendOneAsync(sup, imeis[10], read.Id, now, default)))!.Contains("not yours"), "support cannot send to a device they do not hold");
         ev.Offline.Add(imeis[2]);
@@ -87,6 +87,8 @@ static class CommandSendTests
         T.Equal("SET FOTA 10.1.1.1,21,ftpuser,ftppass9,NEO.bin", api.Sent[^1].Command, "Neoway IMEI gets the Neoway file");
         await svc.SendOneAsync(lead, imeis[5], fota.Id, now, default);
         T.Equal("SET FOTA 10.1.1.1,21,ftpuser,ftppass9,QT.bin", api.Sent[^1].Command, "any other IMEI gets the Quicktel file");
+        T.True(System.Text.Json.JsonSerializer.Serialize(await svc.PlanAsync(lead, imeis[5], fota.Id, default)).Contains("\"file\":\"QT.bin\""), "the file is shown before sending, for every firmware command");
+        using (var lc = db.Open()) { using var lq = lc.CreateCommand(); lq.CommandText = "SELECT label FROM command_log ORDER BY id DESC LIMIT 1"; T.True(((string)lq.ExecuteScalar()!).Contains("[file QT.bin]"), "and the history names it"); }
         await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFileQuicktel = "" }; return 0; }, false, default);
         T.True((await Refused(() => svc.SendOneAsync(lead, imeis[6], fota.Id, now, default)))!.Contains("firmware file"), "no file set for the type is refused");
         await vault.SaveAsync(new() { ["apmconnect"] = new("apmuser", "apmpass-zzz") }, default);
@@ -116,7 +118,7 @@ static class CommandSendTests
         await simSvc.SendOneAsync(lead, imeis[5], fota.Id, t1.AddMinutes(40), default);
         T.Equal("SET FOTA 10.1.1.1,21,ftpuser,ftppass9,QT.bin", api.Sent[^1].Command, "a Quicktel device keeps the device-type file"); T.Equal(asked, fakeSim.Asked.Count, "and the SIM service is not asked");
         var plan = (await simSvc.PlanAsync(lead, Neo, fota.Id, default)).ToString()!; T.True(plan.Contains("GN.bin") && plan.Contains("GND"), "the preview names make and file");
-        T.True((await simSvc.PlanAsync(lead, imeis[5], fota.Id, default)).ToString()!.Contains("applies = False"), "no preview line for Quicktel");
+        T.True((await simSvc.PlanAsync(lead, imeis[5], fota.Id, default)).ToString()!.Contains("QT.bin"), "a Quicktel device shows its file too");
         await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFilesBySimMake = "" }; return 0; }, false, default);
 
         // ---- nothing secret in any record ----

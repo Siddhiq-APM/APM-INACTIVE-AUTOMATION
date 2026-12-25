@@ -22,6 +22,13 @@ static class RelayTests
             T.True(RelayRules.Allowed("GET", p), "allowed " + p);
             T.True(RelayRules.Allowed("HEAD", p), "head " + p);
         }
+        // Every script the sign-in page adds must reach a remote viewer too (qr.js was missing: no QR code on the website).
+        var repo = new DirectoryInfo(AppContext.BaseDirectory); while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "Relay.cs"))) repo = repo.Parent;
+        var scripts = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(repo!.FullName, "wwwroot", "login.js")), @"'(/[\w.-]+\.js)\?v=");
+        T.True(scripts.Count >= 3, "found the scripts login.js loads");
+        foreach (System.Text.RegularExpressions.Match m in scripts) T.True(RelayRules.Allowed("GET", m.Groups[1].Value + "?v=1"), "allowed " + m.Groups[1].Value);
+        T.False(RelayRules.Allowed("POST", "/api/auth/register"), "nobody registers through the relay");
+        T.True(RelayRules.Allowed("POST", "/api/users/5/approve") && RelayRules.IsCredentialPost("POST", "/api/users/5/reject"), "an admin approves remotely, over https only");
         foreach (var p in new[] { "/api/settings", "/api/credentials", "/api/storage", "/api/monitor/stop", "/api/data/clear",
             "/api/../api/settings", "/api/%2e%2e/settings", "//api/settings", "/API/SETTINGS", "/api/status/", "/api/devices/x/../../settings",
             "/api/devices/86132908115537a", "/api\\settings", "/relay/connect", "/app.js/", "/data/state.json", "" })
@@ -77,6 +84,7 @@ static class RelayTests
         finally { try { Directory.Delete(dir, true); } catch { } }
 
         await EndToEnd();
+        await NoSharedCookie();
         await RetryOnDrop();
         await SecondPc();
         await OwnCertificate();
@@ -168,6 +176,34 @@ static class RelayTests
             stop2.Cancel(); try { await a2; } catch (OperationCanceledException) { }
         }
         finally { hang.TrySetResult(); await relay.StopAsync(); await local.StopAsync(); }
+    }
+
+    /// <summary>The PC's own link to the app never keeps a viewer's login: one person's cookie must not answer the next caller (a phone, or nobody).</summary>
+    static async Task NoSharedCookie()
+    {
+        var (local, localUrl) = await Start(app =>
+        {
+            app.MapPost("/api/auth/login", (HttpResponse r) => { r.Cookies.Append("apm_session", "WEBUSER", new CookieOptions { Path = "/", HttpOnly = true }); return "in"; });
+            app.MapGet("/api/followup/who", (HttpRequest r) => "[" + r.Headers.Cookie.ToString() + "]");
+        });
+        var hub = new RelayHub("test-key-0123456789", null, _ => true);
+        var (relay, relayUrl) = await Start(hub.Map);
+        var ws = new Uri(relayUrl.ToString().Replace("http://", "ws://") + "relay/connect");
+        using var viewer = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = relayUrl, Timeout = TimeSpan.FromSeconds(30) };
+        using var http = RelayAgent.LocalClient();
+        try
+        {
+            using var stop = new CancellationTokenSource();
+            var agent = Task.Run(() => RelayAgent.RunAsync(ws, "test-key-0123456789", localUrl, http, null, stop.Token, () => true));
+            for (var i = 0; i < 100 && !hub.Connected; i++) await Task.Delay(50);
+            var login = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login"); login.Headers.Add("X-APM-Request", "local");
+            (await viewer.SendAsync(login)).EnsureSuccessStatusCode();
+            T.Equal("[]", await viewer.GetStringAsync("/api/followup/who"), "a visitor with no cookie is not the last person who signed in");
+            var phone = new HttpRequestMessage(HttpMethod.Get, "/api/followup/who"); phone.Headers.Add("Cookie", "apm_session=PHONE");
+            T.Equal("[apm_session=PHONE]", await (await viewer.SendAsync(phone)).Content.ReadAsStringAsync(), "the phone's own token goes alone");
+            stop.Cancel(); try { await agent; } catch (OperationCanceledException) { }
+        }
+        finally { await relay.StopAsync(); await local.StopAsync(); }
     }
 
     /// <summary>A second PC does not push the first one off the relay unless it says so.</summary>

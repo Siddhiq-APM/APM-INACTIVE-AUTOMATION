@@ -7,7 +7,7 @@ A small private Android app. It sends the SMS commands a team lead queues on the
 ## Set up
 1. Install the app. Allow SMS and notifications when asked.
 2. On the PC: Settings > Commands > SMS phone > Make a pairing code (works once, 10 minutes). 
-3. In the app: press **Scan the code on the PC** and point the camera at the code shown on the PC. It fills in the relay address, the certificate fingerprint and the one-time code and pairs. Then press Start. (Typing the code instead also works: the relay address and fingerprint are pre-filled from `gradle.properties`, which must match Settings > Remote viewer on the PC.)
+3. In the app: press **Scan the code on the PC** and point the camera at the code shown on the PC. It fills in the relay address, the certificate fingerprint and the one-time code and pairs. It starts by itself. (Typing the code instead also works: the relay address and fingerprint are pre-filled from `gradle.properties`, which must match Settings > Remote viewer on the PC.)
 4. On the phone: turn off battery saving for this app, or Android may stop it.
 
 ## Rules the phone keeps

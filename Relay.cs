@@ -24,7 +24,7 @@ public static partial class RelayRules
 {
     static readonly HashSet<string> Exact = new(StringComparer.Ordinal)
     {
-        "/", "/index.html", "/app.js", "/login.js", "/followup.js", "/styles.css", "/logo.png", "/favicon.ico", "/api/me", "/api/auth/state",
+        "/", "/index.html", "/app.js", "/login.js", "/followup.js", "/qr.js", "/styles.css", "/logo.png", "/favicon.ico", "/api/me", "/api/auth/state",
         "/api/status", "/api/attention", "/api/categories", "/api/devices", "/api/events", "/api/health", "/api/issues",
         "/api/reports/summary.xlsx", "/api/reports/categories.xlsx", "/api/reports/status-now.xlsx", "/api/reports/logs.zip", "/api/diagnostics.zip", "/api/users",
     };
@@ -37,7 +37,7 @@ public static partial class RelayRules
     [GeneratedRegex(@"^/api/followup/[A-Za-z0-9._/-]+$", RegexOptions.CultureInvariant)]
     private static partial Regex FollowupPattern();
     // Admin user management (add, new one-time password, deactivate): the PC still checks the session and the Admin role.
-    [GeneratedRegex(@"^/api/users/\d{1,9}/(reset|deactivate|access)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^/api/users/\d{1,9}/(reset|deactivate|access|approve|reject)$", RegexOptions.CultureInvariant)]
     private static partial Regex UserPattern();
     [GeneratedRegex(@"^apm_session=[A-Za-z0-9_-]{1,200}$", RegexOptions.CultureInvariant)]
     private static partial Regex SessionPair();
@@ -374,6 +374,10 @@ public static class RelayCert
 public static class RelayAgent
 {
     public enum Outcome { Closed, WrongKey, Busy }
+
+    /// <summary>The client the agent asks this PC's own app with. No cookie jar: every request carries only its own caller's session,
+    /// so one person's sign-in can never answer a phone or a visitor who has none.</summary>
+    public static HttpClient LocalClient() => new(new SocketsHttpHandler { UseCookies = false, UseProxy = false, AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
     /// <summary>Runs one connection until it closes. Throws on connect errors.</summary>
     /// <param name="remoteLogin">Whether this PC allows people to sign in through the relay (only ever true on a wss:// relay address).</param>

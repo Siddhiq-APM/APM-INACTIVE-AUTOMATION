@@ -30,4 +30,21 @@ class RulesTest {
     @Test fun emptyAndTooLongAreRefused() { assertFalse(Rules.commandOk("")); assertFalse(Rules.commandOk("A".repeat(161))) }
     @Test fun numbersMustBePlain() { assertTrue(Rules.numberOk("+911000000001")); assertTrue(Rules.numberOk("1000000001")); assertFalse(Rules.numberOk("x/../y")); assertFalse(Rules.numberOk("12")) }
     @Test fun repliesMatchOnLastDigits() { assertTrue(Rules.sameNumber("+911000000001", "01000000001")); assertFalse(Rules.sameNumber("+911000000001", "+912000000002")) }
+    private fun e(id: Long, imei: String, reply: String = "") = Entry(id, imei, "", "", "", "", "", id, "sent", reply, "")
+    @Test fun activityIsGroupedByDeviceNewestFirst() {
+        val g = byDevice(listOf(e(4, "860000000000002"), e(3, "860000000000001", "OK"), e(2, "860000000000002", "A"), e(1, "860000000000001")), "")
+        assertEquals(listOf("860000000000002", "860000000000001"), g.map { it.first })
+        assertEquals(listOf(4L, 2L), g[0].second.map { it.id })
+    }
+    @Test fun activitySearchMatchesAnyPartOfTheImei() {
+        val all = listOf(e(2, "860000000000002"), e(1, "860000000000001"))
+        assertEquals(listOf("860000000000001"), byDevice(all, " 0001 ").map { it.first })
+        assertEquals(2, byDevice(all, "").size)
+        assertTrue(byDevice(all, "999").isEmpty())
+    }
+    @Test fun firmwareFileIsReadFromTheCommand() {
+        assertEquals("QT.bin", Rules.firmwareFile("SET FOTA 10.1.1.1,21,u,****,QT.bin"))
+        assertEquals("G.bin", Rules.firmwareFile("set mota 10.1.1.1,21,u,****,G.bin"))
+        assertEquals("", Rules.firmwareFile("GETVSTATUS"))
+    }
 }

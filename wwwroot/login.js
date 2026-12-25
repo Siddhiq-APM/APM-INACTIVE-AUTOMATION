@@ -37,13 +37,29 @@
   const remember = () => el('label', { class: 'remember' }, el('input', { type: 'checkbox', name: 'remember', checked: '' }), ' Remember me on this browser');
   // "Remember me" hands the password to the browser's own password manager (Chrome asks once, then fills it and signs in by itself). The app never keeps it.
   const keep = (v) => { try { if (v.remember && window.PasswordCredential) navigator.credentials.store(new PasswordCredential({ id: v.username, password: v.password, name: v.username })); } catch { /* the browser said no */ } };
-  const loginForm = () => form('Sign in', 'APM Inactive Automation', [field('User name', 'username', 'text', 'username'), field('Password', 'password', 'password', 'current-password'), remember()], 'Sign in',
+  const signIn = () => form('Sign in', 'APM Inactive Automation', [field('User name', 'username', 'text', 'username'), field('Password', 'password', 'password', 'current-password'), remember()], 'Sign in',
     async (v, fail) => {
       const r = await send('/api/auth/login', v);
       if (!r.ok) return fail(r.data.error || 'Could not sign in.');
       keep(v);
       r.data.mustChange ? changeForm(v.password) : enter();
     });
+  const loginForm = () => { const f = signIn(); if (canRegister) f.append(link('New user? Register', registerForm)); };
+
+  // New here: pick a user name and password, then wait for an admin to approve and give a role. Offered on the monitoring PC only.
+  const registerForm = () => {
+    const f = form('New user', 'Choose your own user name and password. An admin then approves you and gives your role.',
+      [field('User name', 'username', 'text', 'username'), field('Your name', 'displayName', 'text', 'name'), field('Password', 'password', 'password', 'new-password'), field('Repeat password', 'again', 'password', 'new-password')], 'Register',
+      async (v, fail) => {
+        if (v.password !== v.again) return fail('The two passwords are not the same.');
+        const r = await send('/api/auth/register', { username: v.username, displayName: v.displayName, password: v.password });
+        if (!r.ok) return fail(r.data.error || 'Could not register.');
+        loginForm(); gate.querySelector('.gate-error').textContent = 'Registered. Sign in after an admin approves you.';
+      });
+    f.append(link('Already registered? Sign in', loginForm));
+  };
+  const link = (text, go) => { const b = el('button', { type: 'button', class: 'button secondary', text }); b.addEventListener('click', go); return b; };
+  let canRegister = false;
 
   const setupForm = () => form('Create the first admin', 'No accounts exist yet. This account manages everyone else. Use a password of at least 6 characters.',
     [field('User name', 'username', 'text', 'username'), field('Your name', 'displayName', 'text', 'name'), field('Password', 'password', 'password', 'new-password'), field('Repeat password', 'again', 'password', 'new-password')], 'Create admin',
@@ -74,13 +90,14 @@
     const out = el('button', { class: 'button secondary', type: 'button', text: 'Sign out' });
     out.addEventListener('click', async () => { try { await navigator.credentials?.preventSilentAccess(); } catch { /* nothing saved */ } await send('/api/auth/logout', {}); location.reload(); });
     document.querySelector('.topbar')?.append(el('span', { class: 'who' }, el('b', { text: me.displayName }), ' · ' + me.role + ' ', out));
-    for (const src of ['/qr.js?v=20270127-g', '/followup.js?v=20270127-g', '/app.js?v=20270127-g']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
+    for (const src of ['/qr.js?v=20270129-c', '/followup.js?v=20270129-c', '/app.js?v=20270129-c']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
   }
 
   async function start() {
     const me = await fetch('/api/me');
     if (me.ok) return enter();
     const state = await fetch('/api/auth/state').then((r) => r.json()).catch(() => ({}));
+    canRegister = !!state.canRegister;
     if (state.setupNeeded) return setupForm();
     try { // a password the browser saved for this site: sign in without showing the form
       const c = window.PasswordCredential ? await navigator.credentials.get({ password: true, mediation: 'silent' }) : null;

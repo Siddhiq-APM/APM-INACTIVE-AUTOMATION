@@ -94,7 +94,16 @@ public sealed class CommandService
 
     bool Held(Session s, string imei) => s.Role is Role.Lead or Role.Admin || assignments.OpenFor(imei)?.AssigneeId == s.UserId;
 
-    long Count(string sql, params (string, object)[] p)
+    /// <summary>Seconds until this device may be sent another command; 0 or less when it may now.</summary>
+    int SecondsLeft(string imei, DateTimeOffset now)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "SELECT MAX(at) FROM command_log WHERE imei = $i AND at > $t";
+        q.Parameters.AddWithValue("$i", imei); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now.AddSeconds(-60)));
+        return q.ExecuteScalar() is string at ? (int)Math.Ceiling((DateTimeOffset.Parse(at, System.Globalization.CultureInfo.InvariantCulture).AddSeconds(60) - now).TotalSeconds) : 0;
+    }
+
+    long Count(string sql,params (string, object)[] p)
     {
         using var c = db.Open(); using var q = c.CreateCommand(); q.CommandText = sql;
         foreach (var (n, v) in p) q.Parameters.AddWithValue(n, v);
@@ -108,7 +117,7 @@ public sealed class CommandService
         if (CommandText.Check(cmd.Text, cmd.TakesFile) is not null) return "That command is not valid. Ask a team lead to fix it in Settings.";
         if (!Imports.IsImei(imei) || store.Read().Devices.All(d => d.Imei != imei)) return "Device not found.";
         if (!Held(s, imei)) return "This device is not yours. Claim it first.";
-        if (Count("SELECT COUNT(*) FROM command_log WHERE imei = $i AND at > $t", ("$i", imei), ("$t", FollowupDb.Stamp(now.AddSeconds(-60)))) > 0) return "A command was sent to this device in the last minute.";
+        if (SecondsLeft(imei, now) is var wait && wait > 0) return $"A command was sent to this device in the last minute. Try again in {wait} second{(wait == 1 ? "" : "s")}.";
         if (s.Role == Role.Support && Count("SELECT COUNT(*) FROM command_log WHERE user_id = $u AND at > $t", ("$u", s.UserId), ("$t", FollowupDb.Stamp(now.AddHours(-1)))) + extraThisHour >= SupportPerHour) return "Hourly limit reached.";
         return null;
     }
@@ -117,7 +126,7 @@ public sealed class CommandService
     public string? SmsRefusal(Session s, string imei, int commandId, DateTimeOffset now) => Refusal(s, imei, commands.Get(commandId), now);
 
     /// <summary>The final text for an SMS (firmware file and FTP login filled in, SIM make looked up), exactly as a send through APM would build it.</summary>
-    internal async Task<(string Text, string? Secret, string? Make)> BuildForSmsAsync(int commandId, string imei, CancellationToken ct) =>
+    internal async Task<(string Text, string? Secret, string? Make, string? File)> BuildForSmsAsync(int commandId, string imei, CancellationToken ct) =>
         await BuildAsync(commands.Get(commandId) ?? throw new ClaimRefused("That command is not available to you."), imei, ct);
     internal static string ScrubReply(string message, string text, string? secret) => Scrub(message, text, secret);
 
@@ -149,7 +158,8 @@ public sealed class CommandService
     async Task<SendResult> SendReserved(Session s, string imei, AllowedCommand? cmd, DateTimeOffset now, CancellationToken ct, int? batchId)
     {
         if (cmd is null) throw new ClaimRefused("That command is not available to you.");
-        var (text, secret, make) = await BuildAsync(cmd, imei, ct);
+        var (text, secret, make, file) = await BuildAsync(cmd, imei, ct);
+        var label = cmd.Label + FileNote(file, make);
         if (!await OnlineAsync(imei, now, ct)) throw new ClaimRefused(Offline);
         var reply = await api.SendAsync(imei, text, CancellationToken.None); // once started it is finished and recorded, even if the page goes away (it has its own 15 s limit)
         var msg = Scrub(reply.Message, text, secret) + (make is null ? "" : $" (SIM make {make})");
@@ -158,16 +168,15 @@ public sealed class CommandService
         {
             q.CommandText = "INSERT INTO command_log(imei, user_id, batch_id, command_id, label, at, outcome) VALUES($i, $u, $b, $c, $l, $t, $o)";
             q.Parameters.AddWithValue("$i", imei); q.Parameters.AddWithValue("$u", s.UserId); q.Parameters.AddWithValue("$b", (object?)batchId ?? DBNull.Value);
-            q.Parameters.AddWithValue("$c", cmd.Id); q.Parameters.AddWithValue("$l", cmd.Label); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$o", outcome);
+            q.Parameters.AddWithValue("$c", cmd.Id); q.Parameters.AddWithValue("$l", label); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$o", outcome);
             q.ExecuteNonQuery();
         }
-        audit.Write(s.UserId, "command.send", imei, cmd.Label + (reply.Ok ? " sent" : " failed"), now);
-        if (followups.Get(imei).Open is { } open) followups.AddNote(open.Id, s.UserId, $"Command sent: {cmd.Label} to {imei} -> {(reply.Ok ? (msg.Length > 0 ? msg : "sent, no answer yet") : "failed: " + msg)}", now);
+        audit.Write(s.UserId, "command.send", imei, label + (reply.Ok ? " sent" : " failed"), now);
+        if (followups.Get(imei).Open is { } open) followups.AddNote(open.Id, s.UserId, $"Command sent: {label} to {imei} -> {(reply.Ok ? (msg.Length > 0 ? msg : "sent, no answer yet") : "failed: " + msg)}", now);
         return new(reply.Ok, msg);
     }
 
-    /// <summary>Fills {file} by device type and {fota} from the saved FTP login. Returns the final text and the password (to scrub from replies).</summary>
-    /// <summary>The Neoway GSM firmware file comes from the SIM make (looked up from the device's ICCID); everything else still comes from the device type.</summary>
+        /// <summary>The Neoway GSM firmware file comes from the SIM make (looked up from the device's ICCID); everything else still comes from the device type.</summary>
     bool BySimMake(string text, string imei) =>
         text.StartsWith("SET FOTA ", StringComparison.OrdinalIgnoreCase) && DeviceType.Of(imei) == DeviceKind.Neoway && store.Read().Settings.FotaFilesBySimMake.Trim().Length > 0;
 
@@ -183,24 +192,32 @@ public sealed class CommandService
     public async Task<object> PlanAsync(Session s, string imei, int commandId, CancellationToken ct)
     {
         var cmd = commands.Get(commandId);
-        if (cmd is null || !cmd.Active || cmd.Who > (int)s.Role || !Imports.IsImei(imei) || !Held(s, imei)) return new { applies = false };
-        if (!cmd.TakesFile || !BySimMake(cmd.Text, imei)) return new { applies = false };
-        try { var (file, make) = await SimFileAsync(imei, ct); return new { applies = true, make, file }; }
+        if (cmd is null || !cmd.Active || cmd.Who > (int)s.Role || !cmd.TakesFile || !Imports.IsImei(imei) || !Held(s, imei)) return new { applies = false };
+        try { var (file, make) = await FileForAsync(cmd.Text, imei, ct); return new { applies = true, make, file }; }
         catch (ClaimRefused e) { return new { applies = true, error = e.Message }; }
     }
 
-    async Task<(string Text, string? Secret, string? Make)> BuildAsync(AllowedCommand cmd, string imei, CancellationToken ct)
+    /// <summary>The firmware file this device would get (and the SIM make when that decides it), or why there is none.</summary>
+    async Task<(string File, string? Make)> FileForAsync(string text, string imei, CancellationToken ct)
     {
-        var text = cmd.Text; string? secret = null, make = null;
+        if (BySimMake(text, imei)) return await SimFileAsync(imei, ct);
+        var st = store.Read().Settings;
+        var gps = text.StartsWith("SET MOTA ", StringComparison.OrdinalIgnoreCase); // GPS firmware (MOTA) has its own files; GSM firmware is SET FOTA
+        var neo = DeviceType.Of(imei) == DeviceKind.Neoway;
+        var file = gps ? (neo ? st.MotaFileNeoway : st.MotaFileQuicktel) : (neo ? st.FotaFileNeoway : st.FotaFileQuicktel);
+        return string.IsNullOrEmpty(file) ? throw new ClaimRefused($"No {(gps ? "GPS " : "")}firmware file is set for {DeviceType.Name(imei)} devices. Set it in Settings > Commands.") : (file, null);
+    }
+
+    /// <summary>Put after a command's name in every record, so people can check which file went out. A file name is not a secret.</summary>
+    internal static string FileNote(string? file, string? make) => (file is null ? "" : $" [file {file}]") + (make is null ? "" : $" (SIM make {make})");
+
+    async Task<(string Text, string? Secret, string? Make, string? File)> BuildAsync(AllowedCommand cmd, string imei, CancellationToken ct)
+    {
+        var text = cmd.Text; string? secret = null, make = null, file = null;
         if (cmd.TakesFile)
         {
             var st = store.Read().Settings;
-            var gps = text.StartsWith("SET MOTA ", StringComparison.OrdinalIgnoreCase); // GPS firmware (MOTA) has its own files; GSM firmware is SET FOTA
-            var neo = DeviceType.Of(imei) == DeviceKind.Neoway;
-            string file;
-            if (BySimMake(text, imei)) (file, make) = await SimFileAsync(imei, ct);
-            else file = gps ? (neo ? st.MotaFileNeoway : st.MotaFileQuicktel) : (neo ? st.FotaFileNeoway : st.FotaFileQuicktel);
-            if (string.IsNullOrEmpty(file)) throw new ClaimRefused($"No {(gps ? "GPS " : "")}firmware file is set for {DeviceType.Name(imei)} devices. Set it in Settings > Commands.");
+            (file, make) = await FileForAsync(text, imei, ct);
             text = text.Replace(CommandText.FileMark, file);
             if (text.Contains("{fota}"))
             {
@@ -212,7 +229,7 @@ public sealed class CommandService
             }
         }
         if (CommandText.Check(text) is not null) throw new ClaimRefused("The command cannot be built without a space. Check the firmware file and FTP login.");
-        return (text, secret, make);
+        return (text, secret, make, file);
     }
 
     static string Scrub(string message, string text, string? secret)

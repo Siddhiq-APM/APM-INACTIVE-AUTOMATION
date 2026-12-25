@@ -27,14 +27,14 @@ static class StatusTests
             foreach (var apm in new[] { Status.Active, Status.Inactive, Status.Unknown })
             {
                 var d = new DeviceState($"{tn}{apm}", St(tn), St(apm)); all.Add(d);
-                expect[d.Imei] = (tn, apm) switch { (Status.Active, Status.Active) => "both-live", (_, Status.Active) => "apm-only", (Status.Active, _) => "tn-only", (Status.Inactive, Status.Inactive) => "neither", _ => "unclear" };
+                expect[d.Imei] = (tn, apm) switch { (Status.Active, Status.Active) => "both-live", (Status.Inactive, Status.Active) => "apm-only", (Status.Active, Status.Inactive) => "tn-only", (Status.Inactive, Status.Inactive) => "neither", _ => "unclear" };
             }
         T.True(all.All(d => CrossCounts.Box(d) == expect[d.Imei]), "every status pair is in the right box");
-        T.Equal(new CrossCounts(1, 2, 2, 1, 3), CrossCounts.Of(all), "nine pairs: 1 both, 2 APM only, 2 TN only, 1 neither, 3 unclear");
+        T.Equal(new CrossCounts(1, 1, 1, 1, 5), CrossCounts.Of(all), "nine pairs: 1 both, 1 APM only, 1 TN only, 1 neither, 5 with a side not read yet");
         T.Equal(all.Count, CrossCounts.Filters.Sum(f => all.Count(d => CrossCounts.Matches(f, d) == true)), "each device matches exactly one filter");
         T.True(CrossCounts.Matches("tn-active", all[0]) is null, "other filters are not handled here");
         var a1 = all.Count(d => Categories.Evaluate(d, null, false, 0, new MonitorSettings(), now).ContainsKey("A1"));
-        T.Equal(1, a1, "category A1 is the APM-only devices whose TN is inactive; the APM-only box also holds the TN-unknown one");
+        T.Equal(1, a1, "category A1 is exactly the APM-only box");
         foreach (var (f, sv, want) in new[] { ("tn-unknown", Server.Tn, Status.Unknown), ("apm-unknown", Server.Apm, Status.Unknown), ("tn-inactive", Server.Tn, Status.Inactive), ("apm-active", Server.Apm, Status.Active) })
             T.Equal(string.Join(",", states.Where(d => (sv == Server.Tn ? d.Tn : d.Apm).Confirmed == want).Select(d => d.Imei)),
                 string.Join(",", states.Where(d => ServerCounts.Matches(f, d) == true).Select(d => d.Imei)), "filter " + f + " = the tile's devices");

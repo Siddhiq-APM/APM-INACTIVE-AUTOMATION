@@ -31,6 +31,12 @@ static class StoppedTests
         svc.Tick(a, f.Id, "B4.1", true, null, null, Day1.AddMinutes(5));
         svc.Leave(a, f.Id, "dealer busy", Day1.AddMinutes(30), Day1.AddMinutes(10));
 
+        // "Continue where you left": opened and not closed, with the last time it was touched; taken but never opened is not in it
+        var mine = svc.InProgress(a.UserId);
+        T.True(mine.Count == 1 && mine.ContainsKey(Imei(0)), "only the opened device is in progress");
+        T.Equal(Day1.AddMinutes(5), mine[Imei(0)], "last touched by the tick");
+        T.Equal(0, svc.InProgress(b.UserId).Count, "someone else has none");
+
         var day2 = Day1.AddDays(1);
         var v = stopped.Get(a.UserId, day2);
         T.Equal(3, v.Items.Count, "stopped_lists_unfinished_from_earlier_days");

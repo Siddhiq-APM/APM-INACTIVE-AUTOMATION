@@ -54,6 +54,8 @@ builder.Services.AddSingleton<TnListService>().AddHostedService(sp => sp.GetRequ
     .AddHostedService(sp => sp.GetRequiredService<TnScheduler>()).AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter()));
 var app = builder.Build();
+app.Services.GetRequiredService<TnScheduler>().LoggedOut += slot =>
+    app.Services.GetRequiredService<AlertService>().TnLoggedOut(app.Services.GetRequiredService<UserService>().List(), slot);
 issues.Prune();
 if (IssueLog.StartupMarker(dataDir))
     issues.Write("server", "warning", "The server did not shut down cleanly last time (crash, power cut or forced stop)");

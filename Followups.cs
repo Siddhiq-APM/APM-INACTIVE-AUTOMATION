@@ -108,6 +108,18 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         return all;
     }
 
+    /// <summary>The person's follow-ups that were opened and not closed, with when each was last touched (opened, a step ticked or a note added).</summary>
+    public Dictionary<string, DateTimeOffset> InProgress(long userId)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "SELECT f.imei, MAX(f.opened_at, COALESCE((SELECT MAX(at) FROM followup_entries e WHERE e.followup_id = f.id), ''), COALESCE((SELECT MAX(at) FROM followup_steps s WHERE s.followup_id = f.id), '')) " +
+                        "FROM followups f WHERE f.closed_at IS NULL AND f.assignee_id = $u";
+        q.Parameters.AddWithValue("$u", userId);
+        using var r = q.ExecuteReader(); var all = new Dictionary<string, DateTimeOffset>();
+        while (r.Read()) all[r.GetString(0)] = DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture);
+        return all;
+    }
+
     public IReadOnlyList<EntryView> Entries(long followupId)
     {
         using var c = db.Open(); using var q = c.CreateCommand();

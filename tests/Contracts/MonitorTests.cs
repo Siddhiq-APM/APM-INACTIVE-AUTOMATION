@@ -253,7 +253,9 @@ static class MonitorTests
             var sched = new TnScheduler(m, store, new JournalStore(store), new TnQueue(), trust, runner,
                 Options.Create(new MonitorOptions { RequireChromeWorkers = false }), NullLogger<TnScheduler>.Instance);
             runner.Page = TnPage.Login;
-            await sched.RepairAsync(3, default); await sched.RepairAsync(5, default);
+            var told = new List<int>(); sched.LoggedOut += told.Add;
+            await sched.RepairAsync(3, default); await sched.RepairAsync(5, default); await sched.RepairAsync(5, default);
+            T.Equal("3,5", string.Join(",", told), "each logout is announced once, not on every look at the same login form");
             T.True(trust.Broken(3) && trust.Broken(5), "login form on screen: parked");
             T.Equal("TN logged out on workers 4, 6 — open Chrome login and type the CAPTCHA", m.TnSessionError, "both named");
             runner.Page = TnPage.Dead;

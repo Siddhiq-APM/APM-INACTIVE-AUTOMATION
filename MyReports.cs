@@ -92,7 +92,8 @@ public sealed class MyReports(FollowupDb db)
         var cameBack = Rows("SELECT imei, owner_id, at FROM device_snapshots WHERE kind = 'online' AND at >= $a AND at < $b AND ($p IS NULL OR owner_id = $p)", 3).ToLookup(x => (x[0], x[1]), x => T(x[2]));
         string StillInactive(string imei)
         {
-            if (state is null || state.Status.GetValueOrDefault(imei) is not { } st) return "";
+            if (state is null || !state.Status.ContainsKey(imei)) return "";
+            var st = state.StateOf(imei, state.Devices.Any(d => d.Imei == imei && d.OffTn));
             var tn = st.Tn.Confirmed == Status.Inactive; var apm = st.Apm.Confirmed == Status.Inactive;
             if (!tn && !apm) return "No: live now";
             var cat = state.Categories.TryGetValue(imei, out var open) ? ApmIa.Categories.MainCategory(open.Keys) : null;

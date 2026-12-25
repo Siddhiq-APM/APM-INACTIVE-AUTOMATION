@@ -25,7 +25,7 @@ public static class DeviceLookup
     /// <param name="health">Power, battery, signal, GPS and firmware: shown to a lead or admin, or to the person holding the device.</param>
     public static object Detail(AppState s, Device d, string? holder, DateTimeOffset? lastNote, bool health)
     {
-        var st = s.Status.GetValueOrDefault(d.Imei) ?? DeviceState.New(d.Imei);
+        var st = s.StateOf(d);
         var cats = s.Categories.GetValueOrDefault(d.Imei);
         var main = cats is null ? null : Categories.MainCategory(cats.Keys);
         var info = s.Latest(d.Imei);

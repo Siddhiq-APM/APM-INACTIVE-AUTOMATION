@@ -54,7 +54,7 @@ dialog .card{margin:14px 0}
 .inventory-toolbar{grid-template-columns:minmax(200px,1fr) minmax(220px,320px) auto}
 td:last-child{white-space:nowrap}td:last-child .button+.button{margin-left:6px}
 .result-lines{display:flex;flex-direction:column;gap:3px}.result-lines span{font-size:12px;color:#4d5f57}.result-lines b{color:var(--ink);font-weight:600;margin-right:4px}
-.alert-card{margin-bottom:12px}.alert-card .card-head{padding:12px 18px}.alert-card .card-body{padding:10px 18px}.alert-card .card-body p{margin:4px 0}.alert-card h2{font-size:14px}
+#my-phone>summary{cursor:pointer}.alert-card{margin-bottom:12px}.alert-card .card-head{padding:12px 18px}.alert-card .card-body{padding:10px 18px}.alert-card .card-body p{margin:4px 0}.alert-card h2{font-size:14px}
 .step-chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:4px}
 .chip{font-size:11px;font-weight:600;padding:3px 8px;border-radius:20px;background:#eff2f0;color:#64746d;white-space:nowrap}
 .chip.completed{background:#dcf5e8;color:#0f7a4f}.chip.failed,.chip.unavailable{background:#fde8e6;color:var(--red)}.chip.running,.chip.pending{background:#fdf1dc;color:#9a6412}
@@ -460,3 +460,4 @@ details>summary{cursor:pointer}details[open]>summary{margin-bottom:8px}
 @media(max-width:760px){.lookup kbd{display:none}.lookup{flex-basis:100%;max-width:none;order:3}}
 .smart-page .card-body p{font-size:15px;line-height:1.75;margin:0 0 8px}.smart-page .sub{font-size:12px}.sm-bad{color:#ac4941;font-weight:700}.sm-good{color:#226f52;font-weight:700}.sm-warn{color:#956822;font-weight:700}.sm-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}.sm-work{background:#edf5ef}
 .gate-card .remember{display:flex;align-items:center;gap:8px;font-size:13px;color:#44546a;margin:6px 0}.gate-card .remember input{width:auto;margin:0}
+#popups{position:fixed;right:16px;bottom:16px;z-index:70;display:flex;flex-direction:column;gap:8px;width:min(420px,calc(100vw - 32px));max-height:70vh;overflow-y:auto}.popup{flex-shrink:0;text-align:left;white-space:normal;background:#fff;color:#123;border:1px solid var(--border-strong,#cfe3f1);border-left:5px solid var(--red);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow-lg);cursor:pointer;overflow-wrap:anywhere}

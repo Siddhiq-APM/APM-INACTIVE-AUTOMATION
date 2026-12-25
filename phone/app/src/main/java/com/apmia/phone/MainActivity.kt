@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -31,6 +32,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -44,25 +46,38 @@ private val Bad = Color(0xFFC62828)
 
 /** The phone app: Home (is it connected, today's counts), Activity (every command sent with its reply), Settings (pairing, SIM, history). */
 class MainActivity : ComponentActivity() {
+    /** The IMEI a tapped notification asked for; "" when none. */
+    private val wanted = mutableStateOf("")
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); wanted.value = intent.getStringExtra("imei") ?: "" }
+
+    /** Android may have ended the service without the user pressing Stop: opening the app brings it back (a running one ignores this). */
+    override fun onResume() {
+        super.onResume()
+        val s = Store(this)
+        if (s.running && s.paired) startForegroundService(Intent(this, PollService::class.java))
+    }
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        if (b == null) wanted.value = intent.getStringExtra("imei") ?: ""
         requestPermissions(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_PHONE_STATE), 1)
         setContent {
             MaterialTheme(colorScheme = if (androidx.compose.foundation.isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFF8FC1F0)) else lightColorScheme(primary = Brand)) {
-                Surface(Modifier.fillMaxSize()) { App() }
+                Surface(Modifier.fillMaxSize()) { App(wanted) }
             }
         }
     }
 }
 
-private class Snap(val paired: Boolean, val refused: Boolean, val running: Boolean, val status: String, val log: String, val history: List<Entry>)
+private class Snap(val paired: Boolean, val refused: Boolean, val live: Boolean, val running: Boolean, val status: String, val log: String, val history: List<Entry>)
 
-@Composable private fun App() {
+@Composable private fun App(wanted: MutableState<String>) {
     val ctx = LocalContext.current; val store = remember { Store(ctx) }
     var snap by remember { mutableStateOf(read(ctx, store)) }
     LaunchedEffect(Unit) { while (true) { snap = read(ctx, store); delay(1500) } }
     var tab by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf<Long?>(null) }
+    var search by remember { mutableStateOf("") }; var openImei by remember { mutableStateOf("") } // kept here so Back from a reply returns to the same place
+    LaunchedEffect(wanted.value) { if (wanted.value.isNotEmpty()) { tab = 1; open = null; search = ""; openImei = wanted.value; wanted.value = "" } }
     val entry = open?.let { id -> snap.history.firstOrNull { it.id == id } }
     BackHandler(entry != null) { open = null }
     Scaffold(bottomBar = {
@@ -76,7 +91,7 @@ private class Snap(val paired: Boolean, val refused: Boolean, val running: Boole
             when {
                 entry != null -> Detail(entry) { open = null }
                 tab == 0 -> Home(ctx, store, snap)
-                tab == 1 -> Activity(snap.history) { open = it.id }
+                tab == 1 -> Activity(snap.history, search, { search = it }, openImei, { openImei = it }) { open = it.id }
                 else -> SettingsScreen(ctx, store, snap)
             }
         }
@@ -86,7 +101,7 @@ private class Snap(val paired: Boolean, val refused: Boolean, val running: Boole
 private fun read(ctx: android.content.Context, store: Store): Snap {
     val p = ctx.getSharedPreferences("apmia", android.content.Context.MODE_PRIVATE)
     val status = p.getString("status", "") ?: ""
-    return Snap(store.paired, status.contains("not paired"), store.running, status, p.getString("log", "") ?: "", History.all(ctx))
+    return Snap(store.paired, status.contains("not paired"), System.currentTimeMillis() - p.getLong("okAt", 0) < 75000, store.running, status, p.getString("log", "") ?: "", History.all(ctx))
 }
 
 private fun reducedMotion(ctx: android.content.Context) = android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
@@ -96,9 +111,10 @@ private fun reducedMotion(ctx: android.content.Context) = android.provider.Setti
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(1f, if (reducedMotion(ctx)) 1f else 0.25f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "a")
     val (color, title, detail) = when {
         !s.paired -> Triple(Warn, "Not paired", "Open Settings and scan the code shown on the PC.")
-        s.refused -> Triple(Bad, "The PC does not know this phone", "Scan the code again in Settings, then press Stop and Start.")
+        s.refused -> Triple(Bad, "The PC does not know this phone", "Scan the code again in Settings.")
         !s.running -> Triple(Color.Gray, "Stopped", "Press Start to receive SMS commands.")
         s.status.startsWith("Server not reachable") -> Triple(Bad, "Server not reachable", s.status)
+        !s.live -> Triple(Warn, "Connecting…", "No answer from the PC yet. " + s.status)
         else -> Triple(Ok, "Connected, waiting for jobs", s.status)
     }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -121,17 +137,20 @@ private fun reducedMotion(ctx: android.content.Context) = android.provider.Setti
         }
         item { Text("Last 24 hours", style = MaterialTheme.typography.labelMedium) }
         item {
-            if (s.running) OutlinedButton({ ctx.stopService(Intent(ctx, PollService::class.java)) }, Modifier.fillMaxWidth()) { Text("Stop") }
-            else Button({ if (store.paired) ctx.startForegroundService(Intent(ctx, PollService::class.java)) }, Modifier.fillMaxWidth(), enabled = store.paired) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(8.dp)); Text("Start") }
+            if (s.running) OutlinedButton({ store.running = false; ctx.stopService(Intent(ctx, PollService::class.java)) }, Modifier.fillMaxWidth()) { Text("Stop") }
+            else Button({ if (store.paired) { ctx.startForegroundService(Intent(ctx, PollService::class.java)); askBattery(ctx) } }, Modifier.fillMaxWidth(), enabled = store.paired) { Icon(Icons.Default.PlayArrow, null); Spacer(Modifier.width(8.dp)); Text("Start") }
         }
         item {
-            OutlinedButton({
-                val pm = ctx.getSystemService(android.os.PowerManager::class.java)
-                if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}")))
-            }, Modifier.fillMaxWidth()) { Text("Keep running when the screen is off") }
+            OutlinedButton({ askBattery(ctx) }, Modifier.fillMaxWidth()) { Text("Keep running when the screen is off") }
         }
         item { Text("On Xiaomi/Redmi also turn on Autostart for this app in the Security app.", style = MaterialTheme.typography.bodySmall) }
     }
+}
+
+/** Without this exemption Android (Xiaomi especially) ends the service when the screen is off. Asks only while it is missing. */
+private fun askBattery(ctx: android.content.Context) {
+    val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+    if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}")))
 }
 
 @Composable private fun Counter(label: String, n: Int, c: Color, m: Modifier) {
@@ -156,12 +175,14 @@ private fun Modifier.rotateBy(d: Float): Modifier = this.then(Modifier.rotate(d)
 
 private fun time(t: Long) = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM).format(java.util.Date(t))
 
-@Composable private fun Activity(all: List<Entry>, onOpen: (Entry) -> Unit) {
+@Composable private fun Activity(all: List<Entry>, search: String, onSearch: (String) -> Unit, openImei: String, onImei: (String) -> Unit, onOpen: (Entry) -> Unit) {
     val batch = all.firstOrNull { it.batch.isNotEmpty() }?.batch
     val group = if (batch == null) emptyList() else all.filter { it.batch == batch }
+    val devices = byDevice(all, search)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
         item { Text("Activity", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
-        if (group.size > 1) item {
+        item { OutlinedTextField(search, onSearch, Modifier.fillMaxWidth(), label = { Text("Search IMEI") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) }
+        if (group.size > 1 && search.isBlank()) item {
             val done = group.count { it.state != "sending" }
             Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp)) {
                 Text("Bulk send: $done of ${group.size} sent", fontWeight = FontWeight.SemiBold)
@@ -170,14 +191,33 @@ private fun time(t: Long) = java.text.DateFormat.getDateTimeInstance(java.text.D
             } }
         }
         if (all.isEmpty()) item { Text("Nothing sent yet. Jobs from the PC appear here with the device's reply.") }
-        items(all, key = { it.id }) { e ->
-            Card(Modifier.fillMaxWidth().clickable { onOpen(e) }.animateContentSize()) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StateIcon(e); Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(e.command, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text("Device …${e.imei.takeLast(6)} · ${e.sim} · ${time(e.at)}", style = MaterialTheme.typography.bodySmall)
-                        Text(if (e.reply.isNotEmpty()) e.reply else stateInfo(e).third, style = MaterialTheme.typography.bodyMedium, maxLines = 2, color = stateInfo(e).second)
+        else if (devices.isEmpty()) item { Text("No command sent to a device matching “$search”.") }
+        devices.forEach { (imei, jobs) ->
+            val expanded = imei == openImei
+            item(key = "d$imei") {
+                val last = jobs.firstOrNull { it.reply.isNotEmpty() }
+                Card(Modifier.fillMaxWidth().clickable { onImei(if (expanded) "" else imei) }) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StateIcon(jobs.first()); Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(imei, fontWeight = FontWeight.Bold)
+                            Text("${jobs.size} command${if (jobs.size == 1) "" else "s"} · last ${time(jobs.first().at)}", style = MaterialTheme.typography.bodySmall)
+                            Text(last?.let { "Last reply: " + it.reply } ?: "No reply yet", style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                        }
+                        Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, if (expanded) "Hide commands" else "Show commands")
+                    }
+                }
+            }
+            if (expanded) items(jobs, key = { it.id }) { e ->
+                Card(Modifier.fillMaxWidth().padding(start = 16.dp).clickable { onOpen(e) }) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StateIcon(e); Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(e.command, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Rules.firmwareFile(e.command).takeIf { it.isNotEmpty() }?.let { Text("File: $it", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold) }
+                            Text("${time(e.at)} · ${e.sim}", style = MaterialTheme.typography.bodySmall)
+                            Text(if (e.reply.isNotEmpty()) e.reply else stateInfo(e).third, style = MaterialTheme.typography.bodyMedium, color = stateInfo(e).second)
+                        }
                     }
                 }
             }
@@ -192,6 +232,7 @@ private fun time(t: Long) = java.text.DateFormat.getDateTimeInstance(java.text.D
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) { StateIcon(e, 36); Spacer(Modifier.width(12.dp)); Text(stateInfo(e).third, style = MaterialTheme.typography.titleMedium, color = stateInfo(e).second) }
             SelectionContainer { Text(e.command, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            Rules.firmwareFile(e.command).takeIf { it.isNotEmpty() }?.let { Text("Firmware file: $it", style = MaterialTheme.typography.titleMedium) }
             Text(e.label, style = MaterialTheme.typography.bodyMedium)
             Text("Device ${e.imei}\nNumber ${e.to4}\nSIM used: ${e.sim}\nAsked by: ${e.who.ifEmpty { "-" }}\nAt: ${time(e.at)}", style = MaterialTheme.typography.bodyMedium)
         } }
@@ -208,7 +249,9 @@ private fun time(t: Long) = java.text.DateFormat.getDateTimeInstance(java.text.D
     var code by remember { mutableStateOf("") }; var name by remember { mutableStateOf("Office phone") }
     var msg by remember { mutableStateOf("") }; var sim by remember { mutableIntStateOf(store.simSub) }
     var confirmClear by remember { mutableStateOf(false) }
-    fun pair() { store.address = address.trim(); store.pin = pin.trim(); thread { runCatching { Api(store.address, store.pin).pair(code.trim(), name.trim()) }.onSuccess { store.token = it; msg = "Paired. Press Stop then Start on Home." }.onFailure { msg = it.message ?: "Could not pair." } } }
+    fun pair() { store.address = address.trim(); store.pin = pin.trim(); thread { runCatching { Api(store.address, store.pin).pair(code.trim(), name.trim()) }.onSuccess {
+        store.token = it; ctx.getSharedPreferences("apmia", android.content.Context.MODE_PRIVATE).edit().remove("status").apply()
+        store.running = true; ctx.startForegroundService(Intent(ctx, PollService::class.java)); msg = "Paired and started." }.onFailure { msg = it.message ?: "Could not pair." } } }
     val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
         val text = r.contents ?: return@rememberLauncherForActivityResult
         val link = parsePairLink(text)
@@ -228,12 +271,12 @@ private fun time(t: Long) = java.text.DateFormat.getDateTimeInstance(java.text.D
         items(sims) { (label, id) -> Row(Modifier.fillMaxWidth().clickable { store.simSub = id; sim = id }, verticalAlignment = Alignment.CenterVertically) { RadioButton(sim == id, { store.simSub = id; sim = id }); Text(label) } }
         item { Text("The PC chooses the SIM number to send to from each device's own network; this is the SIM of this phone that sends.", style = MaterialTheme.typography.bodySmall) }
         item { Text("Paired: " + (if (!s.paired) "no" else if (s.refused) "NO - the PC does not know this phone" else "yes"), fontWeight = FontWeight.SemiBold) }
-        item { OutlinedButton({ confirmClear = true }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Delete, null); Spacer(Modifier.width(8.dp)); Text("Clear history (${s.history.size})") } }
+        item { OutlinedButton({ confirmClear = true }, Modifier.fillMaxWidth()) { Icon(Icons.Default.Delete, null); Spacer(Modifier.width(8.dp)); Text("Clear history (${s.history.size + s.log.lines().count { it.isNotBlank() }})") } }
         item { Text("What happened (newest first)", style = MaterialTheme.typography.titleSmall) }
         item { SelectionContainer { Text(s.log.ifEmpty { "nothing yet" }, style = MaterialTheme.typography.bodySmall) } }
     }
-    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear the history?") }, text = { Text("Removes the list on this phone only. The PC keeps its own record.") },
-        confirmButton = { TextButton({ History.clear(ctx); confirmClear = false }) { Text("Clear") } }, dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel") } })
+    if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false }, title = { Text("Clear the history?") }, text = { Text("Removes the commands list and the What happened log on this phone only. The PC keeps its own record.") },
+        confirmButton = { TextButton({ History.clear(ctx); EventLog.clear(ctx); confirmClear = false }) { Text("Clear") } }, dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel") } })
 }
 
 /** "Phone's default" plus every active SIM, by slot and carrier name (never the number). Needs the Phone permission. */

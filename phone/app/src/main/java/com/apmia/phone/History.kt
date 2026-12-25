@@ -13,9 +13,9 @@ data class Entry(val id: Long, val imei: String, val label: String, val who: Str
     }
 }
 
-/** The last 200 jobs, kept on the phone. Cleared with the Clear button; never sent anywhere. */
+/** The last 1000 jobs, kept on the phone. Cleared with the Clear button; never sent anywhere. */
 object History {
-    private const val MAX = 200
+    private const val MAX = 1000
     @Synchronized fun all(c: Context): List<Entry> {
         val s = c.getSharedPreferences("apmia", Context.MODE_PRIVATE).getString("history", "[]") ?: "[]"
         return try { val a = JSONArray(s); (0 until a.length()).map { Entry.from(a.getJSONObject(it)) } } catch (e: Exception) { emptyList() }
@@ -26,4 +26,10 @@ object History {
     @Synchronized fun put(c: Context, e: Entry) { save(c, listOf(e) + all(c).filter { it.id != e.id }) }
     @Synchronized fun update(c: Context, id: Long, f: (Entry) -> Entry) { save(c, all(c).map { if (it.id == id) f(it) else it }) }
     @Synchronized fun clear(c: Context) { save(c, emptyList()) }
+}
+
+/** Jobs per device for the Activity tab: the device used most recently first, its jobs newest first. The search matches any part of the IMEI. */
+fun byDevice(all: List<Entry>, search: String): List<Pair<String, List<Entry>>> {
+    val q = search.trim()
+    return all.filter { q.isEmpty() || it.imei.contains(q) }.groupBy { it.imei }.toList()
 }

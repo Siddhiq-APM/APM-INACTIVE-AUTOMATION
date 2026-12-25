@@ -19,8 +19,42 @@ static class AuthFlowTests
     static string Err(Outcome o) => (string)o.Body.GetType().GetProperty("error")!.GetValue(o.Body)!;
     static T Prop<T>(object body, string name) => (T)body.GetType().GetProperty(name)!.GetValue(body)!;
 
+    /// <summary>A new person picks their own user name and password on the PC, then waits: no access until an admin approves them with a role.</summary>
+    static void Registration()
+    {
+        var (flow, users, sessions, _) = Make();
+        T.Equal(409, flow.Register("asha", "Asha", Good, false, T0).Status, "nobody registers before the first admin exists");
+        var root = sessions.Find(flow.Setup("root", "Root", Good, false, T0).Token!, T0)!;
+        T.Equal(403, flow.Register("asha", "Asha", Good, remote: true, T0).Status, "never from the remote website");
+        T.False(Prop<bool>(flow.State(remote: true).Body, "canRegister"), "the remote sign-in page does not offer it");
+        T.True(Prop<bool>(flow.State().Body, "canRegister"), "the PC does");
+        T.Equal(400, flow.Register("asha", "Asha", "abc", false, T0).Status, "same password rule");
+        var reg = flow.Register("asha", "Asha", Good, false, T0);
+        T.Equal(200, reg.Status, "registered"); T.Null(reg.Token, "but not signed in");
+        T.Equal(400, flow.Register("ASHA", "Asha 2", Good, false, T0).Status, "a user name is used once");
+        var wait = flow.Login("asha", Good, T0);
+        T.Equal(403, wait.Status, "no access while waiting"); T.True(Err(wait).Contains("approve"), "and they are told why"); T.Null(wait.Token, "no session");
+        T.Equal(401, flow.Login("asha", "not-the-password", T0).Status, "a wrong password learns nothing about the account");
+        for (var i = 0; i < 6; i++) flow.Login("asha", Good, T0);
+        var id = users.List().Single(u => u.Username == "asha").Id;
+        T.True(users.Get(id)!.Pending && !users.Get(id)!.Active, "waiting, not active");
+        T.Equal(400, flow.Approve(root, id, "Boss").Status, "the role must be a real one");
+        T.Equal(200, flow.Approve(root, id, "Lead").Status, "the admin approves and picks the role");
+        var in1 = flow.Login("asha", Good, T0.AddMinutes(1));
+        T.Equal(200, in1.Status, "signs in with their own password"); T.False(Prop<bool>(in1.Body, "mustChange"), "no forced change");
+        T.Equal(Role.Lead, sessions.Find(in1.Token!, T0.AddMinutes(1))!.Role, "with the given role");
+        T.Equal(404, flow.Approve(root, id, "Admin").Status, "approving is only for someone waiting");
+        T.Equal(404, flow.Reject(root, id).Status, "an approved person cannot be rejected away");
+        flow.Register("spam", "Spam", Good, false, T0);
+        var spam = users.List().Single(u => u.Username == "spam").Id;
+        T.Equal(200, flow.Reject(root, spam).Status, "rejected"); T.Null(users.Get(spam), "and gone, so the name is free again");
+        for (var i = 0; i < UserService.MaxWaiting; i++) flow.Register("w" + i, "W", Good, false, T0);
+        T.Equal(400, flow.Register("onemore", "W", Good, false, T0).Status, "the waiting list has a limit");
+    }
+
     public static void Run()
     {
+        Registration();
         var (flow, users, sessions, db) = Make();
 
         // state and first-admin setup

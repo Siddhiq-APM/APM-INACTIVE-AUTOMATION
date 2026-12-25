@@ -59,6 +59,9 @@ static class SmsQueueTests
         T.True(RefusedNow(() => sms.Pair(code, "Second", now.AddMinutes(1))) is not null, "a code works once");
         var late = sms.NewCode(admin, now); T.True(RefusedNow(() => sms.Pair(late, "Late", now.AddMinutes(11))) is not null, "a code expires after 10 minutes");
         T.Equal(phoneId, sms.PhoneFor(token, now) ?? -1, "the token finds its phone"); T.Null(sms.PhoneFor("nope", now), "an unknown token finds nothing"); T.Null(sms.PhoneFor(null, now), "no token finds nothing");
+        // ---- live status: connected means the phone asked within the last minute ----
+        T.True(sms.Phones(admin, now.AddSeconds(30)).Single(x => x.Id == phoneId).Connected, "a phone that asked 30 s ago is connected");
+        T.False(sms.Phones(admin, now.AddSeconds(90)).Single(x => x.Id == phoneId).Connected, "silent for 90 s: not connected");
         for (var i = 0; i < 12; i++) RefusedNow(() => sms.Pair("BAD" + i, "x", now));
         T.True(RefusedNow(() => sms.Pair(sms.NewCode(admin, now), "x", now))!.Contains("Too many"), "many wrong codes lock pairing for a while");
         now = T0.AddMinutes(30);
@@ -85,7 +88,6 @@ static class SmsQueueTests
         await sms.QueueAsync(lead, Dev, read.Id, supNow.AddMinutes(1));
         T.Equal(0, sms.Cancel(sup, Dev, supNow.AddMinutes(1)), "Support cannot cancel someone else's SMS");
         T.Equal(1, sms.Cancel(lead, Dev, supNow.AddMinutes(1)), "a lead can");
-        T.True(RefusedA(() => sms.QueueAsync(sup, Dev, fota.Id, supNow.AddMinutes(3)))!.StartsWith("forbidden"), "Support cannot send a firmware command by SMS (the FTP login travels in it)");
         T.True(RefusedA(() => sms.QueueAsync(lead, Dev, off.Id, now)) is not null, "a switched-off command is refused");
         T.True(RefusedA(() => sms.QueueAsync(lead, Dev, 9999, now)) is not null, "an unknown command is refused");
         T.True(RefusedA(() => sms.QueueAsync(lead, "861329084279999", read.Id, now)) is not null, "an unknown device is refused");
@@ -113,8 +115,11 @@ static class SmsQueueTests
         T.Null(await sms.NextAsync(phoneId, now.AddMinutes(11)), "an expired job is not handed out");
         T.Equal("expired", sms.Recent(Dev, now).First(r => r.Id == late1).State, "and says so");
         T.True(RefusedA(() => sms.ResultAsync(phoneId, late1, true, "x", now.AddMinutes(12))) is not null, "an expired job takes no result");
+        Session Lead() => lead;
+        T.True(alerts.For(Lead().UserId, true).Any(a => a.Kind == AlertKind.Sms && a.Imei == Dev && a.Subject.Contains("not sent")), "an expired SMS command alerts its sender");
         var failed = await sms.QueueAsync(lead, Dev, read.Id, now.AddMinutes(13)); await sms.NextAsync(phoneId, now.AddMinutes(13)); await sms.ResultAsync(phoneId, failed, false, "no signal", now.AddMinutes(14));
         T.Equal("failed", sms.Recent(Dev, now).First(r => r.Id == failed).State, "a failed send is shown as failed");
+        T.True(alerts.For(lead.UserId, true).Any(a => a.Kind == AlertKind.Sms && a.Imei == Dev && a.Subject.Contains("failed") && a.Subject.Contains("no signal")), "a failed send alerts its sender with the reason");
 
         // ---- which SIM: the one the device is on (from its last packet), or the one a lead picks ----
         now = T0.AddMinutes(100);
@@ -171,6 +176,15 @@ static class SmsQueueTests
         var mj = await sms.QueueAsync(lead, Dev, mota.Id, now);
         T.Equal("SET MOTA 10.1.1.1,21,ftpuser,ftppass9,QM.bin", (await sms.NextAsync(phoneId, now.AddSeconds(5)))!.Text, "GPS firmware text uses the MOTA file");
         await sms.ResultAsync(phoneId, mj, false, "no signal", now.AddSeconds(20));
+        // every role updates firmware, with the file name on record; a file changed after confirming is not sent
+        var fwAll = cmds.Save(lead, new(0, "Firmware for all", "SET FOTA {fota},{file}", 0, true, true));
+        now = now.AddMinutes(3);
+        var fwj = await sms.QueueAsync(sup, Dev, fwAll.Id, now);
+        T.True(sms.Recent(Dev, now).First(r => r.Id == fwj).Label.Contains("[file QT.bin]"), "Support can send firmware by SMS, and the job names the file");
+        await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFileQuicktel = "QT2.bin" }; return 0; }, false, default);
+        T.Null(await sms.NextAsync(supPhone2, now.AddSeconds(5)), "a different file than the confirmed one is never sent");
+        T.True(sms.Recent(Dev, now).First(r => r.Id == fwj).Reply!.Contains("changed"), "and the job says why");
+        await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFileQuicktel = "QT.bin" }; return 0; }, false, default);
         File.WriteAllText(Path.Combine(dir, "apm-details", Neo + ".json"), "{\"at\":\"2026-12-24T05:00:00+00:00\",\"device\":{\"deviceInfo\":{\"sims\":[{\"slot\":1,\"vendor\":\"Airtel\",\"number\":\"3000000000003\",\"iccid\":\"8991000000000000001F\"}]}}}");
         var fake = new FakeSim { Make = "IDEMIA3P" };
         var svc2 = new CommandService(cmds, db, assign, fu, store, new NoApm(), new Offline(), vault, audit, () => now, null, dets, fake);
@@ -182,6 +196,11 @@ static class SmsQueueTests
         await sms2.ResultAsync(phoneId, nj, true, "", now.AddSeconds(20));
         fake.Make = null; now = now.AddMinutes(3);
         T.True(RefusedA(() => sms2.QueueAsync(lead, Neo, fota.Id, now))!.Contains("could not be read"), "an unreadable SIM make is refused when queued");
+
+        // ---- a TN logout reaches the phones of leads and admins with their next poll ----
+        alerts.TnLoggedOut(users.List(), 2);
+        T.True(sms.Notices(phoneId).Single().Text.Contains("worker 3"), "the lead's phone is told which worker needs the CAPTCHA");
+        T.Equal(0, sms.Notices(supPhone2).Count, "a Support user's phone is not, and SMS alerts are not repeated as notices");
 
         // ---- a removed phone stops working ----
         T.True(RefusedNow(() => sms.Remove(sup, phoneId))!.StartsWith("forbidden"), "only the owner or an admin removes a phone");
@@ -211,8 +230,13 @@ static class SmsQueueTests
         T.Equal("sent", sms.Recent(Dev, bt.AddSeconds(8)).First(x => x.Id == b1.Id).State, "sent with no answer yet");
         await sms.ResultAsync(bulkPhone, b1.Id, true, "STATUS LATE OK", bt.AddSeconds(60));
         T.Equal("STATUS LATE OK", sms.Recent(Dev, bt.AddSeconds(60)).First(x => x.Id == b1.Id).Reply, "a late answer is added to the job");
+        T.Equal(1, alerts.For(lead.UserId, true).Count(a => a.Kind == AlertKind.Sms && a.Imei == Dev && a.Subject.Contains("STATUS LATE OK") && a.Subject.Contains(Dev)), "the device's answer raises one alert naming the IMEI and the answer");
+        T.False(alerts.For(admin.UserId, true).Any(a => a.Subject.Contains("STATUS LATE OK")), "only the person who sent it is alerted");
         T.True(RefusedA(() => sms.ResultAsync(bulkPhone, b1.Id, true, "again", bt.AddSeconds(70))) is not null, "a job that has its answer takes no more");
         T.Equal(2, sms.Batch(batch.Id, bt.AddSeconds(70)).Count, "the batch lists its jobs");
+        await sms.ResultAsync(bulkPhone, b2!.Id, true, "STATUS SECOND OK", bt.AddSeconds(75));
+        foreach (var (imei, answer) in new[] { (b1.Imei, "STATUS LATE OK"), (b2.Imei, "STATUS SECOND OK") })
+            T.True(alerts.For(lead.UserId, true).Any(a => a.Kind == AlertKind.Sms && a.Imei == imei && a.Subject.Contains(imei) && a.Subject.Contains(answer)), "every device of a bulk send gets its own alert with IMEI and answer");
         T.True(RefusedA(() => sms.QueueBatchAsync(lead, Enumerable.Range(0, 51).Select(i => "86132908427" + (2000 + i)).ToList(), read.Id, bt.AddMinutes(30)))!.Contains("50"), "a batch is at most 50 devices");
 
         // ---- a user who is switched off: their phone stops, their waiting jobs fail ----

@@ -75,7 +75,7 @@ public sealed class RelayAgentService(RelayConfig config, IssueLog issues, Uri l
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        using var http = RelayAgent.LocalClient();
         var delay = 1; // the first retry is quick: a blip in the link should not cost 5 s
         while (!ct.IsCancellationRequested)
         {

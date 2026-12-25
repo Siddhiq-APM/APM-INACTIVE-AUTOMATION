@@ -12,6 +12,9 @@ import javax.net.ssl.X509TrustManager
 
 class Job(val id: Long, val to: String, val text: String, val imei: String = "", val label: String = "", val who: String = "", val batch: String = "")
 
+class Notice(val id: Long, val text: String)
+class Polled(val job: Job?, val notices: List<Notice>)
+
 /** Saved pairing: the relay address, its pinned certificate fingerprint (SHA-256, as on the PC's Remote viewer page) and the token the server gave this phone. */
 class Store(ctx: Context) {
     private val p = ctx.getSharedPreferences("apmia", Context.MODE_PRIVATE)
@@ -59,9 +62,12 @@ class Api(private val address: String, private val pin: String, private val toke
 
     fun pair(code: String, name: String): String = call("POST", "/api/followup/phone/pair", JSONObject().put("code", code).put("name", name)).getString("token")
 
-    fun next(): Job? {
-        val j = call("GET", "/api/followup/phone/next", null).optJSONObject("job") ?: return null
-        return Job(j.getLong("id"), j.getString("to"), j.getString("text"), j.optString("imei"), j.optString("label"), j.optString("who"), if (j.isNull("batch")) "" else j.optString("batch"))
+    fun next(): Polled {
+        val o = call("GET", "/api/followup/phone/next", null)
+        val n = o.optJSONArray("notices")
+        val notices = (0 until (n?.length() ?: 0)).map { n!!.getJSONObject(it).let { x -> Notice(x.getLong("id"), x.getString("text")) } }
+        val j = o.optJSONObject("job") ?: return Polled(null, notices)
+        return Polled(Job(j.getLong("id"), j.getString("to"), j.getString("text"), j.optString("imei"), j.optString("label"), j.optString("who"), if (j.isNull("batch")) "" else j.optString("batch")), notices)
     }
 
     fun result(id: Long, ok: Boolean, reply: String) { call("POST", "/api/followup/phone/$id/result", JSONObject().put("ok", ok).put("reply", reply)) }

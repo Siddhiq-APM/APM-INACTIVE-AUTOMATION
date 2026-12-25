@@ -21,6 +21,11 @@ object Rules {
             dangerous.none { text.uppercase().replace(" ", "").contains(it) }
     }
 
+    fun firmwareFile(command: String): String {
+        val u = command.uppercase()
+        return if ((u.startsWith("SET FOTA ") || u.startsWith("SET MOTA ")) && ',' in command) command.substringAfterLast(',') else ""
+    }
+
     /** What the screen shows of a command: the FTP password of a firmware command (4th value) is never displayed. */
     fun mask(text: String): String {
         val u = text.uppercase()

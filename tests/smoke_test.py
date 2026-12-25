@@ -446,7 +446,7 @@ def main():
         check("login cookie is HttpOnly and SameSite=Strict", "httponly" in flags and "samesite=strict" in flags, flags.split(";", 1)[-1])
         check("no session -> 401", call("/api/status", session=False)[0] == 401)
         check("health needs no session", call("/api/health", session=False)[0] == 200)
-        check("auth state says setup is done", call("/api/auth/state", session=False)[1] == {"setupNeeded": False})
+        check("auth state says setup is done", call("/api/auth/state", session=False)[1]["setupNeeded"] is False)
         check("setup refused once an admin exists -> 409", call("/api/auth/setup", {"username": "x", "displayName": "x", "password": "Some-Long-Password-1"}, "POST", session=False)[0] == 409)
         code, me = call("/api/me")
         check("me says Admin", code == 200 and me["role"] == "Admin" and me["username"] == "test-admin", (code, me))
