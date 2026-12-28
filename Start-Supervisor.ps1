@@ -14,6 +14,10 @@ $flag = Join-Path $root 'data\exit-requested'
 $interactiveInput = -not [Console]::IsInputRedirected
 $stopWorkers = $false
 $server = $null
+# Hang check: the server can stay alive but stop answering, which an exit check never sees.
+$probeSeconds = 30; if ($env:APM_IA_PROBE_SECONDS) { $probeSeconds = [int]$env:APM_IA_PROBE_SECONDS }
+$maxMisses = 4          # this many failed checks in a row (about 3 minutes) means hung
+$startGraceSeconds = 300  # a server that has not answered yet is given this long first
 
 function Start-Server {
     # Hidden (a stray console window was easy to close by mistake) and logged in every layout, installed PCs included,
@@ -43,7 +47,10 @@ function Write-Issue([string]$severity, [string]$message) {
 
 try {
     Remove-Item $flag -ErrorAction SilentlyContinue
+    # Only one supervisor runs, so an installed server already running here has no owner (and may be hung on the port).
+    Get-Process ApmIa -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $packaged } | Stop-Process -Force -ErrorAction SilentlyContinue
     $server = Start-Server
+    $watched = $null
     $opened = $false
     Write-Host 'APM Inactive Automation supervisor running. Press Y to stop the server and its worker Chrome windows. Ctrl+C preserves workers.'
     while ($true) {
@@ -60,6 +67,23 @@ try {
             Start-Sleep -Seconds 5
             $server = Start-Server
             continue
+        }
+        if ($watched -ne $server.Id) { $watched = $server.Id; $answered = $false; $misses = 0; $since = Get-Date; $next = $since }
+        if ((Get-Date) -ge $next) {
+            try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "$url/api/health" | Out-Null; $answered = $true; $misses = 0 }
+            catch { if ($answered -or ((Get-Date) - $since).TotalSeconds -gt $startGraceSeconds) { $misses++ } }
+            $next = (Get-Date).AddSeconds($probeSeconds)
+            if ($misses -ge $maxMisses -and -not $server.HasExited) {
+                # What the process looked like while stuck, noted before it is lost.
+                $seen = ''
+                try { $server.Refresh(); $seen = " (threads $($server.Threads.Count), memory $([int]($server.WorkingSet64 / 1MB)) MB, CPU $([int]$server.TotalProcessorTime.TotalSeconds) s)" } catch { }
+                Write-Host "$(Get-Date -Format 'HH:mm:ss') Server stopped answering; restarting it."
+                Write-Issue 'critical' "The server stopped answering and was restarted automatically$seen."
+                Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+                $null = $server.WaitForExit(15000)
+                if ($server.HasExited) { $server = Start-Server }
+                continue
+            }
         }
         Start-Sleep -Milliseconds 200
     }
