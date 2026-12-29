@@ -38,7 +38,7 @@ static class CommandTests
         T.True(store.List(Role.Admin).Any(c => c.Text == "SET FOTA {fota},{file}" && c.TakesFile && !c.Active), "GSM firmware (SET FOTA) stays off");
         // custom command: every role types its own; each distinct text is its own command, so one person's typing never changes what another has queued
         foreach (var bad in new[] { "GET\tVSTATUS", "", "SETMRESET", "vreset", "SETDFTP1" }) { var refused = false; try { store.SaveCustom(sup, bad); } catch (ClaimRefused) { refused = true; } T.True(refused, "custom command refused: " + bad); }
-        foreach (var fw in new[] { "SET FOTA a,b", "set mota x", "SETFOTA 1", "SET F OTA 1" }) foreach (var who in new[] { sup, lead }) { var refused = false; try { store.SaveCustom(who, fw); } catch (ForbiddenException) { refused = true; } T.True(refused, "typed firmware command refused: " + fw); }
+        foreach (var fw in new[] { "SET FOTA a,b", "set mota x", "SETFOTA 1", "SET F OTA 1" }) foreach (var who in new[] { sup, lead }) { var typed = store.SaveCustom(who, fw); T.True(typed.Id < 0 && typed.Who == 0 && store.Get(typed.Id)!.Text == fw, "every role types firmware: " + fw); }
         var cust = store.SaveCustom(sup, "GETVSTATUS"); var cust2 = store.SaveCustom(lead, "GETLOCATION");
         T.True(cust.Id != cust2.Id && store.Get(cust.Id)!.Text == "GETVSTATUS" && cust2.Who == 0 && cust2.Active, "two texts are two commands");
         T.Equal(cust.Id, store.SaveCustom(admin, " GETVSTATUS ").Id, "the same text is the same command");
@@ -47,7 +47,7 @@ static class CommandTests
         T.True(long1.Id != long2.Id && long1.Label.Length <= 60, "long texts stay apart and the label stays short");
         T.False(store.List(Role.Admin).Any(c => c.Label.StartsWith("Custom", StringComparison.Ordinal)), "typed commands never fill the lists");
         var fwCmd = store.SaveCustom(admin, "SET FOTA 10.0.0.1,21,user,secretpw,a.bin");
-        T.Equal(2, store.Get(fwCmd.Id)!.Who, "a typed firmware command stays the admin's: nobody else can send it by its number");
+        using (var cn = db.Open()) { using var sql = cn.CreateCommand(); sql.CommandText = "SELECT COUNT(*) FROM allowed_commands WHERE text LIKE '%secretpw%'"; T.Equal(0L, (long)sql.ExecuteScalar()!, "a typed firmware command and its FTP password are never written to the database"); }
         T.False(fwCmd.Label.Contains("secretpw") || fwCmd.Label.Contains("user"), "and its FTP login never reaches the label that is logged");
         T.Equal(fwCmd.Id, store.SaveCustom(admin, "SET FOTA 10.0.0.1,21,user,secretpw,a.bin").Id, "same text, same command");
         var copy = long1.Label["Custom: ".Length..];

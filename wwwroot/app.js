@@ -91,7 +91,7 @@ function renderHealth(error) {
   // Opened through the remote viewer relay: view only, no controls (the relay refuses changes anyway).
   document.body.classList.toggle('remote', !!s.remote);
   const navSettings = document.querySelector('[data-view="settings"]');
-  if (navSettings && s.remote) navSettings.innerHTML = '<span>⚕</span> Health log';
+  if (navSettings && s.remote && window.ME?.role !== 'Lead') navSettings.innerHTML = '<span>⚕</span> Health log';
   box.innerHTML =
     hp(run ? 'ok' : 'bad', run ? '● Monitoring' : '■ Stopped', run ? 'Running since ' + fullDate(s.runningSince) : 'Devices are not being checked') +
     (s.remote ? hp('warn', '👁 View only', 'View only: monitoring is controlled by an admin') :
@@ -569,7 +569,9 @@ function setRange(from, to) { if (!from || !to || to < from) return; rFrom = fro
 const mask = u => u ? '•'.repeat(Math.max(3, u.length - 3)) + u.slice(-3) : '';
 async function renderSettings() {
   $('content').innerHTML = '<div class="loading"><span class="spin"></span>Loading…</div>';
-  if (status?.remote) sTab = 'health'; // remote viewers only get the health log
+  // Remote viewers only get the health log; a team lead also gets the command list, which the server lets them manage.
+  const lead = window.ME?.role === 'Lead';
+  if (status?.remote && !(lead && sTab === 'commands')) sTab = 'health';
   try {
     const remote = !!status?.remote;
     const [s, cr, st, iss, rv, cmds, phones] = await Promise.all([remote ? {} : api('/api/settings'), remote ? {} : api('/api/credentials'), remote ? { bytes: 0 } : api('/api/storage'),
@@ -624,15 +626,15 @@ async function renderSettings() {
         '<label>Who may send <select name="who"><option value="0">Support, Lead, Admin</option><option value="1">Lead, Admin</option><option value="2">Admin only</option></select></label>' +
         '<label class="check"><input name="takesFile" type="checkbox"> Firmware command (put {file} where the file name goes)</label><label class="check"><input name="active" type="checkbox"> Switched on</label>' +
         '<button class="button" type="submit">Save command</button> <button class="button secondary" type="reset" id="cmd-reset">New</button></form></div></div>' +
-        '<div class="card"><div class="card-head"><h2>Firmware files (FOTA)</h2></div><div class="card-body"><p class="sub">The file name used in a firmware command depends on the device type: Neoway IMEIs start 8618500, all others are Quicktel. The FTP login is saved here, encrypted, and never shown.</p>' +
+        (remote ? '' : '<div class="card"><div class="card-head"><h2>Firmware files (FOTA)</h2></div><div class="card-body"><p class="sub">The file name used in a firmware command depends on the device type: Neoway IMEIs start 8618500, all others are Quicktel. The FTP login is saved here, encrypted, and never shown.</p>' +
         '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div><div class="field"><label for="m-neo">Neoway GPS firmware file (SET MOTA)</label><input id="m-neo" value="' + esc(s.motaFileNeoway || '') + '" placeholder="GPS module file"></div><div class="field"><label for="m-qt">Quicktel GPS firmware file (SET MOTA)</label><input id="m-qt" value="' + esc(s.motaFileQuicktel || '') + '" placeholder="GPS module file"></div>' +
         '<div class="field wide"><label for="f-sim">Neoway GSM firmware file by SIM make (one line each, MAKE=file.bin)</label><textarea id="f-sim" rows="3" spellcheck="false">' + esc(s.fotaFilesBySimMake || '') + '</textarea><div class="sub">When this list is not empty, a Neoway SET FOTA command looks up the SIM make from the device ICCID and uses the file for that make. A make not listed here is refused. Empty = use the Neoway file above.</div></div><div class="field"><label for="f-simurl">SIM make service address</label><input id="f-simurl" value="' + esc(s.simMakeUrl || '') + '"></div>' +
         '<div class="field"><label for="f-host">FTP server address</label><input id="f-host" value="' + esc(s.fotaHost || '') + '"></div><div class="field"><label for="f-port">FTP port</label><input id="f-port" type="number" min="1" max="65535" value="' + (s.fotaPort || 21) + '"></div></div>' +
-        '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>' + smsCard,
+        '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>' + smsCard),
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
     };
-    $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (remote ? 'HEALTH' : 'SETTINGS') + '</div><h1>' + (remote ? 'Health log' : 'Settings &amp; connection') + '</h1></div><div class="seg">' +
-      (remote ? '' : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('commands', 'Commands') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
+    $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (remote && !lead ? 'HEALTH' : 'SETTINGS') + '</div><h1>' + (remote ? (lead ? 'Settings' : 'Health log') : 'Settings &amp; connection') + '</h1></div><div class="seg">' +
+      (remote ? (lead ? tab('commands', 'Commands') + tab('health', 'Health') : '') : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('commands', 'Commands') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
   } catch (x) { $('content').innerHTML = '<p>' + esc(x.message) + '</p>'; }
 }
 function tnListNote(t) {

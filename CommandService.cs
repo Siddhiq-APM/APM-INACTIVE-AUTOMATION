@@ -229,6 +229,8 @@ public sealed class CommandService
             }
         }
         if (CommandText.Check(text) is not null) throw new ClaimRefused("The command cannot be built without a space. Check the firmware file and FTP login.");
+        // A typed firmware command (never stored, negative id) is "SET FOTA ip,port,user,password,file": keep the password out of replies and notes.
+        if (cmd.Id < 0 && text.Split(',') is { Length: > 3 } parts) secret = parts[3];
         return (text, secret, make, file);
     }
 

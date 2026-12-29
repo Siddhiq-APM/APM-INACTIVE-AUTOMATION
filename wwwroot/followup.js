@@ -8,7 +8,7 @@
   const when = x => x ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(x)) : '';
   const opts = (items, value, blank) => (blank ? '<option value="">' + esc(blank) + '</option>' : '') +
     items.map(i => { const v = typeof i === 'string' ? i : i.code, t = typeof i === 'string' ? i : i.code + ' · ' + i.title; return '<option value="' + esc(v) + '"' + (v === value ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('');
-  const load = async () => { codes = codes || await api('/api/followup/codes'); return codes; };
+  const load = async () => { codes = await api('/api/followup/codes'); return codes; }; // read each time: options others added must show
   const chip = c => '<span class="cat cat-' + esc(String(c)[0]) + '">' + esc(c) + '</span>';
   const imeiCell = i => '<span class="imei">' + esc(i) + '</span>';
   // Re-drawing the page you are already on (ticking a step, saving a note) keeps what you see until the new page is ready, and keeps your scroll place. Only a different page shows "Loading".
@@ -51,7 +51,7 @@
     const box = startBox();
     const c = await load();
     const stoppedView = await api('/api/followup/stopped'); // first: it raises today's "you left work" alert
-    const [phoneCard, mine, pool, alerts, people, esc2] = await Promise.all([myPhoneCard(true), api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : [], api('/api/followup/escalations')]);
+    const [phoneCard, mine, pool, alerts, people, esc2, added] = await Promise.all([myPhoneCard(true), api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : [], api('/api/followup/escalations'), privileged() ? api('/api/followup/options') : []]);
     const freeOf = k => (pool.find(p => p.code === k) || {}).free || 0;
     const best = c.categories.map(k => k.code).sort((x, y) => freeOf(y) - freeOf(x))[0];
     const now = Date.now();
@@ -75,7 +75,7 @@
     const goCard = going.length ? '<div class="card"><div class="card-head"><h2>Continue where you left <span class="hpill warn">' + going.length + '</span></h2><span class="sub">Opened and not closed, last touched first.</span></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Last touched</th><th>Notes</th><th></th></tr></thead><tbody>' +
       going.slice(0, 50).map(m => '<tr><td>' + imeiCell(m.imei) + '</td><td>' + chip(m.category) + '</td><td>' + esc(when(m.touched)) + '</td><td>' + m.notes + '</td><td class="mw-act"><button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">Open</button></td></tr>').join('') + '</tbody></table></div></div>' : '';
     const al = alertItems(alerts);
-    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>My work</h1><p class="sub">' + mine.length + ' device' + (mine.length === 1 ? '' : 's') + ' with you' + (mine.length ? ': ' + Object.entries(mine.reduce((m, x) => (m[x.category] = (m[x.category] || 0) + 1, m), {})).sort().map(([k, n]) => k + ' × ' + n).join(' · ') : '') + '.</p></div></div>' + phoneCard +
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>My work</h1><p class="sub">' + mine.length + ' device' + (mine.length === 1 ? '' : 's') + ' with you' + (mine.length ? ': ' + Object.entries(mine.reduce((m, x) => (m[x.category] = (m[x.category] || 0) + 1, m), {})).sort().map(([k, n]) => k + ' × ' + n).join(' · ') : '') + '.</p></div></div>' + optionsCard(added) + phoneCard +
       (esc2.open.length ? '<div class="card"><div class="card-head"><h2>Open requests for help</h2></div><div class="card-body"><ul class="plain">' + esc2.open.map(e => '<li><b>' + esc(e.imei) + '</b> · ' + esc(e.cause) + ' · ' + esc(e.raisedBy) + ' → ' + esc(e.to) + '<br>' + esc(e.message) +
         '<form class="inline-form" data-answer="' + e.id + '"><label class="wide">Your answer <input name="result" maxlength="1000" required></label> <button class="button secondary" type="submit">Answer</button></form></li>').join('') + '</ul></div></div>' : '') +
       '<div class="card"><div class="card-body"><form id="find-form" class="inline-form"><label class="wide">Find a device <input name="q" placeholder="IMEI, last digits, vehicle or dealer" maxlength="40" autocomplete="off"></label> <button class="button secondary" type="submit">Find</button></form><div id="find-out"></div></div></div>' +
@@ -96,6 +96,11 @@
   }
 
   // ---------- Follow-up ----------
+  const ADD_OPT = '<option value="__add">+ Add new option…</option>';
+  const LIST_NAMES = { callOutcome: 'Call outcome', customerSaid: 'Customer said', deviceStatus: 'Device status', pendingStatus: 'Pending status', finalStatus: 'Final status', subCategory: 'Sub-category', solution: 'Solution', actionBucket: 'Action', letterStatus: 'Letter' };
+  const optionsCard = list => !list.length ? '' : '<div class="card"><div class="card-head"><h2>Dropdown options added by the team' + (list.some(o => !o.approved) ? ' <span class="hpill warn">' + list.filter(o => !o.approved).length + ' waiting</span>' : '') + '</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>List</th><th>Option</th><th>Added by</th><th></th></tr></thead><tbody>' +
+    [...list].sort((a, b) => a.approved - b.approved).map(o => '<tr><td>' + esc((LIST_NAMES[o.list] || o.list) + (o.scope ? ' · ' + o.scope : '')) + '</td><td>' + esc(o.value) + '</td><td>' + esc(o.addedBy) + '</td><td class="mw-act">' +
+      (o.approved ? '' : '<button class="button" data-fu="opt-ok" data-id="' + o.id + '">Approve</button> ') + '<button class="button secondary" data-fu="opt-no" data-id="' + o.id + '">' + (o.approved ? 'Remove' : 'Reject') + '</button></td></tr>').join('') + '</tbody></table></div></div>';
   async function renderFollowup(imei) {
     imei = imei || (current && current.imei); if (!imei) return setView('mywork');
     checkRun++; voiceDraft = null; if (rec) { rec.abort(); rec = null; }
@@ -125,16 +130,16 @@
       '<div class="card"><div class="card-head"><h2>Checklist <span class="hpill ok" id="fu-percent">' + v.percent + '%</span></h2></div><div class="card-body">' + (v.current && !v.current.category ? '<p class="sub">Category has cleared since this started. These steps are for the original problem.</p>' : '') +
       '<div class="meter"><div class="meter-fill" id="fu-meter" data-w="' + v.percent + '"></div></div>' + steps + '</div></div>' +
       '<div class="card"><div class="card-head"><h2>Add a note</h2></div><div class="card-body"><form id="entry-form" class="grid-form">' +
-      '<label>Call outcome <select name="callOutcome">' + opts(c.callOutcomes, '', '—') + '</select></label>' +
-      '<label>Customer said <select name="customerSaid">' + opts(c.customerSaid, '', '—') + '</select></label>' +
-      '<label>Device status <select name="deviceStatus">' + opts(c.deviceStatus, '', '—') + '</select></label>' +
-      '<label>Pending status <select name="pendingStatus">' + opts(c.pendingStatus, '', '—') + '</select></label>' +
-      '<label>Sub-category <select name="subCategory">' + opts((c.subCategories[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
-      '<label>Solution <select name="solution">' + opts((c.solutions[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
+      '<label>Call outcome <select name="callOutcome">' + opts(c.callOutcomes, '', '—') + '' + ADD_OPT + '</select></label>' +
+      '<label>Customer said <select name="customerSaid">' + opts(c.customerSaid, '', '—') + '' + ADD_OPT + '</select></label>' +
+      '<label>Device status <select name="deviceStatus">' + opts(c.deviceStatus, '', '—') + '' + ADD_OPT + '</select></label>' +
+      '<label>Pending status <select name="pendingStatus">' + opts(c.pendingStatus, '', '—') + '' + ADD_OPT + '</select></label>' +
+      '<label>Sub-category <select name="subCategory">' + opts((c.subCategories[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '' + ADD_OPT + '</select></label>' +
+      '<label>Solution <select name="solution">' + opts((c.solutions[v.open.category] || []).map(x => ({ code: x, title: x })), '', '—') + '' + ADD_OPT + '</select></label>' +
       '<label>Tomorrow category <select name="tomorrowCategory">' + opts(c.categories.map(k => ({ code: k.code, title: k.title })), '', '—') + '</select></label>' +
-      '<label>Action <select name="actionBucket">' + opts(c.actionBuckets.map(x => ({ code: x, title: x })), '', '—') + '</select></label>' +
-      (v.open.category === 'B6' ? '<label>Letter <select name="letterStatus">' + opts(c.letterStatuses.map(x => ({ code: x, title: x })), '', '—') + '</select></label><label>Letter date <input name="letterDate" type="date" max="' + today + '"></label>' : '') +
-      '<label>Final status <span class="sub">(choosing one closes this follow-up)</span> <select name="finalStatus">' + opts(c.finalStatus, '', '—') + '</select></label>' +
+      '<label>Action <select name="actionBucket">' + opts(c.actionBuckets.map(x => ({ code: x, title: x })), '', '—') + '' + ADD_OPT + '</select></label>' +
+      (v.open.category === 'B6' ? '<label>Letter <select name="letterStatus">' + opts(c.letterStatuses.map(x => ({ code: x, title: x })), '', '—') + '' + ADD_OPT + '</select></label><label>Letter date <input name="letterDate" type="date" max="' + today + '"></label>' : '') +
+      '<label>Final status <span class="sub">(choosing one closes this follow-up)</span> <select name="finalStatus">' + opts(c.finalStatus, '', '—') + ADD_OPT + '</select></label>' +
       '<label>Next follow-up date <span class="sub">(saving a note with a date closes this follow-up for now; it comes back as pending that day)</span> <input name="nextFollowup" type="date" min="' + today + '"></label>' +
       '<label class="wide">Remarks <textarea name="remarks" maxlength="1000" rows="3"></textarea></label>' +
       '<div class="wide">' + voiceControls() + '</div>' +
@@ -150,7 +155,7 @@
       '<label>Remind me <select name="mins"><option value="15">in 15 minutes</option><option value="30">in 30 minutes</option><option value="60">in 1 hour</option><option value="custom">at a time I choose</option></select></label> ' +
       '<label>Time <input name="at" type="datetime-local"></label> <button class="button secondary" type="submit">Leave</button></form><p class="sub">You must do this before starting another device while steps here are not done. A late reminder (over 2 hours) tells your team lead.</p></div></div>' +
       '<div class="card"><div class="card-head"><h2>Close this follow-up</h2></div><div class="card-body"><form id="close-form" class="inline-form">' +
-      '<label>Final status <select name="finalStatus" required>' + opts(c.finalStatus, '', 'Choose…') + '</select></label> ' +
+      '<label>Final status <select name="finalStatus" required>' + opts(c.finalStatus, '', 'Choose…') + ADD_OPT + '</select></label> ' +
       '<label>Next follow-up date <input name="nextFollowup" type="date" min="' + today + '"></label> ' +
       '<button class="button" type="submit">Close</button></form><p class="sub">With a next date the device stays with you until that day. “Solved – Device Live” needs a check from the last 10 minutes showing TN and APM both live; “Solved – Device Live on TN” needs TN live.</p></div></div>' +
       '<div class="card"><div class="card-head"><h2>Notes so far</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>Who</th><th>Call</th><th>Status</th><th>Remarks</th><th>Next</th></tr></thead><tbody>' +
@@ -160,6 +165,17 @@
     if (autoChecked !== imei) { autoChecked = imei; runCheck(imei).catch(() => {}); } // opening a device starts its fresh APM + TN check (rule 6)
   }
   let autoChecked = null;
+  // "Add new option": a lead's or admin's is usable at once, anyone else's waits for their approval.
+  document.addEventListener('change', async e => {
+    const s = e.target; if (s.tagName !== 'SELECT' || s.value !== '__add') return;
+    s.value = '';
+    const value = (prompt('New option:') || '').trim(); if (!value) return;
+    try {
+      const r = await api('/api/followup/options', { list: s.name, value, scope: current && current.v && current.v.open ? current.v.open.category : '' });
+      if (r.live) { s.add(new Option(value, value), s.options[s.options.length - 1]); s.value = value; toast('Added for everyone.'); }
+      else toast('Sent to your team lead. It appears in the list once approved.');
+    } catch (x) { toast(x.message, true); }
+  });
   // Who to call: everything APM and TN say about the owner and the dealer. Shown for the devices you hold (a lead or admin: any).
   const tel = v => { const n = String(v || '').replace(/[^\d+]/g, ''); return n.length >= 6 ? '<a href="tel:' + esc(n) + '">' + esc(v) + '</a>' : esc(v || ''); };
   const dl = rows => '<table class="kv"><tbody>' + rows.filter(r => r[1]).map(r => '<tr><th scope="row">' + esc(r[0]) + '</th><td>' + (r[2] ? r[1] : esc(r[1])) + '</td></tr>').join('') + '</tbody></table>';
@@ -349,6 +365,7 @@
       else if (a === 'check') { t.disabled = true; try { await runCheck(imei); } finally { t.disabled = false; } }
       else if (a === 'reset') { const r = await api('/api/users/' + t.dataset.id + '/reset', {}); shown = { name: t.closest('tr').children[1].textContent, pw: r.oneTimePassword }; renderUsers(); }
       else if (a === 'approve') { await api('/api/users/' + t.dataset.id + '/approve', { role: t.closest('tr').querySelector('select').value }); toast('Approved. They can sign in now.'); renderUsers(); }
+      else if (a === 'opt-ok' || a === 'opt-no') { if (a === 'opt-no' && !confirm('Remove this option? Notes already saved with it keep their text.')) return; await api('/api/followup/options/' + t.dataset.id + '/decide', { approve: a === 'opt-ok' }); renderMyWork(); }
       else if (a === 'reject') { if (!confirm('Reject and remove this request?')) return; await api('/api/users/' + t.dataset.id + '/reject', {}); renderUsers(); }
       else if (a === 'deactivate') { const card = $('deact-card'); card.hidden = false; card.querySelector('[name=id]').value = t.dataset.id; card.scrollIntoView(); }
       else if (a === 'sop-del') t.closest('.sop-row').remove();

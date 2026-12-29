@@ -142,6 +142,11 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
     "ALTER TABLE sms_queue ADD COLUMN batch_id TEXT;",
     "ALTER TABLE users ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;",
         "UPDATE allowed_commands SET who = 0 WHERE takes_file = 1;", // firmware updates are for every role; an admin still switches each command on // registered, waiting for an admin
+        """
+        -- Options people added to the follow-up dropdowns. status: 0 waiting for a lead or admin, 1 live, 2 removed.
+        CREATE TABLE dropdown_options(id INTEGER PRIMARY KEY AUTOINCREMENT, list TEXT NOT NULL, value TEXT NOT NULL COLLATE NOCASE, scope TEXT NOT NULL,
+            status INTEGER NOT NULL, added_by INTEGER NOT NULL, added_at TEXT NOT NULL, decided_by INTEGER, UNIQUE(list, scope, value));
+        """,
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

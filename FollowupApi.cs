@@ -18,6 +18,8 @@ public static class FollowupApi
     public sealed record VoiceChunk(int Index, string? Data);
     public sealed record VoiceFinish(int Count);
     public sealed record CustomBody(string? Text);
+    public sealed record OptionBody(string? List, string? Value, string? Scope);
+    public sealed record DecideBody(bool Approve);
     public sealed record SendBody(string? Imei, int CommandId);
     public sealed record SmsBody(string? Imei, int CommandId, int? Slot);
     public sealed record PairBody(string? Code, string? Name);
@@ -92,10 +94,16 @@ public static class FollowupApi
             if (b.WatchDays is { } w) fdb.SetSetting("WatchDays", w.ToString());
             return Ok(new { saved = true });
         }));
+        var options = new DropdownOptions(fdb, app.Services.GetRequiredService<Audit>());
+        app.MapPost("/api/followup/options", (HttpContext c, OptionBody b) => AuthApi.Run(c, () => Ok(new { live = options.Add(Me(c), b.List, b.Value, b.Scope, now()) })));
+        app.MapGet("/api/followup/options", (HttpContext c) => AuthApi.Run(c, () => Ok(options.All())));
+        app.MapPost("/api/followup/options/{id:long}/decide", (HttpContext c, long id, DecideBody b) => AuthApi.Run(c, () => { options.Decide(Me(c), id, b.Approve); return Ok(new { id }); }));
+        string[] With(string list, IEnumerable<string> builtIn) => [.. builtIn, .. DropdownOptions.Approved(fdb, list)];
+        Dictionary<string, string[]> Scoped(string list, IReadOnlyDictionary<string, string[]> d) => d.ToDictionary(k => k.Key, k => (string[])[.. k.Value, .. DropdownOptions.Approved(fdb, list, k.Key)]);
         app.MapGet("/api/followup/codes", (HttpContext c) => AuthApi.Run(c, () => Ok(new
         {
-            actions = FollowupLists.Actions.ToDictionary(k => k.Key, k => new { action = k.Value.Action, rule = k.Value.Rule }), actionBuckets = FollowupService.ActionBuckets, letterStatuses = FollowupService.LetterStatuses, subCategories = FollowupLists.Subs, solutions = FollowupLists.Solutions, callOutcomes = FollowupCodes.CallOutcomes.Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Select(x => new { code = x.Code, title = x.Title }),
-            deviceStatus = FollowupCodes.DeviceStatus, pendingStatus = FollowupCodes.PendingStatus, finalStatus = FollowupCodes.FinalStatus,
+            actions = FollowupLists.Actions.ToDictionary(k => k.Key, k => new { action = k.Value.Action, rule = k.Value.Rule }), actionBuckets = With("actionBucket", FollowupService.ActionBuckets), letterStatuses = With("letterStatus", FollowupService.LetterStatuses), subCategories = Scoped("subCategory", FollowupLists.Subs), solutions = Scoped("solution", FollowupLists.Solutions), callOutcomes = FollowupCodes.CallOutcomes.Concat(DropdownOptions.Approved(fdb, "callOutcome").Select(v => (Code: v, Title: v))).Select(x => new { code = x.Code, title = x.Title }), customerSaid = FollowupCodes.CustomerSaid.Concat(DropdownOptions.Approved(fdb, "customerSaid").Select(v => (Code: v, Title: v))).Select(x => new { code = x.Code, title = x.Title }),
+            deviceStatus = With("deviceStatus", FollowupCodes.DeviceStatus), pendingStatus = With("pendingStatus", FollowupCodes.PendingStatus), finalStatus = With("finalStatus", FollowupCodes.FinalStatus),
             categories = Categories.All.Select(x => new { code = x.Code, title = x.Title }),
         })));
         // Notes, voice text and command results are for the person who holds the device (a lead or admin may read any).

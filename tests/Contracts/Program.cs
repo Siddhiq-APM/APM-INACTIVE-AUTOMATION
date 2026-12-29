@@ -45,6 +45,7 @@ FollowupDeviceTests.Run();
 FollowupMapTests.Run();
 SnapshotTests.Run();
 CommandTests.Run();
+DropdownOptionTests.Run();
 CommandSendTests.Run();
 SmsQueueTests.Run();
 VoiceTests.Run();

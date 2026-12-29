@@ -308,11 +308,11 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
 
     void Validate(FollowupEntry e, DateTimeOffset now)
     {
-        Check(e.CallOutcome, FollowupCodes.CallOutcomes.Select(x => x.Code), "Call outcome");
-        Check(e.CustomerSaid, FollowupCodes.CustomerSaid.Select(x => x.Code), "Customer said");
-        Check(e.DeviceStatus, FollowupCodes.DeviceStatus, "Device status");
-        Check(e.PendingStatus, FollowupCodes.PendingStatus, "Pending status");
-        Check(e.FinalStatus, FollowupCodes.FinalStatus, "Final status");
+        Check(e.CallOutcome, FollowupCodes.CallOutcomes.Select(x => x.Code).Concat(DropdownOptions.Approved(db, "callOutcome")), "Call outcome");
+        Check(e.CustomerSaid, FollowupCodes.CustomerSaid.Select(x => x.Code).Concat(DropdownOptions.Approved(db, "customerSaid")), "Customer said");
+        Check(e.DeviceStatus, FollowupCodes.DeviceStatus.Concat(DropdownOptions.Approved(db, "deviceStatus")), "Device status");
+        Check(e.PendingStatus, FollowupCodes.PendingStatus.Concat(DropdownOptions.Approved(db, "pendingStatus")), "Pending status");
+        Check(e.FinalStatus, FollowupCodes.FinalStatus.Concat(DropdownOptions.Approved(db, "finalStatus")), "Final status");
         Check(e.TomorrowCategory, Categories.All.Select(x => x.Code), "Tomorrow category");
         if (e.Remarks is { Length: > MaxRemarks }) throw new ClaimRefused($"Remarks can be at most {MaxRemarks} characters.");
         if (e.NextFollowup is { } d && d < JournalStore.IstDay(now)) throw new ClaimRefused("The next follow-up date cannot be in the past.");
@@ -323,13 +323,13 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         var f = Mine(by, followupId, now);
         Validate(entry, now);
         // the device's own category list, or the call lists C (customer / vehicle) and Z (not diagnosed yet)
-        static bool In(IReadOnlyDictionary<string, string[]> d, string cat, string v) => new[] { cat, "C", "Z" }.Any(k => d.TryGetValue(k, out var l) && l.Contains(v));
-        if (entry.SubCategory is { Length: > 0 } sc && !In(FollowupLists.Subs, f.Category, sc)) throw new ClaimRefused("That sub-category does not belong to " + f.Category + ".");
-        if (entry.Solution is { Length: > 0 } so && !In(FollowupLists.Solutions, f.Category, so)) throw new ClaimRefused("That solution does not belong to " + f.Category + ".");
+        bool In(IReadOnlyDictionary<string, string[]> d, string list, string cat, string v) => new[] { cat, "C", "Z" }.Any(k => d.TryGetValue(k, out var l) && l.Contains(v)) || DropdownOptions.Approved(db, list, cat).Contains(v);
+        if (entry.SubCategory is { Length: > 0 } sc && !In(FollowupLists.Subs, "subCategory", f.Category, sc)) throw new ClaimRefused("That sub-category does not belong to " + f.Category + ".");
+        if (entry.Solution is { Length: > 0 } so && !In(FollowupLists.Solutions, "solution", f.Category, so)) throw new ClaimRefused("That solution does not belong to " + f.Category + ".");
         if (entry.VoiceLang is not null && !VoiceService.Languages.Contains(entry.VoiceLang)) throw new ClaimRefused("Voice language: not a valid choice.");
         if ((entry.VoiceEn?.Length ?? 0) > 4000 || (entry.VoiceOrig?.Length ?? 0) > 4000) throw new ClaimRefused("The voice text is too long.");
-        Check(entry.ActionBucket, ActionBuckets, "Action bucket");
-        Check(entry.LetterStatus, LetterStatuses, "Letter status");
+        Check(entry.ActionBucket, ActionBuckets.Concat(DropdownOptions.Approved(db, "actionBucket")), "Action bucket");
+        Check(entry.LetterStatus, LetterStatuses.Concat(DropdownOptions.Approved(db, "letterStatus")), "Letter status");
         if (entry.LetterStatus is not null && f.Category != "B6") throw new ClaimRefused("A letter status is only for devices in B6.");
         if (entry.LetterDate is { } ld2 && ld2 > JournalStore.IstDay(now)) throw new ClaimRefused("The letter date cannot be in the future.");
         var (mo, ms) = FollowupMap.FromSub(entry.SubCategory); // what the sub-category already says about the call; the person's own choice always wins
