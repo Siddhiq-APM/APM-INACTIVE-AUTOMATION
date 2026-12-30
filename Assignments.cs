@@ -26,6 +26,7 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
 
     IReadOnlyList<string> Pick(SqliteConnection c, string category, int take)
     {
+        if (category == Categories.Untagged) return []; // removed from SurakshaMitra: nothing to follow up
         var held = new HashSet<string>();
         using (var q = c.CreateCommand())
         {
@@ -99,6 +100,7 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
 
     Batch Take(Session by, long assigneeId, string category, int n, string mode, DateTimeOffset now, int? limit, (int From, int To)? rows = null)
     {
+        if (category == Categories.Untagged) throw new ClaimRefused("These devices are untagged (removed from SurakshaMitra): there is nothing to follow up.");
         var who = new UserService(db).Get(assigneeId);
         if (who is not { Active: true }) throw new ClaimRefused("That person cannot be given work.");
         ReleaseMissing(now);
@@ -161,6 +163,7 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         var previous = OpenFor(imei);
         var cats = store.Read().Categories;
         if (!cats.TryGetValue(imei, out var open) || Categories.MainCategory(open.Keys) is not { } main) throw new ClaimRefused("That device has no open category.");
+        if (main == Categories.Untagged && assigneeId != by.UserId) throw new ClaimRefused("That device is untagged (removed from SurakshaMitra): it cannot be given to anyone.");
         using var c = db.Open();
         Exec(c, "BEGIN IMMEDIATE");
         try

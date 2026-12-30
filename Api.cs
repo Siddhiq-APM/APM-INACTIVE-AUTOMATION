@@ -66,10 +66,15 @@ public static partial class Api
     /// <summary>The one answer to "is this device in this category" for the filter and the counts. A1 and A3 come from the statuses as they are now, so they equal the
     /// live monitor's boxes; the others are the confirmed categories, the same ones the reports and follow-up pages count.</summary>
     static bool HasCat(AppState s, DeviceState st, string code) =>
-        Categories.StatusBased.Contains(code) ? CrossCounts.Box(st) == (code == "A1" ? "apm-only" : "tn-only") : s.Categories.GetValueOrDefault(st.Imei)?.ContainsKey(code) == true;
+        code == Categories.Untagged ? st.Untagged : !st.Untagged && (Categories.StatusBased.Contains(code) ? CrossCounts.Box(st) == (code == "A1" ? "apm-only" : "tn-only") : s.Categories.GetValueOrDefault(st.Imei)?.ContainsKey(code) == true);
     // Confirmed categories, plus pending ones (seen on the last pass, confirmed on the next, within 60 s); pending ones are not counted yet.
     static IEnumerable<object> Cats(AppState s, string imei)
     {
+        if (untaggedSets.GetValue(s, x => x.Devices.Where(d => d.Untagged).Select(d => d.Imei).ToHashSet()).Contains(imei))
+        {
+            var p = s.Categories.GetValueOrDefault(imei)?.GetValueOrDefault(Categories.Untagged);
+            return [new { Code = Categories.Untagged, title = Categories.Title(Categories.Untagged), Since = p?.Since, Evidence = p?.Evidence ?? "TN's list shows it untagged", pending = false }];
+        }
         var st = s.StateOf(imei, s.Devices.Count > 0 && offTnNow(s).Contains(imei));
         var open = s.Categories.GetValueOrDefault(imei) ?? [];
         var list = open.Values.Where(p => !Categories.StatusBased.Contains(p.Code) || HasCat(s, st, p.Code))
@@ -80,6 +85,7 @@ public static partial class Api
             if (Categories.StatusBased.Contains(code) && !open.ContainsKey(code)) list.Add(new { Code = code, title = Categories.Title(code), Since = (DateTimeOffset?)null, Evidence = evidence, pending = false });
         return list.OrderBy(p => p.Code, StringComparer.Ordinal);
     }
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AppState, HashSet<string>> untaggedSets = [];
     // The devices TN no longer lists, worked out once per state snapshot.
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AppState, HashSet<string>> offTnSets = [];
     static HashSet<string> offTnNow(AppState s) => offTnSets.GetValue(s, x => x.Devices.Where(d => d.OffTn).Select(d => d.Imei).ToHashSet());
@@ -177,10 +183,10 @@ public static partial class Api
         {
             var now = DateTimeOffset.UtcNow;
             var s = store.Read();
-            var states = s.Devices.Select(s.StateOf).ToList();
+            var states = s.Devices.Where(d => !d.Untagged).Select(s.StateOf).ToList(); // untagged devices are counted apart
             var today = await TodayEvents(ct);
             var remote = req.Headers["X-ApmIa-Remote"] == "1"; // asked through the remote viewer relay: the page shows view only
-            var onTn = s.Devices.Where(d => !d.OffTn).Select(s.StateOf).ToList(); // a device TN no longer lists is not a TN device
+            var onTn = s.Devices.Where(d => !d.OffTn && !d.Untagged).Select(s.StateOf).ToList(); // a device TN no longer lists is not a TN device
             var ages = onTn.Where(d => d.Tn.LastCheckedAt is not null).Select(d => (now - d.Tn.LastCheckedAt!.Value).TotalMinutes).ToList();
             return new
             {
@@ -191,17 +197,17 @@ public static partial class Api
                 tn = ServerCounts.Of(onTn, today, Server.Tn), apm = ServerCounts.Of(states, today, Server.Apm), cross = CrossCounts.Of(states),
                 counts = new
                 {
-                    devices = s.Devices.Count,
+                    devices = states.Count, untagged = s.Devices.Count(d => d.Untagged),
                     tnActive = onTn.Count(d => d.Tn.Confirmed == Status.Active), tnInactive = onTn.Count(d => d.Tn.Confirmed == Status.Inactive),
                     apmActive = states.Count(d => d.Apm.Confirmed == Status.Active), apmInactive = states.Count(d => d.Apm.Confirmed == Status.Inactive),
                     unknown = states.Count(d => d.Tn.Confirmed == Status.Unknown || d.Apm.Confirmed == Status.Unknown),
-                    notOnTn = s.Devices.Count(d => !d.OffTn && s.NotOnTn.ContainsKey(d.Imei)), tnDevices = onTn.Count,
+                    notOnTn = s.Devices.Count(d => !d.OffTn && !d.Untagged && s.NotOnTn.ContainsKey(d.Imei)), tnDevices = onTn.Count,
                     tnNotChecked = onTn.Count(d => d.Tn.LastCheckedAt is null),
-                    categories = Categories.All.ToDictionary(c => c.Code, c => states.Count(d => HasCat(s, d, c.Code))),
+                    categories = Categories.All.ToDictionary(c => c.Code, c => c.Code == Categories.Untagged ? s.Devices.Count(d => d.Untagged) : states.Count(d => HasCat(s, d, c.Code))),
                     offlineToday = today.Where(e => e.Direction == Status.Inactive).Select(e => e.Imei).Distinct().Count(),
                     onlineToday = today.Where(e => e.Direction == Status.Active).Select(e => e.Imei).Distinct().Count()
                 },
-                tnList = new { on = s.Settings.UseTnList, at = s.TnListAt, total = s.TnListTotal, reading = tnList.Reading, last = tnList.Last, offTn = s.Devices.Count(d => d.OffTn), inList = s.Devices.Count(InTnList), notInList = s.Devices.Count(d => !d.OffTn && !InTnList(d)) },
+                tnList = new { on = s.Settings.UseTnList, at = s.TnListAt, total = s.TnListTotal, reading = tnList.Reading, last = tnList.Last, offTn = s.Devices.Count(d => d.OffTn && !d.Untagged), inList = s.Devices.Count(d => InTnList(d) && !d.Untagged), notInList = s.Devices.Count(d => !d.OffTn && !d.Untagged && !InTnList(d)) },
                 tnReport = tnReport.View(s, now),
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
                 tnPass = s.Running ? PassInfo(monitor.Passes, s, onTn, now) : null,
@@ -309,6 +315,7 @@ public static partial class Api
                 _ when inRep is not null => filter == "rep-quiet" ? !inRep.Contains(x.Device.Imei) && x.State.Tn.Confirmed == Status.Inactive : inRep.Contains(x.Device.Imei) && "rep-" + CrossCounts.Box(x.State) == filter, // TN's report, by today's box
                 _ when CrossCounts.Matches(filter, x.State) is { } both => both,
                 _ when ServerCounts.Matches(filter, x.State) is { } own => own && !(x.Device.OffTn && filter.StartsWith("tn-", StringComparison.Ordinal)), // the TN tiles count only devices TN still lists // tn-/apm- active, inactive, unknown: same rule as the tiles
+                "unknown" when x.State.Untagged => false,
                 "unknown" => x.State.Tn.Confirmed == Status.Unknown || x.State.Apm.Confirmed == Status.Unknown,
                 "mismatch" => x.State.Tn.Confirmed != Status.Unknown && x.State.Apm.Confirmed != Status.Unknown && x.State.Tn.Confirmed != x.State.Apm.Confirmed,
                 "suspected" => x.State.Tn.Suspected || x.State.Apm.Suspected,

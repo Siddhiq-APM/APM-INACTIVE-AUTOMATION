@@ -393,6 +393,25 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         if (finalStatus is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn) snaps?.Save(f.Imei, SnapshotService.Live, by.UserId, check?.Packets, now);
     }
 
+    /// <summary>TN shows the device untagged: the open follow-up closes as "Device Untagged" (not solved) and the device leaves its holder's list.</summary>
+    public void CloseUntagged(string imei, DateTimeOffset now)
+    {
+        const string Final = "Device Untagged";
+        var holder = assignments.OpenFor(imei)?.AssigneeId;
+        if (Get(imei).Open is { } f)
+        {
+            Resume(f.Id, now);
+            AddNote(f.Id, holder ?? f.AssigneeId, "TN shows this device as untagged: closed automatically.", now);
+            using var c = db.Open(); using var q = c.CreateCommand();
+            q.CommandText = "UPDATE followups SET closed_at = $t, final_status = $fs WHERE id = $id AND closed_at IS NULL";
+            q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$fs", Final); q.Parameters.AddWithValue("$id", f.Id); q.ExecuteNonQuery();
+            audit.Write(null, "followup.close", imei, Final, now);
+        }
+        if (holder is not { } owner) return;
+        assignments.Release(imei, "untagged", now);
+        alerts.Raise(owner, AlertKind.CategoryChanged, $"Device {imei} is untagged on TN (removed from SurakshaMitra): it has left your list.", imei);
+    }
+
     // ---- category changes --------------------------------------------------------------------------------------------------
     /// <summary>The device's main category changed while a follow-up is open: ticks are kept, the new category's steps are added, the owner is told.</summary>
     public void OnCategoryChange(string imei, DateTimeOffset now)

@@ -161,7 +161,7 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             var state = store.Read(); // snapshot: the Take callback runs under TnQueue's lock
             var now = DateTimeOffset.UtcNow;
             var alive = AliveSlots(lastAlive, busy, trust.Broken, now);
-            var imeis = (IReadOnlyList<string>)[.. state.Devices.Where(d => !d.OffTn).Select(d => d.Imei)];
+            var imeis = (IReadOnlyList<string>)[.. state.Devices.Where(d => !d.OffTn && !d.Untagged).Select(d => d.Imei)];
             Func<string, DateTimeOffset?> last = i => state.Status.TryGetValue(i, out var d) ? d.Tn.LastCheckedAt : null;
             var recheck = TimeSpan.FromSeconds(state.Settings.TnMinRecheckSeconds);
             var walking = state.Settings.UseTnList && now >= searchUntil[slot];
@@ -224,7 +224,8 @@ public sealed class TnScheduler(MonitorService monitor, StateStore store, Journa
             {
                 var page = await w.OpenAsync(walkPage[slot], ct);
                 if (page is null) { await WalkFailedAsync(slot, "could not list the TN page"); return (null, null); }
-                pageImeis[slot] = page.Imeis;
+                var untagged = store.Read().Devices.Where(d => d.Untagged).Select(d => d.Imei).ToHashSet();
+                pageImeis[slot] = [.. page.Imeis.Where(i => !untagged.Contains(i))];
                 walkPage[slot] = page.Page;
                 needOpen[slot] = false;
             }

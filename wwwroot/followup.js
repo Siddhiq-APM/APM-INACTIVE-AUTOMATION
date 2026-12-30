@@ -753,7 +753,7 @@
     const plan = await fileFor(f.dataset.imei, f.cmd.value).catch(() => f.dataset.plan || '');
     if (!confirm('Send "' + label + '" to ' + f.dataset.imei + '?\n\n' + (plan ? plan + '\n\n' : '') + 'The device must be online on APM Connect.')) return;
     f.querySelector('button').disabled = true; out.textContent = 'Sending…';
-    try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: await commandId(f) }); out.textContent = (r.sent ? 'Sent. ' : 'APM did not accept it. ') + (r.message || ''); }
+    try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: await commandId(f) }); out.textContent = (r.sent ? 'Sent. ' : '') + (r.message || (r.sent ? '' : 'Not sent.')); }
     catch (x) { out.textContent = x.message; } finally { f.querySelector('button').disabled = false; }
   });
 
@@ -779,7 +779,7 @@
       f.sim.value = keep && sims.some(x => String(x.slot) === keep) ? keep : '';
       const on = sims.find(x => x.current), to = f.sim.value ? 'SIM ' + f.sim.value : on ? 'the ' + on.operator + ' SIM (the device is on it now)' : 'the SIM the device is on';
       const plan = await fileFor(f.dataset.imei, f.cmd.value);
-      if (!confirm('Send "' + label + '" to ' + f.dataset.imei + ' by SMS on ' + to + ', from your phone?\n\n' + (plan ? plan + '\n\n' : '') + 'The phone must be on and online. If it has not sent it within 10 minutes it is dropped.')) { out.textContent = ''; return; }
+      if (!confirm('Send "' + label + '" to ' + f.dataset.imei + ' by SMS on ' + to + ', from ' + await fromWhich() + '?\n\n' + (plan ? plan + '\n\n' : '') + 'The phone must be on and online. If it has not sent it within 10 minutes it is dropped.')) { out.textContent = ''; return; }
       out.textContent = 'Queued…';
       const { id } = await api('/api/followup/command/sms', { imei: f.dataset.imei, commandId: await commandId(f), slot: f.sim.value ? Number(f.sim.value) : null });
       // The device's answer arrives after "sent", sometimes minutes later: keep checking for 10 minutes, or until another command is sent.
@@ -821,30 +821,35 @@
   // Live: "Connected" means the phone asked the PC within the last minute. The pill, the lines and the top bar badge update on their own every 10 s.
   const phonePill = p => p ? '<span class="hpill ' + (p.connected ? 'ok">Connected' : 'bad">Not connected') + '</span>' : '<span class="hpill warn">Not paired</span>';
   const phoneLine = p => esc(p.name) + ' <span class="sub">paired ' + esc(new Date(p.pairedAt).toLocaleString()) + (p.lastSeen ? ', last seen ' + esc(new Date(p.lastSeen).toLocaleString()) : ', not seen yet') + '</span>';
+  // Which phone an SMS leaves from, as the server decides it: your own while connected, else the team phone.
+  const sendingPhone = list => { const mine = list.find(p => p.mine); return mine && mine.connected ? mine : list.find(p => p.team) || mine; };
+  const fromWhich = async () => { const p = sendingPhone(await api('/api/followup/phone')); return !p || p.mine ? 'your phone' : 'the team phone (' + p.owner + ')'; };
   const phoneStatus = list => {
-    const mine = list.find(p => p.mine), others = list.filter(p => !p.mine);
-    return (mine ? '<p>' + phoneLine(mine) + '</p>' + (mine.connected ? '' : '<p class="sub">Open the APM IA Phone app and check it says Connected.</p>') : '<p class="sub">Commands you send by SMS leave from your own phone and SIM. Install the APM IA Phone app on it, then press Pair my phone and scan the code.</p>') +
-      (others.length ? '<details class="fold"><summary>Other phones (' + others.filter(p => p.connected).length + ' of ' + others.length + ' connected)</summary><ul class="plain">' + others.map(p => '<li>' + phonePill(p) + ' <b>' + esc(p.owner) + '</b> ' + phoneLine(p) + '</li>').join('') + '</ul></details>' : '');
+    const mine = list.find(p => p.mine), others = list.filter(p => !p.mine), team = list.find(p => p.team && !p.mine);
+    return (team ? '<p><b>Team phone:</b> ' + phonePill(team) + ' ' + esc(team.owner) + '. Your SMS commands go through it unless your own phone is connected.</p>' : '') +
+      (mine && privileged() ? '<label class="check"><input type="checkbox" data-team-phone' + (mine.team ? ' checked' : '') + '> Use my phone for the whole team</label>' : '') +
+      (mine ? '<p>' + phoneLine(mine) + '</p>' + (mine.connected ? '' : '<p class="sub">Open the APM IA Phone app and check it says Connected.</p>') : team ? '<p class="sub">You do not need to pair a phone of your own.</p>' : '<p class="sub">Commands you send by SMS leave from your own phone and SIM. Install the APM IA Phone app on it, then press Pair my phone and scan the code.</p>') +
+      (others.length && privileged() ? '<details class="fold"><summary>Other phones (' + others.filter(p => p.connected).length + ' of ' + others.length + ' connected)</summary><ul class="plain">' + others.map(p => '<li>' + phonePill(p) + ' <b>' + esc(p.owner) + '</b> ' + phoneLine(p) + '</li>').join('') + '</ul></details>' : '');
   };
   // compact (My work): one line while the phone is connected, open while it is not paired or not connected. The badge can ask for it open.
   let openPhone = false;
   async function myPhoneCard(compact) {
     let list = []; try { list = await api('/api/followup/phone'); } catch (x) { return ''; }
-    const p = list.find(x => x.mine), on = !!(p && p.connected), open = !compact || !on || openPhone; openPhone = false;
+    const p = list.find(x => x.mine), on = !!(sendingPhone(list) || {}).connected, open = !compact || !on || openPhone; openPhone = false;
     return '<details class="card" id="my-phone" data-id="' + (p ? p.id : '') + '" data-on="' + on + '" data-compact="' + (compact ? '1' : '') + '"' + (open ? ' open' : '') + '><summary class="card-head"><h2>My phone</h2><span id="my-phone-pill">' + phonePill(p) + '</span></summary><div class="card-body"><div id="my-phone-status">' + phoneStatus(list) + '</div>' +
       '<div class="actions"><button class="button" data-myphone="code">' + (p ? 'Pair a different phone' : 'Pair my phone') + '</button>' + (p ? '<button class="button secondary" data-myphone="remove" data-id="' + p.id + '">Remove</button>' : '') + '</div><div id="my-phone-out" class="sub"></div></div></details>';
   }
   async function phoneTick() {
     if (document.hidden) return;
     try {
-      const list = await api('/api/followup/phone'), mine = list.find(p => p.mine), card = $('my-phone'), on = !!(mine && mine.connected);
+      const list = await api('/api/followup/phone'), mine = list.find(p => p.mine), card = $('my-phone'), via = sendingPhone(list), on = !!(via && via.connected), team = via && !via.mine;
       let b = document.getElementById('phone-badge');
       if (!b) {
         b = document.createElement('button'); b.id = 'phone-badge'; b.title = 'My phone';
         b.addEventListener('click', () => { openPhone = true; setView('mywork'); });
         const bell = document.getElementById('alert-badge'); if (bell) bell.after(b); else document.querySelector('.topbar')?.prepend(b); // the bell, added later, goes in front
       }
-      b.className = 'hpill ' + (on ? 'ok' : mine ? 'bad' : 'idle'); b.textContent = on ? '📱 Phone connected' : mine ? '📱 Phone not connected' : '📱 Phone not paired';
+      b.className = 'hpill ' + (on ? 'ok' : via ? 'bad' : 'idle'); b.textContent = team ? (on ? '📱 Team phone connected' : '📱 Team phone not connected') : on ? '📱 Phone connected' : mine ? '📱 Phone not connected' : '📱 Phone not paired';
       if (!card) return;
       if (card.dataset.id !== String(mine ? mine.id : '')) { card.outerHTML = await myPhoneCard(!!card.dataset.compact); return; } // newly paired or removed: new buttons
       $('my-phone-pill').innerHTML = phonePill(mine); const open = card.querySelector('details')?.open;
@@ -853,6 +858,12 @@
       card.dataset.on = String(on);
     } catch (x) { /* signed out or offline: the next tick tries again */ }
   }
+  document.addEventListener('change', async e => {
+    const t = e.target.closest('[data-team-phone]'); if (!t) return;
+    if (t.checked && !confirm('Share your phone with the whole team? Their SMS commands, firmware included, will be sent from your SIM and shown in your phone app.')) { t.checked = false; return; }
+    try { await api('/api/followup/phone/team', { on: t.checked }); toast(t.checked ? 'Your phone is now the team phone.' : 'Your phone is no longer shared.'); }
+    catch (x) { t.checked = !t.checked; toast(x.message, true); }
+  });
   setTimeout(phoneTick, 1500); setInterval(phoneTick, 10000);
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-myphone]'); if (!b) return;
@@ -912,7 +923,7 @@
     let files = '';
     try { const lines = []; for (const i of new Set(text.split(/[^0-9]+/).filter(x => /^\d{15}$/.test(x)))) { const l = await fileFor(i, f.cmd.value); if (l) lines.push(i + ': ' + l); } files = lines.join('\n'); }
     catch (x) { toast(x.message, true); return; }
-    if (!confirm('Send this command by SMS to ' + n + ' devices from your phone?\n\n' + (files ? files + '\n\n' : '') + 'One SMS every 5 seconds, about ' + Math.ceil(n * 5 / 60) + ' minutes. Each device gets it on the SIM it is on.')) return;
+    if (!confirm('Send this command by SMS to ' + n + ' devices from ' + await fromWhich() + '?\n\n' + (files ? files + '\n\n' : '') + 'One SMS every 5 seconds, about ' + Math.ceil(n * 5 / 60) + ' minutes. Each device gets it on the SIM it is on.')) return;
     b.disabled = true;
     try {
       const res = await api('/api/followup/command/sms/batch', { commandId: await commandId(f), text, confirmCount: n });

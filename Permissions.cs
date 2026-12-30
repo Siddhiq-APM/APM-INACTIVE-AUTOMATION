@@ -31,7 +31,7 @@ public static class Permissions
         ("POST", "/api/followup/assign", Access.Lead), ("POST", "/api/followup/assign-device", Access.Lead),
         // commands by SMS through the company phone: everyone queues and pairs their own phone; the phone's own three routes check its token
         ("POST", "/api/followup/command/sms", Access.Support), ("POST", "/api/followup/command/sms/batch", Access.Support), ("GET", "/api/followup/command/sms/batch/{id}", Access.Support), ("GET", "/api/followup/command/sms/{imei}", Access.Support), ("GET", "/api/followup/command/sms/{imei}/sims", Access.Support), ("POST", "/api/followup/command/sms/{imei}/cancel", Access.Support), ("POST", "/api/followup/phone/code", Access.Support), ("GET", "/api/followup/phone", Access.Support),
-        ("POST", "/api/followup/phone/{id}/remove", Access.Support), ("POST", "/api/followup/phone/pair", Access.Public), ("GET", "/api/followup/phone/next", Access.Public), ("POST", "/api/followup/phone/{id}/result", Access.Public),
+        ("POST", "/api/followup/phone/{id}/remove", Access.Support), ("POST", "/api/followup/phone/team", Access.Lead), ("POST", "/api/followup/phone/pair", Access.Public), ("GET", "/api/followup/phone/next", Access.Public), ("POST", "/api/followup/phone/{id}/result", Access.Public),
         // team lead and admin: report downloads
         ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/status-now.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
         // admin only

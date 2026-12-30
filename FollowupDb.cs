@@ -147,6 +147,8 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         CREATE TABLE dropdown_options(id INTEGER PRIMARY KEY AUTOINCREMENT, list TEXT NOT NULL, value TEXT NOT NULL COLLATE NOCASE, scope TEXT NOT NULL,
             status INTEGER NOT NULL, added_by INTEGER NOT NULL, added_at TEXT NOT NULL, decided_by INTEGER, UNIQUE(list, scope, value));
         """,
+        // one phone can be shared with the whole team; via_user is whose phone a queued SMS goes to
+        "ALTER TABLE phones ADD COLUMN team INTEGER NOT NULL DEFAULT 0; ALTER TABLE sms_queue ADD COLUMN via_user INTEGER;",
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

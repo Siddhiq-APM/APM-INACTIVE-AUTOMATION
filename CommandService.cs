@@ -24,7 +24,7 @@ public sealed class ApmCommandApi(HttpClient http, CredentialVault vault, Micros
             var creds = await vault.ReadAsync(ct);
             if (!creds.TryGetValue("apmconnect", out var c) || string.IsNullOrEmpty(c.Username) || string.IsNullOrEmpty(c.Password))
                 return new(false, 0, "APM credentials not saved.");
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(ReplySeconds));
             using var req = new HttpRequestMessage(HttpMethod.Post, options.Value.CommandApiUrl) { Content = new StringContent(JsonSerializer.Serialize(new { username = c.Username, password = c.Password, imei, command }), Encoding.UTF8, new MediaTypeHeaderValue("application/json")) };
             using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             var buf = new byte[16384]; var n = await (await resp.Content.ReadAsStreamAsync(timeout.Token)).ReadAsync(buf, timeout.Token);
@@ -46,11 +46,35 @@ public sealed class ApmCommandApi(HttpClient http, CredentialVault vault, Micros
             }
             catch (JsonException) { msg = body.Length > 0 && body.Length < 300 && ok ? body : null; }
             msg = msg?.Replace(c.Password, "***").Replace(c.Username, "***");
-            return new(ok, status, msg ?? (ok ? "Accepted." : $"APM returned HTTP {status}."));
+            if (status is < 200 or >= 300) msg = $"APM did not accept it: HTTP {status} ({Meaning(status)}){(msg is { Length: > 0 } ? ". " + msg : ".")}";
+            else if (!ok) msg = "APM did not accept it: " + (msg ?? "no reason given.");
+            return new(ok, status, msg ?? "Accepted.");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception e) { return new(false, 0, $"APM command request failed: {e.GetType().Name}."); } // the type only: messages could echo the request
+        catch (Exception e) { return new(false, 0, $"APM command request failed: {e.GetType().Name} ({Meaning(e)})."); } // the type only: messages could echo the request
     }
+
+    /// <summary>How long APM is given to answer a command.</summary>
+    public const int ReplySeconds = 60;
+
+    public static string Meaning(Exception e) => e switch
+    {
+        OperationCanceledException => $"APM did not reply in {ReplySeconds} seconds; the command may still reach the device, so check before sending again",
+        HttpRequestException => "could not connect to APM; check the internet on the office PC",
+        IOException => "the connection to APM broke; the command may still reach the device, so check before sending again",
+        _ => "unexpected problem on the office PC",
+    };
+
+    static string Meaning(int status) => status switch
+    {
+        400 => "APM did not understand the request",
+        401 or 403 => "APM rejected the saved login",
+        404 => "APM does not know this address or device",
+        408 or 504 => "APM timed out",
+        429 => "APM is busy: too many requests",
+        >= 500 => "APM's server had an error",
+        _ => "APM refused the request",
+    };
 }
 
 public static class ImeiList
@@ -111,19 +135,19 @@ public sealed class CommandService
     }
 
     /// <summary>The checks that need no network, in the order a person would want them told. Null means this send may go ahead.</summary>
-    string? Refusal(Session s, string imei, AllowedCommand? cmd, DateTimeOffset now, int extraThisHour = 0)
+    string? Refusal(Session s, string imei, AllowedCommand? cmd, DateTimeOffset now, int extraThisHour = 0, bool cooldown = true)
     {
         if (cmd is null || !cmd.Active || cmd.Who > (int)s.Role) return "That command is not available to you.";
         if (CommandText.Check(cmd.Text, cmd.TakesFile) is not null) return "That command is not valid. Ask a team lead to fix it in Settings.";
         if (!Imports.IsImei(imei) || store.Read().Devices.All(d => d.Imei != imei)) return "Device not found.";
         if (!Held(s, imei)) return "This device is not yours. Claim it first.";
-        if (SecondsLeft(imei, now) is var wait && wait > 0) return $"A command was sent to this device in the last minute. Try again in {wait} second{(wait == 1 ? "" : "s")}.";
+        if (cooldown && SecondsLeft(imei, now) is var wait && wait > 0) return $"A command was sent to this device in the last minute. Try again in {wait} second{(wait == 1 ? "" : "s")}.";
         if (s.Role == Role.Support && Count("SELECT COUNT(*) FROM command_log WHERE user_id = $u AND at > $t", ("$u", s.UserId), ("$t", FollowupDb.Stamp(now.AddHours(-1)))) + extraThisHour >= SupportPerHour) return "Hourly limit reached.";
         return null;
     }
 
-    /// <summary>The refusals that apply to a command sent by SMS (no APM online check: an SMS can reach a device that is off the data network, which is why SMS is used).</summary>
-    public string? SmsRefusal(Session s, string imei, int commandId, DateTimeOffset now) => Refusal(s, imei, commands.Get(commandId), now);
+    /// <summary>The refusals that apply to a command sent by SMS (no APM online check: an SMS can reach a device that is off the data network, which is why SMS is used; and no one-minute wait between commands).</summary>
+    public string? SmsRefusal(Session s, string imei, int commandId, DateTimeOffset now) => Refusal(s, imei, commands.Get(commandId), now, cooldown: false);
 
     /// <summary>The final text for an SMS (firmware file and FTP login filled in, SIM make looked up), exactly as a send through APM would build it.</summary>
     internal async Task<(string Text, string? Secret, string? Make, string? File)> BuildForSmsAsync(int commandId, string imei, CancellationToken ct) =>

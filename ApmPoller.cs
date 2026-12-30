@@ -52,7 +52,7 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
                 startedAt ??= DateTimeOffset.UtcNow;
                 var state = store.Read();
                 var now = DateTimeOffset.UtcNow;
-                var imeis = state.Devices.Select(d => d.Imei).ToList();
+                var imeis = state.Devices.Where(d => !d.Untagged).Select(d => d.Imei).ToList();
                 foreach (var gone in logsReadFor.Keys.Except(imeis)) logsReadFor.TryRemove(gone, out _); // removed devices start afresh if added again
                 var last = imeis.ToDictionary(i => i, i => state.Status.TryGetValue(i, out var s) ? s.Apm.LastCheckedAt : null);
                 var due = ApmSchedule.Due(imeis, last, now, startedAt.Value, TimeSpan.FromSeconds(state.Settings.ApmIntervalSeconds),

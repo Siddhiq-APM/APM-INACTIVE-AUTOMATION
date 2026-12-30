@@ -10,6 +10,8 @@ public sealed record Device(string Imei, string Vehicle, DateTimeOffset AddedAt,
     public bool OffTn => TnMissed >= 2;
     /// <summary>TN's list has contained it: an uploaded device TN never listed is "Not on TN", not "gone".</summary>
     public bool ListedByTn => TnStatus.Length > 0;
+    /// <summary>TN's list shows it untagged ("Franchisee Untagged"): removed from SurakshaMitra, so neither server is checked.</summary>
+    public bool Untagged => TnStatus.Contains("Untagged", StringComparison.OrdinalIgnoreCase);
 }
 public sealed record ServerState(Status Confirmed, DateTimeOffset? Since, DateTimeOffset? LastDataAt,
     DateTimeOffset? LastCheckedAt, Status LastReading, bool Suspected, int? SuspectSlot, DateTimeOffset? SuspectedAt)
@@ -18,6 +20,8 @@ public sealed record DeviceState(string Imei, ServerState Tn, ServerState Apm)
 {
     /// <summary>TN does not have this device (not in its list, or no longer): set by <see cref="AppState.StateOf(string, bool)"/>, never saved.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool TnGone { get; init; }
+    /// <summary>Removed from SurakshaMitra (category C1): set by <see cref="AppState.StateOf(Device)"/>, never saved.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Untagged { get; init; }
     public static DeviceState New(string imei) => new(imei, ServerState.New(), ServerState.New()); }
 /// <summary>Latest device details from an APM packet: CSQ, main/internal battery volts, SIM operator, firmware.</summary>
 public sealed record DeviceInfo(DateTimeOffset At, int? Csq, double? MainVolts, double? BatteryVolts, string? Sim, string? Firmware, bool? GpsFix = null,
@@ -52,7 +56,7 @@ public sealed record ServerCounts(int Active, int Inactive, int Unknown, int Off
 {
     public static ServerCounts Of(IReadOnlyList<DeviceState> states, IEnumerable<MonitorEvent> today, Server server)
     {
-        int Is(Status x) => states.Count(d => (server == Server.Tn ? d.Tn : d.Apm).Confirmed == x);
+        int Is(Status x) => states.Count(d => !d.Untagged && (server == Server.Tn ? d.Tn : d.Apm).Confirmed == x);
         var mine = today.Where(e => e.Server == server).ToList();
         int Went(Status d) => mine.Where(e => e.Direction == d).Select(e => e.Imei).Distinct().Count();
         return new(Is(Status.Active), Is(Status.Inactive), Is(Status.Unknown), Went(Status.Inactive), Went(Status.Active));
@@ -65,7 +69,7 @@ public sealed record ServerCounts(int Active, int Inactive, int Unknown, int Off
         if (parts.Length != 2) return null;
         var side = parts[0] switch { "tn" => d.Tn, "apm" => d.Apm, _ => null };
         Status? want = parts[1] switch { "active" => Status.Active, "inactive" => Status.Inactive, "unknown" => Status.Unknown, _ => null };
-        return side is null || want is null ? null : side.Confirmed == want;
+        return side is null || want is null ? null : !d.Untagged && side.Confirmed == want;
     }
 }
 /// <summary>The "Both servers" row of the live monitor: every device in exactly one box, from its TN and APM status together.</summary>
@@ -77,6 +81,7 @@ public sealed record CrossCounts(int Both, int ApmOnly, int TnOnly, int Neither,
     /// "tn-only" (A3) is TN live with APM checked and not live; "neither" is down on both; anything with a side not read yet is "unclear".</summary>
     public static string Box(DeviceState d)
     {
+        if (d.Untagged) return "untagged"; // in none of the five boxes
         bool tn = !d.TnGone && d.Tn.Confirmed == Status.Active, apm = d.Apm.Confirmed == Status.Active;
         bool tnOff = d.TnGone || d.Tn.Confirmed == Status.Inactive, apmOff = d.Apm.Confirmed == Status.Inactive;
         return tn && apm ? "both-live" : apm && tnOff ? "apm-only" : tn && (apmOff || d.Apm.LastCheckedAt is not null && !apm) ? "tn-only" : tnOff && apmOff ? "neither" : "unclear";
@@ -96,7 +101,12 @@ public sealed class AppState
     public List<Device> Devices { get; set; } = [];
     public Dictionary<string, DeviceState> Status { get; set; } = [];
     /// <summary>A device's state as every page shows it. One TN does not have has no TN status at all, whatever was read before.</summary>
-    public DeviceState StateOf(Device d) => StateOf(d.Imei, d.OffTn);
+    public DeviceState StateOf(Device d)
+    {
+        var st = StateOf(d.Imei, d.OffTn);
+        // Untagged: whatever was read before is history, only "when" stays.
+        return d.Untagged ? st with { Tn = ServerState.New() with { LastCheckedAt = st.Tn.LastCheckedAt }, Apm = ServerState.New() with { LastCheckedAt = st.Apm.LastCheckedAt }, Untagged = true } : st;
+    }
     public DeviceState StateOf(string imei, bool offTn = false)
     {
         var st = Status.GetValueOrDefault(imei) ?? DeviceState.New(imei);

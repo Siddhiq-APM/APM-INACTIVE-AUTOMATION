@@ -21,6 +21,7 @@ public static class FollowupApi
     public sealed record OptionBody(string? List, string? Value, string? Scope);
     public sealed record DecideBody(bool Approve);
     public sealed record SendBody(string? Imei, int CommandId);
+    public sealed record TeamPhoneBody(bool On);
     public sealed record SmsBody(string? Imei, int CommandId, int? Slot);
     public sealed record PairBody(string? Code, string? Name);
     public sealed record PhoneResultBody(bool Ok, string? Reply);
@@ -248,6 +249,7 @@ public static class FollowupApi
             return Ok(new { code, minutes = SmsQueue.CodeMinutes, link });
         }));
         app.MapGet("/api/followup/phone", (HttpContext c) => AuthApi.Run(c, () => Ok(smsq.Phones(Me(c)))));
+        app.MapPost("/api/followup/phone/team", (HttpContext c, TeamPhoneBody b) => AuthApi.Run(c, () => { smsq.SetTeam(Me(c), b.On, now()); return Ok(new { team = b.On }); }));
         app.MapPost("/api/followup/phone/{id:long}/remove", (HttpContext c, long id) => AuthApi.Run(c, () => { smsq.Remove(Me(c), id); return Ok(new { removed = true }); }));
         // The phone has no session: it sends its own token as the apm_session cookie (the relay already carries that one cookie) and these three routes check it themselves.
         async Task<Outcome> Phone(HttpContext c, Func<long, Task<Outcome>> f) => smsq.PhoneFor(c.Request.Cookies[AuthGuard.Cookie], now()) is { } pid ? await f(pid) : new(401, new { error = "This phone is not paired." });

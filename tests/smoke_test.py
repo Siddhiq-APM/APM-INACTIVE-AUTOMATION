@@ -366,7 +366,7 @@ def scenario(data_dir, restart):
     check("lead reads the team page", len(call("/api/followup/team")[1]["rows"]) >= 4)
     check("lead downloads the follow-up report", fetch_bytes("/api/followup/report.xlsx")[:2] == b"PK")
     ov = call("/api/followup/overview")[1]
-    check("lead reads the overview (9 categories, devices counted)", len(ov["categories"]) == 9 and ov["totalDevices"] >= 1, ov)
+    check("lead reads the overview (10 categories, devices counted)", len(ov["categories"]) == 10 and ov["totalDevices"] >= 1, ov)
     tk = call("/api/followup/tracker?size=5")[1]
     check("lead reads the tracker", tk["total"] >= 1 and len(tk["rows"]) <= 5 and "imei" in tk["rows"][0], tk)
     check("tracker filter by a category with no devices is empty", call("/api/followup/tracker?category=A2&status=watching")[1]["total"] == 0)

@@ -119,7 +119,7 @@ const CAUSE_ORDER = Object.keys(CAUSE);
 const PAGE = 15;
 let monTab = 'attention', attCause = 'all', attPage = 1, evPage = 1, catChanges = [];
 const CATS = [['A1', 'APM live, TN not live'], ['A2', 'Intermittent flapping'], ['A3', 'Live on TN, APM not live'], ['B1', 'Main power disconnected'], ['B2', 'Internal battery not charging'],
-  ['B3', 'Weak signal / low GPS'], ['B4', 'No data / logs on APM'], ['B5', 'Sudden unexplained stoppage'], ['B6', 'Long-term offline']];
+  ['B3', 'Weak signal / low GPS'], ['B4', 'No data / logs on APM'], ['B5', 'Sudden unexplained stoppage'], ['B6', 'Long-term offline'], ['C1', 'Untagged (removed from SurakshaMitra)']];
 const catTitle = c => (CATS.find(x => x[0] === c) || [c, c])[1];
 // One chip per current category; hover shows title, since and evidence.
 const catChips = cats => (cats || []).map(p => '<span class="cat cat-' + esc(p.code[0]) + (p.pending ? ' cat-pending' : '') + '" title="' + esc(p.code + ' ' + catTitle(p.code) + (p.pending ? ' — confirming (next check within a minute)' : ' — since ' + fullDate(p.since)) + '\n' + p.evidence) + '">' + esc(p.code) + (p.pending ? '…' : '') + '</span>').join('');
@@ -297,7 +297,7 @@ function renderMonitor() {
       (s.tnPass.minutesLeft ? ' (~' + (s.tnPass.minutesLeft >= 60 ? Math.floor(s.tnPass.minutesLeft / 60) + ' h ' : '') + s.tnPass.minutesLeft % 60 + ' min left)' : '') +
       ' · full passes done: <b>' + s.tnPass.done + '</b>' : '') + ' · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</span></div>' + alerts +
     ccBanner +
-    '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only</span></div>' + listLine(s.tnList, c.devices) +
+    '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button>' + (c.untagged ? ' <button class="kall-btn" data-action="tile" data-filter="cat-C1" title="Removed from SurakshaMitra: not checked">Untagged <b>' + c.untagged + '</b></button>' : '') + '<span class="sub">Each row counts one server only</span></div>' + listLine(s.tnList, c.devices) +
     serverRow('TN', s.tn, c.tnDevices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
     serverRow('APM', s.apm, c.devices, 'no APM data yet') +
     tnReportRow(s.tnReport, s.remote) + bothRow(s.cross, c.devices) +

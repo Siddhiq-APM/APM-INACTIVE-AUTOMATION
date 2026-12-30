@@ -38,7 +38,7 @@ public sealed class OverviewService(FollowupDb db, StateStore store, AssignmentS
             new("3 to 7 days", Age(TimeSpan.FromDays(3), TimeSpan.FromDays(7))), new("Over 7 days", Age(TimeSpan.FromDays(7), null)) };
         // What customers told us (categories C and Z, picked on the follow-up note): the latest note of each open follow-up.
         var customer = LatestCustomer(db, now).Values.GroupBy(v => v).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => new CustomerCount(g.Key[..1], g.Key, g.Count())).ToList();
-        return new(main.Count, rows.Sum(x => x.Held), rows.Sum(x => x.InProgress), rows.Sum(x => x.Free), rows.Sum(x => x.ClosedToday), rows.Sum(x => x.MadeLive), rows, ages, customer);
+        return new(main.Count(x => x.Main != Categories.Untagged), rows.Sum(x => x.Held), rows.Sum(x => x.InProgress), rows.Sum(x => x.Free), rows.Sum(x => x.ClosedToday), rows.Sum(x => x.MadeLive), rows, ages, customer);
     }
 
     /// <summary>Each device's latest customer answer (a C or Z sub-category chosen on a note): devices with an open follow-up, and devices whose follow-up closed in the last 7 days

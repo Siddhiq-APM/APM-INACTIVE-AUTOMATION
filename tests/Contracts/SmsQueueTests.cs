@@ -121,6 +121,9 @@ static class SmsQueueTests
         T.Equal("failed", sms.Recent(Dev, now).First(r => r.Id == failed).State, "a failed send is shown as failed");
         T.True(alerts.For(lead.UserId, true).Any(a => a.Kind == AlertKind.Sms && a.Imei == Dev && a.Subject.Contains("failed") && a.Subject.Contains("no signal")), "a failed send alerts its sender with the reason");
 
+        var se = await sms.QueueAsync(lead, Dev, read.Id, now.AddMinutes(15)); await sms.NextAsync(phoneId, now.AddMinutes(15)); await sms.ResultAsync(phoneId, se, false, "Could not send: SecurityException", now.AddMinutes(16));
+        T.True(sms.Recent(Dev, now).First(r => r.Id == se).Reply!.Contains("SMS permission is off"), "a phone error is explained");
+
         // ---- which SIM: the one the device is on (from its last packet), or the one a lead picks ----
         now = T0.AddMinutes(100);
         await store.UpdateAsync(s => { s.Info[Dev] = new DeviceInfo(T0, null, null, null, "BSNL", null); return 0; }, false, default);
@@ -158,7 +161,7 @@ static class SmsQueueTests
         T.Equal(1, sms.Cancel(lead, Dev, later), "a lead cancels the waiting job");
         T.Equal("failed", sms.Recent(Dev, later).First(x => x.Id == hj2).State, "the cancelled job is failed");
         T.True(sms.Recent(Dev, later).First(x => x.Id == hj2).Reply!.Contains("Cancelled"), "and says it was cancelled");
-        await sms.QueueAsync(lead, Dev, read.Id, later.AddSeconds(70)); // the device is free again (one command a minute is the normal rule)
+        await sms.QueueAsync(lead, Dev, read.Id, later.AddSeconds(70)); // the device is free again (an SMS has no one-minute wait)
         sms.Cancel(lead, Dev, later.AddSeconds(71));
         now = later.AddMinutes(2);
 
@@ -201,6 +204,34 @@ static class SmsQueueTests
         alerts.TnLoggedOut(users.List(), 2);
         T.True(sms.Notices(phoneId).Single().Text.Contains("worker 3"), "the lead's phone is told which worker needs the CAPTCHA");
         T.Equal(0, sms.Notices(supPhone2).Count, "a Support user's phone is not, and SMS alerts are not repeated as notices");
+
+        // ---- one phone shared with the whole team; no one-minute wait between SMS commands ----
+        var st = T0.AddMinutes(300);
+        var nina = U("nina", Role.Support); assign.AssignDevice(lead, Neo, nina.UserId, T0);
+        T.True(RefusedA(() => sms.QueueAsync(nina, Neo, read.Id, st))!.Contains("Pair your phone first"), "no phone and no team phone: refused");
+        T.True(RefusedNow(() => sms.SetTeam(sup, true, st))!.StartsWith("forbidden"), "Support cannot share a phone");
+        sms.SetTeam(lead, true, st);
+        T.True(sms.Phones(nina, st).Single().Team, "everyone is shown the team phone");
+        var tj = await sms.QueueAsync(nina, Neo, read.Id, st);
+        T.True((await sms.NextAsync(phoneId, st.AddSeconds(5)))?.Id == tj, "a sender with no phone goes through the team phone");
+        await sms.ResultAsync(phoneId, tj, true, "TEAM OK", st.AddSeconds(8));
+        T.True(alerts.For(nina.UserId, true).Any(a => a.Subject.Contains("TEAM OK")), "the answer reaches the sender");
+        var tj2 = await sms.QueueAsync(nina, Neo, read.Id, st.AddSeconds(20));
+        T.True(tj2 > tj, "a second command 20 seconds later is queued");
+        sms.Cancel(nina, Neo, st.AddSeconds(21));
+        sms.Pair(sms.NewCode(nina, st), "Nina phone", st);
+        var tj3 = await sms.QueueAsync(nina, Neo, read.Id, st.AddSeconds(30));
+        T.True((await sms.NextAsync(phoneId, st.AddSeconds(35)))?.Id == tj3, "an own phone that is not connected is passed over");
+        await sms.ResultAsync(phoneId, tj3, true, "", st.AddSeconds(36));
+        var (again, againToken) = sms.Pair(sms.NewCode(nina, st), "Nina phone", st.AddSeconds(40)); sms.PhoneFor(againToken, st.AddSeconds(50));
+        var tj4 = await sms.QueueAsync(nina, Neo, read.Id, st.AddSeconds(55));
+        T.Null(await sms.NextAsync(phoneId, st.AddSeconds(60)), "a connected own phone wins: the team phone is not given the job");
+        T.True((await sms.NextAsync(again, st.AddSeconds(61)))?.Id == tj4, "the own phone gets it");
+        await sms.ResultAsync(again, tj4, true, "", st.AddSeconds(62));
+        var moved = sms.Pair(sms.NewCode(lead, st), "Office phone 2", st.AddSeconds(70));
+        T.True(sms.Phones(sup, st).Any(x => x.Team && x.Id == moved.Id), "pairing again keeps the phone as the team phone");
+        phoneId = moved.Id; token = moved.Token;
+        T.Equal(Access.Lead, Permissions.For("POST", "/api/followup/phone/team"), "only a lead or admin may share a phone");
 
         // ---- a removed phone stops working ----
         T.True(RefusedNow(() => sms.Remove(sup, phoneId))!.StartsWith("forbidden"), "only the owner or an admin removes a phone");

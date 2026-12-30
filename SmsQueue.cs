@@ -11,7 +11,7 @@ public sealed record SmsBatchResult(string Id, List<SmsBatchItem> Items);
 public sealed record SmsBatchRow(long Id, string Imei, string State, string Label, string? Reply);
 public sealed record SmsRow(long Id, string State, string Label, string At, string? Reply);
 public sealed record PhoneNotice(long Id, string Text);
-public sealed record PhoneRow(long Id, string Name, string PairedAt, string? LastSeen, string Owner = "", bool Mine = false, bool Connected = false);
+public sealed record PhoneRow(long Id, string Name, string PairedAt, string? LastSeen, string Owner = "", bool Mine = false, bool Connected = false, bool Team = false);
 
 /// <summary>What the pairing QR code holds: the relay's https address, its certificate fingerprint and the one-time code, so the phone needs no typing. Never the relay key. Null when the relay is not saved, has no fingerprint, or is not https.</summary>
 public static class PairingLink
@@ -145,9 +145,11 @@ public sealed class SmsQueue(FollowupDb db, CommandService commands, CommandStor
             }
             var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
             var label = new string([.. (name ?? "").Where(ch => !char.IsControl(ch))]).Trim(); if (label.Length == 0) label = "Phone"; if (label.Length > 40) label = label[..40];
+            var team = Scalar("SELECT COUNT(*) FROM phones WHERE paired_by = $u AND removed = 0 AND team = 1", ("$u", by)); // the new phone stays the team phone
             Exec("UPDATE phones SET removed = 1 WHERE paired_by = $u AND removed = 0", ("$u", by)); // one active phone per user: pairing again replaces the old one
             using var c2 = db.Open(); using var ins = c2.CreateCommand();
-            ins.CommandText = "INSERT INTO phones(name, token_hash, paired_by, paired_at) VALUES($n, $h, $u, $t) RETURNING id";
+            ins.CommandText = "INSERT INTO phones(name, token_hash, paired_by, paired_at, team) VALUES($n, $h, $u, $t, $m) RETURNING id";
+            ins.Parameters.AddWithValue("$m", team);
             ins.Parameters.AddWithValue("$n", label); ins.Parameters.AddWithValue("$h", Hash(token)); ins.Parameters.AddWithValue("$u", by); ins.Parameters.AddWithValue("$t", Stamp(now));
             var id = Convert.ToInt64(ins.ExecuteScalar());
             audit.Write(by, "sms.pair", null, "phone paired: " + label, now);
@@ -165,16 +167,39 @@ public sealed class SmsQueue(FollowupDb db, CommandService commands, CommandStor
         return q.ExecuteScalar() is { } id ? Convert.ToInt64(id) : null;
     }
 
+    // The team phone counts only while its owner is still an active lead or admin.
+    const string IsTeam = "(p.team = 1 AND u.active = 1 AND u.role >= 1)";
+
+    /// <summary>A lead or admin shares their own phone with the whole team (or stops). One team phone at a time.</summary>
+    public void SetTeam(Session s, bool on, DateTimeOffset now)
+    {
+        if (s.Role is not (Role.Lead or Role.Admin)) throw new ForbiddenException("Only a team lead or an admin can share a phone with the team.");
+        if (Scalar("SELECT COUNT(*) FROM phones WHERE removed = 0 AND paired_by = $u", ("$u", s.UserId)) == 0) throw new ClaimRefused("Pair your phone first.");
+        if (on) Exec("UPDATE phones SET team = 0");
+        Exec("UPDATE phones SET team = $m WHERE removed = 0 AND paired_by = $u", ("$m", on ? 1 : 0), ("$u", s.UserId));
+        audit.Write(s.UserId, "sms.team", null, on ? "phone shared with the team" : "phone no longer shared with the team", now);
+    }
+
+    /// <summary>Whose phone sends: your own while it is connected, else the team phone, else your own (the job waits for it).</summary>
+    long Via(long user, DateTimeOffset now)
+    {
+        var own = "SELECT COUNT(*) FROM phones WHERE removed = 0 AND paired_by = $u";
+        if (Scalar(own + " AND last_seen > $t", ("$u", user), ("$t", Stamp(now.AddSeconds(-60)))) > 0) return user;
+        var team = Scalar("SELECT p.paired_by FROM phones p JOIN users u ON u.id = p.paired_by WHERE p.removed = 0 AND " + IsTeam);
+        if (team > 0) return team;
+        return Scalar(own, ("$u", user)) > 0 ? user : throw new ClaimRefused("Pair your phone first (open Send command, press Pair my phone and scan the code with the APM IA Phone app), or ask a team lead to share their phone with the team.");
+    }
+
     /// <summary>Your own phone; an admin sees everyone's, with the owner. Never a token or a SIM number.</summary>
     public IReadOnlyList<PhoneRow> Phones(Session s, DateTimeOffset? now = null)
     {
         // The app asks every 15 seconds (5 while sending), so a minute of silence means it is not connected.
         var alive = Stamp((now ?? DateTimeOffset.UtcNow).AddSeconds(-60));
         using var c = db.Open(); using var q = c.CreateCommand();
-        q.CommandText = "SELECT p.id, p.name, p.paired_at, p.last_seen, COALESCE(u.display_name, ''), p.paired_by FROM phones p LEFT JOIN users u ON u.id = p.paired_by WHERE p.removed = 0 AND ($all = 1 OR p.paired_by = $u) ORDER BY p.id";
+        q.CommandText = "SELECT p.id, p.name, p.paired_at, p.last_seen, COALESCE(u.display_name, ''), p.paired_by, COALESCE(" + IsTeam + ", 0) FROM phones p LEFT JOIN users u ON u.id = p.paired_by WHERE p.removed = 0 AND ($all = 1 OR p.paired_by = $u OR " + IsTeam + ") ORDER BY p.id";
         q.Parameters.AddWithValue("$all", s.Role == Role.Admin ? 1 : 0); q.Parameters.AddWithValue("$u", s.UserId);
         using var r = q.ExecuteReader(); List<PhoneRow> l = [];
-        while (r.Read()) l.Add(new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetString(4), r.GetInt64(5) == s.UserId, !r.IsDBNull(3) && string.CompareOrdinal(r.GetString(3), alive) > 0));
+        while (r.Read()) l.Add(new(r.GetInt64(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetString(4), r.GetInt64(5) == s.UserId, !r.IsDBNull(3) && string.CompareOrdinal(r.GetString(3), alive) > 0, r.GetInt64(6) == 1));
         return l;
     }
 
@@ -219,7 +244,7 @@ public sealed class SmsQueue(FollowupDb db, CommandService commands, CommandStor
     /// (phone reset, switched off, app data cleared, or removed) is failed after 5 minutes, or at once when its phone was removed.</summary>
     void Sweep(DateTimeOffset now)
     {
-        Close("not sent: your phone did not fetch it within 10 minutes", "UPDATE sms_queue SET state = 'expired' WHERE state = 'queued' AND expires_at < $t", now, ("$t", Stamp(now)));
+        Close("not sent: the phone did not fetch it within 10 minutes", "UPDATE sms_queue SET state = 'expired' WHERE state = 'queued' AND expires_at < $t", now, ("$t", Stamp(now)));
         Exec("UPDATE sms_queue SET state = 'failed', reply = 'The person who asked is no longer active.' WHERE state IN ('queued', 'handed') AND EXISTS(SELECT 1 FROM users WHERE users.id = sms_queue.user_id AND users.active = 0)");
         Close("failed: the phone did not report back", "UPDATE sms_queue SET state = 'failed', reply = 'The phone did not report back (it may have been reset, turned off or removed). Check the phone app, then send again.' WHERE state = 'handed' AND (delivered_at < $t OR phone_id IN (SELECT id FROM phones WHERE removed = 1))", now, ("$t", Stamp(now.AddMinutes(-HandedMinutes))));
     }
@@ -239,7 +264,7 @@ public sealed class SmsQueue(FollowupDb db, CommandService commands, CommandStor
     {
         // Everyone may send by SMS, firmware included (a Support user only to a device they hold: the normal send rules below).
         if (commands.SmsRefusal(s, imei, commandId, now) is { } why) throw new ClaimRefused(why);
-        if (Scalar("SELECT COUNT(*) FROM phones WHERE removed = 0 AND paired_by = $u", ("$u", s.UserId)) == 0) throw new ClaimRefused("Pair your phone first: open Send command, press Pair my phone and scan the code with the APM IA Phone app.");
+        var via = Via(s.UserId, now);
         _ = Target(imei, slot, out var simLabel);
         // The text is built now only to refuse early (no firmware file, no FTP login, SIM make unreadable, too long for one SMS); it is built again when the phone asks, and never stored.
         var (text, _, make, file) = await commands.BuildForSmsAsync(commandId, imei, ct);
@@ -250,7 +275,8 @@ public sealed class SmsQueue(FollowupDb db, CommandService commands, CommandStor
         long id;
         using (var c = db.Open()) using (var q = c.CreateCommand())
         {
-            q.CommandText = "INSERT INTO sms_queue(imei, user_id, command_id, label, created_at, expires_at, state, sim_slot, batch_id) VALUES($i, $u, $c, $l, $t, $e, 'queued', $sl, $b) RETURNING id";
+            q.CommandText = "INSERT INTO sms_queue(imei, user_id, command_id, label, created_at, expires_at, state, sim_slot, batch_id, via_user) VALUES($i, $u, $c, $l, $t, $e, 'queued', $sl, $b, $v) RETURNING id";
+            q.Parameters.AddWithValue("$v", via);
             q.Parameters.AddWithValue("$b", (object?)batch ?? DBNull.Value);
             q.Parameters.AddWithValue("$sl", slot is { } sk ? sk : DBNull.Value);
             q.Parameters.AddWithValue("$i", imei); q.Parameters.AddWithValue("$u", s.UserId); q.Parameters.AddWithValue("$c", cmd.Id); q.Parameters.AddWithValue("$l", label);
@@ -314,7 +340,7 @@ public sealed class SmsQueue(FollowupDb db, CommandService commands, CommandStor
                 long id; int cmdId; string imei, label, who; string? batch; int? slot;
                 using (var c = db.Open()) using (var q = c.CreateCommand())
                 {
-                    q.CommandText = "SELECT id, imei, command_id, sim_slot, label, COALESCE((SELECT display_name FROM users WHERE users.id = sms_queue.user_id), ''), batch_id FROM sms_queue WHERE state = 'queued' AND user_id = (SELECT paired_by FROM phones WHERE id = $ph) ORDER BY id LIMIT 1";
+                    q.CommandText = "SELECT id, imei, command_id, sim_slot, label, COALESCE((SELECT display_name FROM users WHERE users.id = sms_queue.user_id), ''), batch_id FROM sms_queue WHERE state = 'queued' AND COALESCE(via_user, user_id) = (SELECT paired_by FROM phones WHERE id = $ph) ORDER BY id LIMIT 1";
                     q.Parameters.AddWithValue("$ph", phoneId);
                     using var r = q.ExecuteReader(); if (!r.Read()) return null;
                     (id, imei, cmdId, slot, label, who, batch) = (r.GetInt64(0), r.GetString(1), r.GetInt32(2), r.IsDBNull(3) ? null : r.GetInt32(3), r.GetString(4), r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6));
@@ -351,6 +377,7 @@ public sealed class SmsQueue(FollowupDb db, CommandService commands, CommandStor
                 (imei, user, cmdId, label, late) = (r.GetString(0), r.GetInt64(1), r.GetInt32(2), r.GetString(3), r.GetString(4) == "sent");
             }
             var msg = new string([.. (reply ?? "").Where(ch => !char.IsControl(ch) || ch == ' ')]).Trim();
+            if (!ok) msg = Explain(msg);
             try { var (text, secret, _, _) = await commands.BuildForSmsAsync(cmdId, imei, ct); msg = CommandService.ScrubReply(msg, text, secret); } catch (ClaimRefused) { } // a device that echoes the command or the FTP password never gets it into a note
             if (msg.Length > CommandService.ReplyMax) msg = msg[..CommandService.ReplyMax];
             if (late && msg.Length == 0) return; // nothing new
@@ -364,6 +391,15 @@ public sealed class SmsQueue(FollowupDb db, CommandService commands, CommandStor
         }
         finally { one.Release(); }
     }
+
+    /// <summary>The phone app reports a failed send by the Android error's name: say what it means.</summary>
+    static string Explain(string reply) => !reply.StartsWith("Could not send: ", StringComparison.Ordinal) ? reply : reply + " (" + reply["Could not send: ".Length..] switch
+    {
+        "SecurityException" => "SMS permission is off on the sending phone: allow SMS for the APM IA Phone app",
+        "IllegalArgumentException" => "Android refused the number or the text",
+        "UnsupportedOperationException" or "NullPointerException" => "the sending phone has no SIM that can send SMS",
+        _ => "the sending phone could not send it; check its SIM and signal",
+    } + ")";
 
     public IReadOnlyList<SmsRow> Recent(string imei, DateTimeOffset? now = null)
     {
