@@ -30,8 +30,24 @@ static class FollowupTests
         // opening: owner only (others refused), nothing held refused for support
         var other = false; try { svc.Open(b, Imei(0), T0); } catch (ForbiddenException) { other = true; }
         T.True(other, "support_cannot_open_others_device");
-        var free = false; try { svc.Open(a, Imei(5), T0); } catch (ClaimRefused) { free = true; }
-        T.True(free, "a device nobody holds must be claimed first");
+        // Take by IMEI: free ones are taken, a held or unknown one is refused with the reason; the holding limit counts
+        var (got, no) = assign.ClaimImeis(b, [Imei(6), Imei(0), "111111111111111"], T0);
+        T.Equal(Imei(6), got.Single(), "only the free one is taken"); T.Equal(2, no.Count, "held and unknown are refused");
+        db.SetSetting("ClaimLimit", "1");
+        T.True(assign.ClaimImeis(b, [Imei(7)], T0).Refused.Single().Why.Contains("limit is 1"), "the holding limit applies");
+        var full = false; try { svc.Open(b, Imei(7), T0); } catch (ClaimRefused) { full = true; }
+        T.True(full, "starting a free device cannot pass the limit");
+        db.SetSetting("ClaimLimit", "100");
+        assign.Release(Imei(6), "test", T0);
+        // a next follow-up may carry a time: the device is held until that moment, and a time already past is refused
+        var timed = svc.Open(b, Imei(8), T0);
+        var ist = T0.ToOffset(TimeSpan.FromHours(5.5)); var day = DateOnly.FromDateTime(ist.AddDays(1).DateTime);
+        var tooEarly = false; try { svc.Close(b, timed.Id, "Follow-up in Progress", DateOnly.FromDateTime(ist.DateTime), null, T0, new TimeOnly(0, 0)); } catch (ClaimRefused) { tooEarly = true; }
+        T.True(tooEarly, "a follow-up time in the past is refused");
+        svc.Close(b, timed.Id, "Follow-up in Progress", day, null, T0, new TimeOnly(14, 30));
+        T.Equal(new DateTimeOffset(day.ToDateTime(new TimeOnly(14, 30)), TimeSpan.FromHours(5.5)), assign.OpenFor(Imei(8))!.HoldUntil!.Value, "held until the chosen time");
+        T.True(svc.ClosedBy(b.UserId, DateOnly.FromDateTime(ist.DateTime), DateOnly.FromDateTime(ist.DateTime)).Any(x => x.Imei == Imei(8)), "listed as closed by them");
+        assign.Release(Imei(8), "test", T0);
         var f = svc.Open(a, Imei(0), T0);
         T.Equal(Imei(0), f.Imei, "opened"); T.Equal("B4", f.Category, "under its main category"); T.Equal(1, f.SopVersion, "with the checklist version of the moment");
         T.Equal(f.Id, svc.Open(a, Imei(0), T0).Id, "one_open_followup_per_device: opening again gives the same follow-up");

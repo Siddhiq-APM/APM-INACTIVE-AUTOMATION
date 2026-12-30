@@ -66,7 +66,7 @@ public sealed class ReminderService(FollowupDb db, AlertService alerts, UserServ
                 using var q = c.CreateCommand(); q.CommandText = "UPDATE assignments SET hold_until = NULL WHERE id = $id AND hold_until IS NOT NULL"; q.Parameters.AddWithValue("$id", d.Id);
                 if (q.ExecuteNonQuery() != 1) continue;
             }
-            alerts.Raise(d.Owner, AlertKind.Reminder, $"Device {d.Imei} is due for follow-up today.", d.Imei, null, now);
+            alerts.Raise(d.Owner, AlertKind.Reminder, $"Device {d.Imei} is due for follow-up now.", d.Imei, null, now);
         }
     }
 

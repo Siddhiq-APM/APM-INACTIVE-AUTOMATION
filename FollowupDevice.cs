@@ -4,7 +4,7 @@ namespace ApmIa;
 
 /// <summary>What a person working a device needs to see: power, battery, signal, GPS, firmware, last data. Held devices only (Lead and Admin: any).
 /// Read from the state already on this PC; no new APM call.</summary>
-public sealed class FollowupDeviceService(StateStore store, AssignmentService assignments, Audit audit, IApmEvidenceSource apm, ApmDetails? details = null, SnapshotService? snaps = null)
+public sealed class FollowupDeviceService(StateStore store, Audit audit, IApmEvidenceSource apm, ApmDetails? details = null, SnapshotService? snaps = null)
 {
     /// <summary>"V1.6.4" and "1.6.4" are the same version.</summary>
     public static string? Clean(string? fw) { var t = (fw ?? "").Trim(); if (t.Length > 0 && (t[0] is 'V' or 'v')) t = t[1..]; return t.Length == 0 ? null : t; }
@@ -23,8 +23,6 @@ public sealed class FollowupDeviceService(StateStore store, AssignmentService as
         if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");
         var s = store.Read();
         if (s.Devices.All(d => d.Imei != imei)) throw new ClaimRefused("Device not found.");
-        if (by.Role is not (Role.Lead or Role.Admin) && assignments.OpenFor(imei)?.AssigneeId != by.UserId)
-            throw new ForbiddenException("Device data is shown for the devices you hold. Claim this device first.");
         return s;
     }
 

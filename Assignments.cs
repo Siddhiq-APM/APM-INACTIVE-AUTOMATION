@@ -75,6 +75,43 @@ public sealed class AssignmentService(FollowupDb db, StateStore store, AlertServ
         return batch;
     }
 
+    /// <summary>A person takes named devices for themselves: only ones nobody holds and nobody is watching, up to their open limit. Each refusal says why.</summary>
+    public (List<string> Taken, List<(string Imei, string Why)> Refused) ClaimImeis(Session by, IReadOnlyList<string> imeis, DateTimeOffset now)
+    {
+        var limit = int.TryParse(db.Setting("ClaimLimit", "100"), out var l) ? l : 100;
+        var taken = new List<string>(); var refused = new List<(string, string)>();
+        ReleaseMissing(now);
+        using (var c = db.Open())
+        {
+            Exec(c, "BEGIN IMMEDIATE");
+            try
+            {
+                using var count = c.CreateCommand(); count.CommandText = "SELECT COUNT(*) FROM assignments WHERE assignee_id = $u AND released_at IS NULL"; count.Parameters.AddWithValue("$u", by.UserId);
+                var open = (long)count.ExecuteScalar()!;
+                var cats = store.Read().Categories; var free = new Dictionary<string, HashSet<string>>();
+                foreach (var imei in imeis.Distinct())
+                {
+                    if (!cats.TryGetValue(imei, out var has) || Categories.MainCategory(has.Keys) is not { } main) { refused.Add((imei, "Not an inactive device (no open category).")); continue; }
+                    if (main == Categories.Untagged) { refused.Add((imei, "Untagged: removed from SurakshaMitra.")); continue; }
+                    if (!free.TryGetValue(main, out var set)) free[main] = set = Pick(c, main, int.MaxValue).ToHashSet();
+                    if (!set.Contains(imei)) { refused.Add((imei, "Someone already holds it, or it is being watched.")); continue; }
+                    if (open + taken.Count >= limit) { refused.Add((imei, $"You hold {open + taken.Count} open devices and the limit is {limit}. Finish some first.")); continue; }
+                    Insert(c, imei, main, by.UserId, null, "claimed", by.UserId, now);
+                    set.Remove(imei); taken.Add(imei);
+                }
+                Exec(c, "COMMIT");
+            }
+            catch { try { Exec(c, "ROLLBACK"); } catch (SqliteException) { } throw; }
+        }
+        if (taken.Count > 0)
+        {
+            audit.Write(by.UserId, "assignment.claimed", taken.Count == 1 ? taken[0] : null, $"{taken.Count} by IMEI", now);
+            foreach (var u in LeadsAndAdmins().Where(u => u.Id != by.UserId))
+                alerts.Raise(u.Id, AlertKind.Claim, $"{by.DisplayName} claimed {taken.Count} device{(taken.Count == 1 ? "" : "s")} by IMEI", null);
+        }
+        return (taken, refused);
+    }
+
     /// <summary>Team lead or admin gives a person the next <paramref name="n"/> devices of a category.</summary>
     public Batch Assign(Session by, long assigneeId, string category, int n, DateTimeOffset now)
     {

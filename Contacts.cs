@@ -53,7 +53,7 @@ public sealed class ContactStore(FollowupDb db)
 
 /// <summary>The "Customer and dealer" card of a device: everything APM and TN say about who to call. Lead and Admin see any device,
 /// Support only the ones they hold. Each view is audited (who, which device, when: never the values).</summary>
-public sealed class ContactService(ContactStore tn, ApmDetails apm, StateStore store, AssignmentService assignments, Audit audit)
+public sealed class ContactService(ContactStore tn, ApmDetails apm, StateStore store, Audit audit)
 {
     static string? S(JsonElement e, params string[] path)
     {
@@ -85,8 +85,6 @@ public sealed class ContactService(ContactStore tn, ApmDetails apm, StateStore s
     {
         if (!Imports.IsImei(imei)) throw new ClaimRefused("Invalid IMEI.");
         var device = store.Read().Devices.FirstOrDefault(d => d.Imei == imei) ?? throw new ClaimRefused("Device not found.");
-        if (by.Role is not (Role.Lead or Role.Admin) && assignments.OpenFor(imei)?.AssigneeId != by.UserId)
-            throw new ForbiddenException("Customer details are shown for the devices you hold. Claim this device first.");
         audit.Write(by.UserId, "contacts.view", imei, null, now);
 
         var t = tn.Read(imei);

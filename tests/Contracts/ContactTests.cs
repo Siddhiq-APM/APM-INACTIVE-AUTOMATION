@@ -24,7 +24,7 @@ static class ContactTests
         Session U(string n, Role r) { var u = users.Create(n, n, r, "Alpha-Bravo-1234"); return new Session(u.Id, n, n, r, false); }
         var a = U("sam", Role.Support); var b = U("sue", Role.Support); var lead = U("lena", Role.Lead);
         var tn = new ContactStore(db); var apm = new ApmDetails(dir); var audit = new Audit(db);
-        var svc = new ContactService(tn, apm, store, assign, audit);
+        var svc = new ContactService(tn, apm, store, audit);
 
         // ---- the store ----
         tn.SaveAll([new TnTableRow(Imei(0), "V", "C", "R", "K", "S", "TEST DEALER", "TN OWNER", "1 Test Street", "9000000009"), new TnTableRow(Imei(1), "V", "C", "R", "K", "S", "D")], T0);
@@ -46,12 +46,10 @@ static class ContactTests
         T.True(none.GetProperty("apm").ValueKind == JsonValueKind.Null && none.GetProperty("tn").GetProperty("owner").ValueKind == JsonValueKind.Null, "nothing read yet shows as empty, not as an error");
 
         // ---- who may see it ----
-        var refused = false; try { svc.Card(a, Imei(0), T0); } catch (ForbiddenException) { refused = true; }
-        T.True(refused, "support does not see a device they do not hold");
+        T.Equal(Imei(0), J(svc.Card(a, Imei(0), T0)).GetProperty("imei").GetString(), "support may look at a device they do not hold");
         var mine = assign.Claim(a, "B4", 1, T0).Imeis[0];
         T.Equal(mine, J(svc.Card(a, mine, T0)).GetProperty("imei").GetString(), "support sees the device they hold");
-        var other = false; try { svc.Card(b, mine, T0); } catch (ForbiddenException) { other = true; }
-        T.True(other, "another support person does not see it");
+        svc.Card(b, mine, T0); // and one a colleague holds; every view is on the record
         var bad = false; try { svc.Card(lead, "..\\x", T0); } catch (ClaimRefused) { bad = true; }
         T.True(bad, "only an IMEI is accepted");
 
@@ -60,7 +58,7 @@ static class ContactTests
         {
             using var q = c.CreateCommand(); q.CommandText = "SELECT group_concat(coalesce(detail,'') || '|' || coalesce(imei,''), ';'), count(*) FROM audit WHERE action = 'contacts.view'";
             using var r = q.ExecuteReader(); r.Read();
-            T.Equal(3, r.GetInt32(1), "each successful view is audited once (refusals are not views)");
+            T.Equal(5, r.GetInt32(1), "each view is audited once");
             T.False(r.GetString(0).Contains("OWNER") || r.GetString(0).Contains("9000000001"), "no values in the audit");
         }
 
