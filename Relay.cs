@@ -39,11 +39,26 @@ public static partial class RelayRules
     // Admin user management (add, new one-time password, deactivate): the PC still checks the session and the Admin role.
     [GeneratedRegex(@"^/api/users/\d{1,9}/(reset|deactivate|access|approve|reject)$", RegexOptions.CultureInvariant)]
     private static partial Regex UserPattern();
+    // The data API for other teams: these three reads only. A call carries a key instead of a session.
+    [GeneratedRegex(@"^/api/v1/(devices(/\d{15})?|changes)$", RegexOptions.CultureInvariant)]
+    private static partial Regex DataPattern();
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,200}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ApiKeyValue();
+
+    public static bool IsDataApi(string target) => target.StartsWith("/api/v1/", StringComparison.Ordinal);
+    public static string? ApiKey(string? header) => header is not null && ApiKeyValue().IsMatch(header) ? header : null;
+    /// <summary>A data API error, in the same shape the app itself sends.</summary>
+    public static string ApiError(string code, string message) => JsonSerializer.Serialize(new { error = new { code, message } });
+
     [GeneratedRegex(@"^apm_session=[A-Za-z0-9_-]{1,200}$", RegexOptions.CultureInvariant)]
     private static partial Regex SessionPair();
 
     /// <summary>Request bodies ride inside one text frame, so they are small: logins and follow-up saves are a few hundred bytes.</summary>
     public const int MaxBody = 8 * 1024;
+    public const int MaxTarget = 2048;
+    /// <summary>The largest request frame the PC takes. JSON writes some characters as six ('&amp;', '+'), so the longest
+    /// address and body allowed can come to about 80 KB; a frame over the limit drops the whole link.</summary>
+    public const int MaxRequestFrame = 128 * 1024;
     public const string SessionCookieName = "apm_session";
 
     /// <summary>These two carry a password: refused unless the viewer's connection is https and the PC has remote login switched on.</summary>
@@ -70,14 +85,14 @@ public static partial class RelayRules
 
     /// <summary>Response headers passed through to the viewer; nothing else is copied.</summary>
     public static readonly string[] Headers = ["Content-Type", "Content-Disposition", "Content-Security-Policy",
-        "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Cache-Control", "Content-Encoding", "Vary"];
+        "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Cache-Control", "Content-Encoding", "Vary", "Retry-After"];
 
     /// <param name="target">The raw request target (path and query) as the viewer sent it.</param>
     public static bool Allowed(string method, string target)
     {
         var path = target.Split('?', 2)[0];
-        if (path.Length == 0 || path.Contains('%') || path.Contains('\\') || path.Contains("//") || path.Contains("..")) return false;
-        if (method is "GET" or "HEAD") return Exact.Contains(path) || Pattern().IsMatch(path) || FollowupPattern().IsMatch(path);
+        if (path.Length == 0 || target.Length > MaxTarget || path.Contains('%') || path.Contains('\\') || path.Contains("//") || path.Contains("..")) return false;
+        if (method is "GET" or "HEAD") return DataPattern().IsMatch(path) || Exact.Contains(path) || Pattern().IsMatch(path) || FollowupPattern().IsMatch(path);
         if (method is "POST" or "PUT" or "PATCH" or "DELETE") return (method == "POST" && (AuthPosts.Contains(path) || path == "/api/users" || UserPattern().IsMatch(path))) || FollowupPattern().IsMatch(path);
         return false;
     }
@@ -126,6 +141,9 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
 {
     readonly Func<HttpContext, bool> secure = isSecure ?? (c => c.Request.IsHttps);
     public const int MaxInFlight = 20;
+    /// <summary>Data API calls are counted apart, so a slow or noisy program can never take the places staff need.</summary>
+    public const int MaxDataInFlight = 5;
+    int dataInFlight;
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(180);
 
     sealed record Head(int Status, Dictionary<string, string> Headers);
@@ -237,6 +255,8 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
             log?.Invoke($"{method} {target.Split('?')[0]} {ctx.Response.StatusCode}");
             return;
         }
+        var data = RelayRules.IsDataApi(target);
+        if (data && !secure(ctx)) { await ApiFail(ctx, 403, "https_required", "Use https."); return; }
         string? body = null;
         if (method is not ("GET" or "HEAD"))
         {
@@ -258,11 +278,17 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
         // The PC reconnects within seconds when its link blips: wait for it instead of failing at once.
         for (var w = 0; agent is null && w < 32 && !ctx.RequestAborted.IsCancellationRequested; w++) await Task.Delay(250);
         var a = agent;
-        if (a is null) { await Plain(ctx, 503, "The monitoring PC is offline. This page shows the APM Inactive Automation monitor when it is connected."); return; }
-        if (Interlocked.Increment(ref inFlight) > MaxInFlight)
+        if (a is null)
         {
-            Interlocked.Decrement(ref inFlight);
-            await Plain(ctx, 503, "Too many requests at once. Try again in a moment.");
+            if (data) await ApiFail(ctx, 503, "monitor_offline", "The monitoring PC is not reachable. Try again in a few minutes.");
+            else await Plain(ctx, 503, "The monitoring PC is offline. This page shows the APM Inactive Automation monitor when it is connected.");
+            return;
+        }
+        if (data ? Interlocked.Increment(ref dataInFlight) > MaxDataInFlight : Interlocked.Increment(ref inFlight) > MaxInFlight)
+        {
+            if (data) Interlocked.Decrement(ref dataInFlight); else Interlocked.Decrement(ref inFlight);
+            if (data) { ctx.Response.Headers.RetryAfter = "5"; await ApiFail(ctx, 429, "rate_limited", "Too many requests at once. Try again in a moment."); }
+            else await Plain(ctx, 503, "Too many requests at once. Try again in a moment.");
             return;
         }
         var id = Interlocked.Increment(ref nextId);
@@ -272,7 +298,8 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
         cts.CancelAfter(Timeout);
         try
         {
-            await RelayRules.SendTextAsync(a.Ws, a.Send, new { id, method, path = target, cookie = RelayRules.SessionCookie(ctx.Request.Headers.Cookie.ToString()), body }, cts.Token);
+            await RelayRules.SendTextAsync(a.Ws, a.Send, new { id, method, path = target, cookie = data ? null : RelayRules.SessionCookie(ctx.Request.Headers.Cookie.ToString()), body,
+                apiKey = data ? RelayRules.ApiKey(ctx.Request.Headers["X-API-Key"].ToString()) : null, gzip = ctx.Request.Headers.AcceptEncoding.ToString().Contains("gzip") }, cts.Token);
             var head = await p.Head.Task.WaitAsync(cts.Token);
             ctx.Response.StatusCode = head.Status;
             foreach (var h in RelayRules.Headers)
@@ -293,20 +320,30 @@ public sealed class RelayHub(string key, Action<string>? log = null, Func<HttpCo
             if (attempt == 0 && method == "GET" && e is IOException or WebSocketException && !ctx.Response.HasStarted && !ctx.RequestAborted.IsCancellationRequested)
             { log?.Invoke($"{method} {target.Split('?')[0]} retry after {e.GetType().Name}"); continue; }
             if (!ctx.Response.HasStarted && !ctx.RequestAborted.IsCancellationRequested)
-                await Plain(ctx, 504, "The monitoring PC did not answer in time or went offline. Try again.");
+            {
+                if (data) await ApiFail(ctx, 503, "monitor_offline", "The monitoring PC did not answer. Try again in a few minutes.");
+                else await Plain(ctx, 504, "The monitoring PC did not answer in time or went offline. Try again.");
+            }
             else ctx.Abort(); // half-sent download: break it so the browser shows a failed download, not a short file
             log?.Invoke($"{method} {target.Split('?')[0]} failed: {e.GetType().Name}");
         }
         finally
         {
             a.Pending.TryRemove(id, out _);
-            Interlocked.Decrement(ref inFlight);
+            if (data) Interlocked.Decrement(ref dataInFlight); else Interlocked.Decrement(ref inFlight);
         }
         return;
         }
     }
 
     static Task Json(HttpContext ctx, int status, string error) { ctx.Response.StatusCode = status; return ctx.Response.WriteAsJsonAsync(new { error }); }
+
+    static Task ApiFail(HttpContext ctx, int status, string code, string message)
+    {
+        ctx.Response.StatusCode = status;
+        ctx.Response.ContentType = "application/json; charset=utf-8";
+        return ctx.Response.WriteAsync(RelayRules.ApiError(code, message));
+    }
 
     static async Task Plain(HttpContext ctx, int status, string text)
     {
@@ -399,7 +436,7 @@ public static class RelayAgent
         {
             while (true)
             {
-                var m = await RelayRules.ReceiveAsync(ws, 32 * 1024, ct);
+                var m = await RelayRules.ReceiveAsync(ws, RelayRules.MaxRequestFrame, ct);
                 if (m is null) return ws.CloseStatus == WebSocketCloseStatus.PolicyViolation ? Outcome.WrongKey : ws.CloseStatus == WebSocketCloseStatus.EndpointUnavailable ? Outcome.Busy : Outcome.Closed;
                 if (m.Value.Type != WebSocketMessageType.Text) continue;
                 using var doc = JsonDocument.Parse(m.Value.Data);
@@ -410,12 +447,14 @@ public static class RelayAgent
                 var path = doc.RootElement.GetProperty("path").GetString() ?? "";
                 var cookie = doc.RootElement.TryGetProperty("cookie", out var ck) ? ck.GetString() : null;
                 var body = doc.RootElement.TryGetProperty("body", out var bd) && bd.ValueKind == JsonValueKind.String ? Convert.FromBase64String(bd.GetString()!) : null;
+                var apiKey = doc.RootElement.TryGetProperty("apiKey", out var ak) && ak.ValueKind == JsonValueKind.String ? ak.GetString() : null;
+                var gzip = doc.RootElement.TryGetProperty("gzip", out var gz) && gz.ValueKind == JsonValueKind.True;
                 var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 running[id] = cts;
                 _ = Task.Run(async () =>
                 {
                     var sent = new System.Runtime.CompilerServices.StrongBox<bool>();
-                    try { await AnswerAsync(ws, send, id, method, path, cookie, body, local, http, remoteLogin?.Invoke() ?? false, cts.Token, sent); }
+                    try { await AnswerAsync(ws, send, id, method, path, cookie, body, apiKey, gzip, local, http, remoteLogin?.Invoke() ?? false, cts.Token, sent); }
                     catch
                     {
                         // The app on this PC failed to answer (restarting, busy, crashed): say so at once instead of leaving the viewer to wait out the 180 s limit.
@@ -432,7 +471,7 @@ public static class RelayAgent
         static void Stop(CancellationTokenSource c) { try { c.Cancel(); } catch (ObjectDisposedException) { } }
     }
 
-    static async Task AnswerAsync(WebSocket ws, SemaphoreSlim send, int id, string method, string path, string? cookie, byte[]? body, Uri local, HttpClient http, bool remoteLogin, CancellationToken ct, System.Runtime.CompilerServices.StrongBox<bool> sent)
+    static async Task AnswerAsync(WebSocket ws, SemaphoreSlim send, int id, string method, string path, string? cookie, byte[]? body, string? apiKey, bool gzip, Uri local, HttpClient http, bool remoteLogin, CancellationToken ct, System.Runtime.CompilerServices.StrongBox<bool> sent)
     {
         if (!RelayRules.Allowed(method, path)) // second guard: never trust the server's filter alone
         {
@@ -441,6 +480,14 @@ public static class RelayAgent
             return;
         }
         var write = method is not ("GET" or "HEAD");
+        var data = RelayRules.IsDataApi(path);
+        if (data && !remoteLogin) // a key must not travel unless the PC's own link is wss:// and remote access is on
+        {
+            await RelayRules.SendTextAsync(ws, send, new { id, status = 403, headers = new Dictionary<string, string> { ["Content-Type"] = "application/json" } }, ct);
+            await RelayRules.SendChunkAsync(ws, send, id, Encoding.UTF8.GetBytes(RelayRules.ApiError("remote_off", "Remote access is switched off on the monitoring PC.")), ct);
+            await RelayRules.SendChunkAsync(ws, send, id, ReadOnlyMemory<byte>.Empty, ct);
+            return;
+        }
         if (write && !remoteLogin) // this PC has not switched on remote sign-in (or its relay address is not wss://)
         {
             await RelayRules.SendTextAsync(ws, send, new { id, status = 403, headers = new Dictionary<string, string> { ["Content-Type"] = "application/json" } }, ct);
@@ -450,7 +497,8 @@ public static class RelayAgent
         }
         using var req = new HttpRequestMessage(new HttpMethod(method), new Uri(local, path));
         req.Headers.Add("X-ApmIa-Remote", "1");
-        if (!write) req.Headers.Add("Accept-Encoding", "gzip"); // the PC compresses scripts and lists; every browser reads gzip
+        if (!write && (!data || gzip)) req.Headers.Add("Accept-Encoding", "gzip"); // the PC compresses scripts and lists; every browser reads gzip, a program only if it says so
+        if (data && RelayRules.ApiKey(apiKey) is { } k) req.Headers.Add("X-API-Key", k);
         if (write) req.Headers.Add("X-APM-Request", "local"); // the relay already required the viewer to send its own
         if (RelayRules.SessionCookie(cookie) is { } session) req.Headers.Add("Cookie", session);
         if (body is { Length: > 0 and <= RelayRules.MaxBody }) { req.Content = new ByteArrayContent(body); req.Content.Headers.ContentType = new("application/json"); }

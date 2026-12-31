@@ -41,7 +41,7 @@ public sealed class ApmCommandApi(HttpClient http, CredentialVault vault, Micros
                     // The device's own answer ("response", else "rawResponse") is the useful part: show it after APM's "Command sent."
                     foreach (var k in new[] { "response", "rawResponse" })
                         if (doc.RootElement.TryGetProperty(k, out var rr) && rr.ValueKind == JsonValueKind.String && rr.GetString() is { Length: > 0 } ans)
-                        { msg = (msg is { Length: > 0 } ? msg + " " : "") + ans.Replace("\r\n", " ").Replace("\n", " ").Trim(); break; }
+                        { msg = (msg is { Length: > 0 } ? msg + " " : "") + ans.Replace("\r\n", "\n").Replace('\r', '\n').Trim(); break; }
                 }
             }
             catch (JsonException) { msg = body.Length > 0 && body.Length < 300 && ok ? body : null; }
@@ -153,6 +153,8 @@ public sealed class CommandService
     internal async Task<(string Text, string? Secret, string? Make, string? File)> BuildForSmsAsync(int commandId, string imei, CancellationToken ct) =>
         await BuildAsync(commands.Get(commandId) ?? throw new ClaimRefused("That command is not available to you."), imei, ct);
     internal static string ScrubReply(string message, string text, string? secret) => Scrub(message, text, secret);
+    internal async Task<string> ScrubFtpAsync(string message, CancellationToken ct) =>
+        (await vault.ReadAsync(ct)).TryGetValue("fota-ftp", out var f) && f.Password.Length > 0 ? message.Replace(f.Password, "***") : message;
 
     public const string Offline = "Device is not online on APM Connect. Try again when it is.";
 
@@ -166,7 +168,7 @@ public sealed class CommandService
     // A send is reserved before any waiting, so two at once (double click, two tabs, a batch and a single) cannot both pass the one-a-minute and hourly rules.
     readonly HashSet<string> inFlight = []; readonly Dictionary<long, int> inFlightBy = [];
 
-    public async Task<SendResult> SendOneAsync(Session s, string imei, int commandId, DateTimeOffset now, CancellationToken ct, int? batchId = null)
+    public async Task<SendResult> SendOneAsync(Session s, string imei, int commandId, DateTimeOffset now, CancellationToken ct, int? batchId = null, bool auto = false)
     {
         var cmd = commands.Get(commandId);
         lock (gate)
@@ -175,11 +177,11 @@ public sealed class CommandService
             if (Refusal(s, imei, cmd, now, inFlightBy.GetValueOrDefault(s.UserId)) is { } why) throw new ClaimRefused(why);
             inFlight.Add(imei); inFlightBy[s.UserId] = inFlightBy.GetValueOrDefault(s.UserId) + 1;
         }
-        try { return await SendReserved(s, imei, cmd!, now, ct, batchId); }
+        try { return await SendReserved(s, imei, cmd!, now, ct, batchId, auto || batchId is not null); }
         finally { lock (gate) { inFlight.Remove(imei); if (--inFlightBy[s.UserId] <= 0) inFlightBy.Remove(s.UserId); } }
     }
 
-    async Task<SendResult> SendReserved(Session s, string imei, AllowedCommand? cmd, DateTimeOffset now, CancellationToken ct, int? batchId)
+    async Task<SendResult> SendReserved(Session s, string imei, AllowedCommand? cmd, DateTimeOffset now, CancellationToken ct, int? batchId, bool auto)
     {
         if (cmd is null) throw new ClaimRefused("That command is not available to you.");
         var (text, secret, make, file) = await BuildAsync(cmd, imei, ct);
@@ -195,7 +197,7 @@ public sealed class CommandService
             q.Parameters.AddWithValue("$c", cmd.Id); q.Parameters.AddWithValue("$l", label); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$o", outcome);
             q.ExecuteNonQuery();
         }
-        audit.Write(s.UserId, "command.send", imei, label + (reply.Ok ? " sent" : " failed"), now);
+        audit.Write(s.UserId, auto ? "command.auto" : "command.send", imei, label + (reply.Ok ? " sent" : " failed"), now);
         if (followups.Get(imei).Open is { } open) followups.AddNote(open.Id, s.UserId, $"Command sent: {label} to {imei} -> {(reply.Ok ? (msg.Length > 0 ? msg : "sent, no answer yet") : "failed: " + msg)}", now);
         return new(reply.Ok, msg);
     }
@@ -222,7 +224,7 @@ public sealed class CommandService
     }
 
     /// <summary>The firmware file this device would get (and the SIM make when that decides it), or why there is none.</summary>
-    async Task<(string File, string? Make)> FileForAsync(string text, string imei, CancellationToken ct)
+    internal async Task<(string File, string? Make)> FileForAsync(string text, string imei, CancellationToken ct)
     {
         if (BySimMake(text, imei)) return await SimFileAsync(imei, ct);
         var st = store.Read().Settings;

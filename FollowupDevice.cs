@@ -7,7 +7,7 @@ namespace ApmIa;
 public sealed class FollowupDeviceService(StateStore store, Audit audit, IApmEvidenceSource apm, ApmDetails? details = null, SnapshotService? snaps = null)
 {
     /// <summary>"V1.6.4" and "1.6.4" are the same version.</summary>
-    public static string? Clean(string? fw) { var t = (fw ?? "").Trim(); if (t.Length > 0 && (t[0] is 'V' or 'v')) t = t[1..]; return t.Length == 0 ? null : t; }
+    public static string? Clean(string? fw) { var t = (fw ?? "").Trim(); if (t.StartsWith("AMV", StringComparison.OrdinalIgnoreCase)) t = t[2..].Replace('_', '.'); /* Neoway MCU writes AMV4_0 */ if (t.Length > 0 && (t[0] is 'V' or 'v')) t = t[1..]; return t.Length == 0 ? null : t; }
 
     /// <summary>True only when both read as dotted numbers and the first is lower; an unreadable version is never called older.</summary>
     public static bool IsOlder(string? fw, string? standard)
@@ -70,7 +70,7 @@ public sealed class FollowupDeviceService(StateStore store, Audit audit, IApmEvi
     {
         var i = s.Latest(imei); var st = s.Status.GetValueOrDefault(imei);
         var kind = DeviceType.Of(imei);
-        var standard = kind == DeviceKind.Neoway ? s.Settings.FirmwareNeoway : s.Settings.FirmwareQuicktel;
+        var standard = SimFiles.Standard(s.Settings, kind, false);
         var fw = Clean(i?.Firmware);
         return new
         {

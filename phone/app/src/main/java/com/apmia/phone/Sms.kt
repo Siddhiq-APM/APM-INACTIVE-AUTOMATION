@@ -8,12 +8,20 @@ import android.provider.Telephony
 import android.telephony.SmsManager
 import java.util.concurrent.ConcurrentHashMap
 
-/** Remembers the last SMS from each number so the service can pick up the device's answer to what it just sent. Kept in memory only, never written down. */
+/** One SMS received, numbered in the order of arrival. */
+data class Sms(val seq: Long, val at: Long, val text: String)
+
+/** Remembers the SMS of the last 30 minutes from each number so the service can pick up everything the device answers (a firmware update answers in several). Kept in memory only, never written down. */
 object Replies {
-    private val last = ConcurrentHashMap<String, Pair<Long, String>>()
-    fun put(from: String, text: String) { last[from] = System.currentTimeMillis() to text }
-    fun since(number: String, startedAt: Long): String? =
-        last.entries.firstOrNull { Rules.sameNumber(it.key, number) && it.value.first >= startedAt }?.value?.second
+    const val KEEP = 30 * 60000L
+    private val got = ConcurrentHashMap<String, List<Sms>>()
+    private val count = java.util.concurrent.atomic.AtomicLong()
+    fun put(from: String, text: String, at: Long = System.currentTimeMillis()) {
+        got.compute(from) { _, l -> (l.orEmpty().filter { at - it.at < KEEP } + Sms(count.incrementAndGet(), at, text)).takeLast(20) }
+    }
+    /** What this number sent from startedAt on and is newer than the message numbered after, oldest first. */
+    fun since(number: String, startedAt: Long, after: Long = 0): List<Sms> =
+        got.entries.filter { Rules.sameNumber(it.key, number) }.flatMap { it.value }.filter { it.at >= startedAt && it.seq > after }.sortedBy { it.seq }
 }
 
 class SmsReceiver : BroadcastReceiver() {

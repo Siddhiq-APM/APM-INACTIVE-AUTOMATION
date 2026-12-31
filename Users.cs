@@ -129,8 +129,15 @@ public sealed class UserService(FollowupDb db)
 
     public void ChangePassword(long id, string newPassword) => SetPassword(id, newPassword, mustChange: false, "user.password");
 
-    /// <summary>An admin's reset: the one-time password must be changed at the next login, and the user's sessions end.</summary>
-    public void ResetPassword(long id, string oneTimePassword) { SetPassword(id, oneTimePassword, mustChange: true, "user.reset"); EndSessions(id); }
+    /// <summary>A reset by a lead or admin: the one-time password must be changed at the next login, the user's sessions end and a lock is lifted.</summary>
+    public void ResetPassword(long id, string oneTimePassword)
+    {
+        SetPassword(id, oneTimePassword, mustChange: true, "user.reset");
+        EndSessions(id);
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "DELETE FROM login_attempts WHERE ok = 0 AND username = (SELECT username FROM users WHERE id = $id)"; q.Parameters.AddWithValue("$id", id);
+        q.ExecuteNonQuery();
+    }
 
     void SetPassword(long id, string password, bool mustChange, string action)
     {

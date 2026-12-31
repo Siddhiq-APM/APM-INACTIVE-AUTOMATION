@@ -14,10 +14,13 @@ public static class Permissions
         // no session
         ("GET", "/api/health", Access.Public), ("GET", "/api/auth/state", Access.Public),
         ("POST", "/api/auth/setup", Access.Public), ("POST", "/api/auth/register", Access.Public), ("POST", "/api/auth/login", Access.Public),
+        // the data API checks its own key (X-API-Key); no session
+        ("GET", "/api/v1/devices", Access.Public), ("GET", "/api/v1/devices/{imei}", Access.Public), ("GET", "/api/v1/changes", Access.Public),
+        ("GET", "/api/apikeys", Access.Admin), ("POST", "/api/apikeys", Access.Admin), ("POST", "/api/apikeys/{id}/remove", Access.Admin),
         // everyone logged in: live data and logs, read-only
         ("POST", "/api/auth/logout", Access.Support), ("POST", "/api/auth/password", Access.Support), ("GET", "/api/me", Access.Support),
         ("GET", "/api/status", Access.Support), ("GET", "/api/attention", Access.Support), ("GET", "/api/categories", Access.Support),
-        ("GET", "/api/followup/contact/{imei}", Access.Support), ("GET", "/api/followup/snapshots/{imei}", Access.Support), ("GET", "/api/devices", Access.Lead), ("GET", "/api/devices/{imei}", Access.Lead),
+        ("GET", "/api/followup/contact/{imei}", Access.Support), ("GET", "/api/followup/simmake/{imei}", Access.Support), ("GET", "/api/followup/snapshots/{imei}", Access.Support), ("GET", "/api/devices", Access.Lead), ("GET", "/api/devices/{imei}", Access.Lead),
         ("GET", "/api/events", Access.Support), ("GET", "/api/events/{id}", Access.Support), ("GET", "/api/issues", Access.Lead),
         // follow-up work: everyone claims for themselves and hands over their own; assigning is for leads
         ("POST", "/api/followup/claim", Access.Support), ("POST", "/api/followup/claim-imeis", Access.Support), ("GET", "/api/followup/closed", Access.Support), ("GET", "/api/followup/lookup/{q}", Access.Support), ("POST", "/api/followup/handover", Access.Support), ("GET", "/api/followup/mine", Access.Support),
@@ -32,11 +35,17 @@ public static class Permissions
         // commands by SMS through the company phone: everyone queues and pairs their own phone; the phone's own three routes check its token
         ("POST", "/api/followup/command/sms", Access.Support), ("POST", "/api/followup/command/sms/batch", Access.Support), ("GET", "/api/followup/command/sms/batch/{id}", Access.Support), ("GET", "/api/followup/command/sms/{imei}", Access.Support), ("GET", "/api/followup/command/sms/{imei}/sims", Access.Support), ("POST", "/api/followup/command/sms/{imei}/cancel", Access.Support), ("POST", "/api/followup/phone/code", Access.Support), ("GET", "/api/followup/phone", Access.Support),
         ("POST", "/api/followup/phone/{id}/remove", Access.Support), ("POST", "/api/followup/phone/team", Access.Lead), ("POST", "/api/followup/phone/pair", Access.Public), ("GET", "/api/followup/phone/next", Access.Public), ("POST", "/api/followup/phone/{id}/result", Access.Public),
+        // bulk firmware update (lead and admin)
+        ("GET", "/api/followup/firmware", Access.Lead), ("POST", "/api/followup/firmware/check", Access.Lead), ("POST", "/api/followup/firmware/start", Access.Lead),
+        ("GET", "/api/followup/firmware/runs/{id}", Access.Lead), ("GET", "/api/followup/firmware/runs/{id}/events/{imei}", Access.Lead), ("GET", "/api/followup/firmware/runs/{id}/report.xlsx", Access.Lead),
+        ("POST", "/api/followup/firmware/runs/{id}/retry", Access.Lead), ("POST", "/api/followup/firmware/runs/{id}/stop", Access.Lead),
         // team lead and admin: report downloads
         ("GET", "/api/reports/summary.xlsx", Access.Lead), ("GET", "/api/reports/categories.xlsx", Access.Lead), ("GET", "/api/reports/status-now.xlsx", Access.Lead), ("GET", "/api/reports/logs.zip", Access.Lead),
+        // team lead and admin: people (AuthFlow keeps a lead to Support accounts)
+        ("GET", "/api/users", Access.Lead), ("POST", "/api/users", Access.Lead),
+        ("POST", "/api/users/{id}/approve", Access.Lead), ("POST", "/api/users/{id}/reject", Access.Lead), ("POST", "/api/users/{id}/reset", Access.Lead),
         // admin only
-        ("GET", "/api/users", Access.Admin), ("POST", "/api/users", Access.Admin),
-        ("POST", "/api/users/{id}/access", Access.Admin), ("POST", "/api/users/{id}/approve", Access.Admin), ("POST", "/api/users/{id}/reject", Access.Admin), ("POST", "/api/users/{id}/reset", Access.Admin), ("POST", "/api/users/{id}/deactivate", Access.Admin),
+        ("POST", "/api/users/{id}/access", Access.Admin), ("POST", "/api/users/{id}/deactivate", Access.Admin),
         ("GET", "/api/settings", Access.Admin), ("POST", "/api/settings", Access.Admin),
         ("GET", "/api/credentials", Access.Admin), ("POST", "/api/credentials", Access.Admin), ("POST", "/api/credentials/test", Access.Admin),
         ("POST", "/api/portals/login", Access.Admin), ("GET", "/api/relay", Access.Admin), ("POST", "/api/categories/recalculate", Access.Admin), ("POST", "/api/relay", Access.Admin), ("POST", "/api/relay/takeover", Access.Admin),

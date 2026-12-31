@@ -106,7 +106,9 @@ static class SmsQueueTests
         await sms.ResultAsync(phoneId, job, true, "STATUS OK GETSTATUSX done", now.AddSeconds(30));
         var row = sms.Recent(Dev, now).First();
         T.Equal("sent", row.State, "the job is marked sent"); T.True(row.Reply!.Contains("STATUS OK") && !row.Reply.Contains("GETSTATUSX"), "the command text is scrubbed from the reply");
-        T.True(RefusedA(() => sms.ResultAsync(phoneId, job, true, "again", now.AddSeconds(40))) is not null, "a job reports once");
+        await sms.ResultAsync(phoneId, job, true, "SECOND line\r\nERR: x", now.AddSeconds(40));
+        T.True(sms.Recent(Dev, now).First().Reply!.EndsWith("\nSECOND line\nERR: x"), "a later answer is added, its lines kept");
+        T.True(RefusedA(() => sms.ResultAsync(phoneId, job, true, "much later", now.AddMinutes(31))) is not null, "answers are taken for 30 minutes only");
         T.True(fu.Get(Dev).History.Count >= 0 && Notes(Dev).Any(n => n.StartsWith("Command sent by SMS: Read status (SIM 1 Airtel) to " + Dev) && n.Contains("STATUS OK")), "the follow-up has a Command sent by SMS note");
 
         // ---- expiry: a job nobody fetched in 10 minutes expires and is not sent late ----
@@ -263,7 +265,7 @@ static class SmsQueueTests
         T.Equal("STATUS LATE OK", sms.Recent(Dev, bt.AddSeconds(60)).First(x => x.Id == b1.Id).Reply, "a late answer is added to the job");
         T.Equal(1, alerts.For(lead.UserId, true).Count(a => a.Kind == AlertKind.Sms && a.Imei == Dev && a.Subject.Contains("STATUS LATE OK") && a.Subject.Contains(Dev)), "the device's answer raises one alert naming the IMEI and the answer");
         T.False(alerts.For(admin.UserId, true).Any(a => a.Subject.Contains("STATUS LATE OK")), "only the person who sent it is alerted");
-        T.True(RefusedA(() => sms.ResultAsync(bulkPhone, b1.Id, true, "again", bt.AddSeconds(70))) is not null, "a job that has its answer takes no more");
+        T.True(RefusedA(() => sms.ResultAsync(bulkPhone, b1.Id, true, "again", bt.AddMinutes(31))) is not null, "a job takes no answer after 30 minutes");
         T.Equal(2, sms.Batch(batch.Id, bt.AddSeconds(70)).Count, "the batch lists its jobs");
         await sms.ResultAsync(bulkPhone, b2!.Id, true, "STATUS SECOND OK", bt.AddSeconds(75));
         foreach (var (imei, answer) in new[] { (b1.Imei, "STATUS LATE OK"), (b2.Imei, "STATUS SECOND OK") })

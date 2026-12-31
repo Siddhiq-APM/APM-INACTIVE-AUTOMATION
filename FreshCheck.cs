@@ -89,6 +89,7 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
             begun, (int)(apmDone - begun).TotalSeconds, queuedFor ?? (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, a.Ok ? SnapshotService.Take(a.Logs, true) : null,
             s.Status.GetValueOrDefault(imei)?.Tn.LastDataAt, st.Apm.LastDataAt);
         latest[imei] = r;
+        await store.UpdateAsync(x => { if (x.Devices.Any(d => d.Imei == imei)) x.LastChecks[imei] = new(r.At, r.Tn, r.Apm, r.TnLastDataAt, r.ApmLastDataAt, r.TnState == "done", r.CategoriesNow); return 0; }, false, ct);
         return r;
     }
 }

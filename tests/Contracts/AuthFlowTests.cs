@@ -52,13 +52,47 @@ static class AuthFlowTests
         T.Equal(400, flow.Register("onemore", "W", Good, false, T0).Status, "the waiting list has a limit");
     }
 
+    /// <summary>A team lead may add and help Support people only; a reset also lifts the lock a forgetful person ran into.</summary>
+    static void TeamLead()
+    {
+        var (flow, users, sessions, _) = Make();
+        var boss = users.Get(sessions.Find(flow.Setup("root", "Root", Good, false, T0).Token!, T0)!.UserId)!;
+        var lee = users.Create("lee", "Lee", Role.Lead, Good);
+        var lead = new Session(lee.Id, "lee", "Lee", Role.Lead, false);
+
+        var made = flow.CreateUser(lead, "ravi", "Ravi", "Support");
+        T.Equal(200, made.Status, "a lead creates a Support person");
+        foreach (var role in new[] { "Lead", "Admin" }) T.Equal(403, flow.CreateUser(lead, "x" + role, "X", role).Status, "a lead cannot create " + role);
+        T.Equal(2, users.List().Count(u => u.Role != Role.Support), "and nothing was made");
+
+        var ravi = users.List().Single(u => u.Username == "ravi");
+        for (var i = 0; i < 5; i++) flow.Login("ravi", "forgot-" + i, T0.AddSeconds(i));
+        T.Equal(429, flow.Login("ravi", Prop<string>(made.Body, "oneTimePassword"), T0.AddMinutes(1)).Status, "locked after forgetting");
+        var reset = flow.ResetUser(lead, ravi.Id);
+        T.Equal(200, reset.Status, "a lead resets a Support person");
+        var in1 = flow.Login("ravi", Prop<string>(reset.Body, "oneTimePassword"), T0.AddMinutes(1));
+        T.Equal(200, in1.Status, "the reset lifts the lock"); T.True(Prop<bool>(in1.Body, "mustChange"), "and they choose their own");
+        foreach (var id in new[] { boss.Id, lee.Id }) T.Equal(403, flow.ResetUser(lead, id).Status, "a lead cannot reset a lead or an admin");
+        T.Equal(200, flow.Login("root", Good, T0.AddMinutes(2)).Status, "whose password is untouched");
+
+        flow.Register("asha", "Asha", Good, false, T0);
+        var asha = users.List().Single(u => u.Username == "asha").Id;
+        T.Equal(403, flow.Approve(lead, asha, "Lead").Status, "a lead approves as Support only");
+        T.Equal(200, flow.Approve(lead, asha, "Support").Status, "approved");
+        flow.Register("spam", "Spam", Good, false, T0);
+        T.Equal(200, flow.Reject(lead, users.List().Single(u => u.Username == "spam").Id).Status, "a lead rejects a request");
+        SqliteConnection.ClearAllPools();
+    }
+
     public static void Run()
     {
+        TeamLead();
         Registration();
         var (flow, users, sessions, db) = Make();
 
         // state and first-admin setup
         T.True(Prop<bool>(flow.State().Body, "setupNeeded"), "setup is needed on an empty database");
+        T.True(Version.TryParse(Prop<string>(flow.State().Body, "version"), out _), "the sign-in screen can show the version");
         T.Equal(400, flow.Setup("root", "Root", "short", false, T0).Status, "setup_password_policy: too short");
         T.True(AuthFlow.PasswordOk("root", "abcdef") && !AuthFlow.PasswordOk("root", "abcde") && !AuthFlow.PasswordOk("abcdef", "ABCDEF"), "the minimum is 6 characters, and never the user name");
         T.Equal(400, flow.Setup("rootrootroot", "Root", "rootrootroot", false, T0).Status, "setup_password_policy: same as the user name");
@@ -91,7 +125,7 @@ static class AuthFlowTests
         var made = flow.CreateUser(admin, "ravi", "Ravi", "Support");
         T.Equal(200, made.Status, "an admin creates a user");
         var once = Prop<string>(made.Body, "oneTimePassword");
-        T.True(once.Length >= 14, "a one-time password is generated and returned once");
+        T.Equal(8, once.Length, "a one-time password is generated, short enough to read out");
         T.False(db.Setting("x", "").Contains(once), "(sanity)");
         T.True(flow.Login("ravi", once, T0.AddMinutes(24)).Status == 200 && Prop<bool>(flow.Login("ravi", once, T0.AddMinutes(24)).Body, "mustChange"), "the one-time password works and forces a change");
         T.Equal(400, flow.CreateUser(admin, "ravi", "Dup", "Support").Status, "a duplicate name is refused");

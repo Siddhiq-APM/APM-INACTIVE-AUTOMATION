@@ -91,7 +91,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/assign", (HttpContext c, AssignBody b) => AuthApi.Run(c, () => Ok(Show(b.FromRow > 0 || b.ToRow > 0 ? svc.AssignRows(Me(c), b.AssigneeId, b.Category ?? "", b.FromRow, b.ToRow, now()) : svc.Assign(Me(c), b.AssigneeId, b.Category ?? "", b.Count, now())))));
         app.MapPost("/api/followup/assign-device", (HttpContext c, AssignDeviceBody b) => AuthApi.Run(c, () => { svc.AssignDevice(Me(c), b.Imei ?? "", b.AssigneeId, now()); return Ok(new { assigned = true }); }));
         app.MapPost("/api/followup/handover", (HttpContext c, HandOverBody b) => AuthApi.Run(c, () => { svc.HandOver(Me(c), b.Imei ?? "", b.ToUserId, b.Reason ?? "", now()); return Ok(new { handedOver = true }); }));
-        app.MapGet("/api/followup/mine", (HttpContext c) => AuthApi.Run(c, () => { var sum = followups.NoteSummary(Me(c).UserId); var going = followups.InProgress(Me(c).UserId); return Ok(svc.OpenOf(Me(c).UserId).Select(a => new { notes = sum.TryGetValue(a.Imei, out var ns) ? ns.Notes : 0, outcome = sum.TryGetValue(a.Imei, out var no) ? no.Outcome : null, said = sum.TryGetValue(a.Imei, out var nd) ? nd.Said : null, bucket = sum.TryGetValue(a.Imei, out var nb) ? nb.Bucket : null, next = sum.TryGetValue(a.Imei, out var nx) ? nx.Next : null, imei = a.Imei, category = (store.Read().Categories.TryGetValue(a.Imei, out var cs) ? Categories.MainCategory(cs.Keys) : null) ?? a.Category, claimed = a.Category, current = CurrentOf(store.Read(), a.Imei), since = a.AssignedAt, mode = a.Mode, holdUntil = a.HoldUntil, touched = going.TryGetValue(a.Imei, out var at) ? (DateTimeOffset?)at : null, data = FollowupDeviceService.Snapshot(store.Read(), a.Imei) })); }));
+        app.MapGet("/api/followup/mine", (HttpContext c) => AuthApi.Run(c, () => { var sum = followups.NoteSummary(Me(c).UserId); var going = followups.InProgress(Me(c).UserId); return Ok(svc.OpenOf(Me(c).UserId).Select(a => new { notes = sum.TryGetValue(a.Imei, out var ns) ? ns.Notes : 0, outcome = sum.TryGetValue(a.Imei, out var no) ? no.Outcome : null, said = sum.TryGetValue(a.Imei, out var nd) ? nd.Said : null, bucket = sum.TryGetValue(a.Imei, out var nb) ? nb.Bucket : null, next = sum.TryGetValue(a.Imei, out var nx) ? nx.Next : null, imei = a.Imei, check = store.Read().LastChecks.GetValueOrDefault(a.Imei), category = (store.Read().Categories.TryGetValue(a.Imei, out var cs) ? Categories.MainCategory(cs.Keys) : null) ?? a.Category, claimed = a.Category, current = CurrentOf(store.Read(), a.Imei), since = a.AssignedAt, mode = a.Mode, holdUntil = a.HoldUntil, touched = going.TryGetValue(a.Imei, out var at) ? (DateTimeOffset?)at : null, data = FollowupDeviceService.Snapshot(store.Read(), a.Imei) })); }));
         // How many devices wait in each category's pile, so a person can choose where to start.
         app.MapGet("/api/followup/pool", (HttpContext c) => AuthApi.Run(c, () => Ok(Categories.All.Select(k => new { code = k.Code, title = k.Title, free = svc.Unassigned(k.Code, int.MaxValue).Count }))));
         // Names to pick from when handing over or assigning. No hashes, no more than the page needs.
@@ -141,6 +141,7 @@ public static class FollowupApi
             });
         }));
         // Who to call: APM's and TN's details of the device's owner and dealer. The service decides who may see which device and audits each view.
+        app.MapGet("/api/followup/simmake/{imei}", async (HttpContext c, string imei, CancellationToken ct) => await AuthApi.RunAsync(c, async () => Ok(new { makes = await c.RequestServices.GetRequiredService<SimMakes>().OfAsync(imei, ct) })));
         app.MapGet("/api/followup/contact/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<ContactService>().Card(Me(c), imei, now()))));
         app.MapGet("/api/followup/history/{imei}", (HttpContext c, string imei) => AuthApi.Run(c, () =>
         {
@@ -288,6 +289,21 @@ public static class FollowupApi
         }));
         app.MapGet("/api/followup/command/sms/batch/{id}", (HttpContext c, string id) => AuthApi.Run(c, () => { Me(c); return Ok(smsq.Batch(id)); }));
         app.MapPost("/api/followup/command/batch/{id:int}/stop", (HttpContext c, int id) => AuthApi.Run(c, () => { cmdSvc.StopBatch(Me(c), id); return Ok(cmdSvc.Batch(Me(c), id)); }));
+        // Bulk firmware update page (lead and admin; spec 2026-12-30).
+        var fw = app.Services.GetRequiredService<FirmwareRuns>();
+        app.MapGet("/api/followup/firmware", (HttpContext c) => AuthApi.Run(c, () => Ok(fw.Overview(Me(c)))));
+        app.MapPost("/api/followup/firmware/check", async (HttpContext c, FirmwareRequest b, CancellationToken ct) => await AuthApi.RunAsync(c, async () => Ok(await fw.CheckAsync(Me(c), b, now(), ct))));
+        app.MapPost("/api/followup/firmware/start", async (HttpContext c, FirmwareRequest b, CancellationToken ct) => await AuthApi.RunAsync(c, async () => Ok(new { id = await fw.StartAsync(Me(c), b, now(), ct) })));
+        app.MapGet("/api/followup/firmware/runs/{id:int}", (HttpContext c, int id) => AuthApi.Run(c, () => Ok(fw.View(Me(c), id))));
+        app.MapGet("/api/followup/firmware/runs/{id:int}/events/{imei}", (HttpContext c, int id, string imei) => AuthApi.Run(c, () => Ok(fw.Events(Me(c), id, imei))));
+        app.MapPost("/api/followup/firmware/runs/{id:int}/retry", async (HttpContext c, int id, FirmwareRetry b) => await AuthApi.RunAsync(c, async () => Ok(new { retried = await fw.RetryAsync(Me(c), id, b.Imeis, now()) })));
+        app.MapPost("/api/followup/firmware/runs/{id:int}/stop", async (HttpContext c, int id) => await AuthApi.RunAsync(c, async () => { await fw.StopAsync(Me(c), id, now()); return Ok(new { stopped = true }); }));
+        app.MapGet("/api/followup/firmware/runs/{id:int}/report.xlsx", (HttpContext c, int id) =>
+        {
+            try { return Results.File(fw.Report(Me(c), id), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-firmware-run-{id}.xlsx"); }
+            catch (ClaimRefused e) { return Results.Json(new { error = e.Message }, statusCode: 404); }
+            catch (ForbiddenException e) { return Results.Json(new { error = e.Message }, statusCode: 403); }
+        });
         var voice = app.Services.GetRequiredService<VoiceService>(); var installer = app.Services.GetRequiredService<VoiceInstaller>();
         app.MapPost("/api/followup/voice", (HttpContext c, VoiceBegin b) => AuthApi.Run(c, () => Ok(new { id = voice.Begin(Me(c), b.Imei ?? "", b.Lang ?? "") })));
         app.MapPost("/api/followup/voice/{id}/chunk", (HttpContext c, string id, VoiceChunk b) => AuthApi.Run(c, () =>

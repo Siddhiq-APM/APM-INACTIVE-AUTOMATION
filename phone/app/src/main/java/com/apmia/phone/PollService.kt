@@ -8,7 +8,7 @@ import android.content.Intent
 import android.os.IBinder
 import kotlin.concurrent.thread
 
-/** Asks the server for a job every 15 seconds, checks it, sends the SMS, waits up to 90 seconds for the device's own SMS answer and reports back. One job at a time. */
+/** Asks the server for a job every 15 seconds, checks it, sends the SMS, reports it as sent, then reports every SMS the device answers with for 30 minutes. One job at a time. */
 /** The last 40 things that happened (jobs, errors, crashes) with the time, newest first. Never the command text or a number. */
 object EventLog {
     fun clear(c: android.content.Context) { c.getSharedPreferences("apmia", android.content.Context.MODE_PRIVATE).edit().remove("log").remove("last").apply() }
@@ -44,7 +44,7 @@ class PollService : Service() {
             var using = store.token + store.address + store.pin
             var busyUntil = 0L; var nextPoll = 0L; var misses = 0
             while (!stop) {
-                // Late answers from devices are reported as they arrive (up to 10 minutes), while the next jobs keep going out.
+                // Late answers from devices are reported as they arrive (up to 30 minutes), while the next jobs keep going out.
                 try { checkPending(api) } catch (e: Exception) { EventLog.add(this, "Could not read a device answer: " + e.javaClass.simpleName) } // never takes the service down
                 if (System.currentTimeMillis() < nextPoll) { Thread.sleep(1000); continue }
                 // Pairing again while the service runs gives a new token: pick it up here instead of asking with the old one for ever ("not paired").
@@ -81,7 +81,7 @@ class PollService : Service() {
         val e0 = Entry(job.id, job.imei, job.label, job.who, Rules.mask(job.text), Rules.last4(job.to), sim, started, "sending", "", job.batch)
         History.put(this, e0)
         // A newer command to the same number takes the next answer: an older one still waiting is closed, so the answer is never filed under it.
-        pending.filter { Rules.sameNumber(it.to, job.to) && Replies.since(it.to, it.started) == null }.forEach { old -> pending.remove(old); History.update(this, old.id) { it.copy(state = "noreply") } }
+        pending.filter { Rules.sameNumber(it.to, job.to) }.forEach { old -> pending.remove(old); if (old.answers.isEmpty()) History.update(this, old.id) { it.copy(state = "noreply") } }
         try { Sender.send(this, job.to, job.text, sub) } catch (e: Exception) {
             last("job ${job.id} could not be sent: ${e.javaClass.simpleName}")
             History.update(this, job.id) { it.copy(state = "failed", reply = "Could not send: " + e.javaClass.simpleName) }
@@ -95,14 +95,26 @@ class PollService : Service() {
         last("job ${job.id} SMS sent from $sim, waiting for the device's answer")
     }
 
-    private class Pending(val id: Long, val to: String, val imei: String, val started: Long)
+    private class Pending(val id: Long, val to: String, val imei: String, val started: Long) {
+        var seen = 0L
+        val answers = mutableListOf<String>()
+    }
     private val pending = java.util.concurrent.CopyOnWriteArrayList<Pending>()
 
     private fun checkPending(api: Api) {
         for (p in pending) {
-            val reply = Replies.since(p.to, p.started)
-            if (reply != null) { pending.remove(p); report(api, p.id, true, reply); History.update(this, p.id) { it.copy(state = "replied", reply = Rules.mask(reply)) }; last("job ${p.id}: the device answered"); alert(p.id.toInt(), "Reply from ${p.imei}", Rules.mask(reply), p.imei) }
-            else if (System.currentTimeMillis() - p.started > 600000) { pending.remove(p); History.update(this, p.id) { it.copy(state = "noreply") }; last("job ${p.id}: no answer from the device in 10 minutes") }
+            for (sms in Replies.since(p.to, p.started, p.seen)) {
+                p.seen = sms.seq; p.answers.add(sms.text)
+                report(api, p.id, true, sms.text) // the PC adds each one under the job
+                val all = Rules.mask(p.answers.joinToString("\n"))
+                History.update(this, p.id) { it.copy(state = "replied", reply = all) }
+                last("job ${p.id}: the device answered")
+                alert(p.id.toInt(), "Reply from ${p.imei}", all, p.imei)
+            }
+            if (System.currentTimeMillis() - p.started > Replies.KEEP) {
+                pending.remove(p)
+                if (p.answers.isEmpty()) { History.update(this, p.id) { it.copy(state = "noreply") }; last("job ${p.id}: no answer from the device in 30 minutes") }
+            }
         }
     }
 

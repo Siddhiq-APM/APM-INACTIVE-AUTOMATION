@@ -84,6 +84,8 @@ their own); leads and admins can download a report.
 FINAL SET-UP PAGES (version 2.5)
 Administrators have two extra pages. "Users": add a person (you get a one-time password to hand over privately; they choose their
 own at first sign-in), issue a new one-time password, or deactivate someone and move their open devices to another person.
+Team leads also have "Users", for Support accounts only: add a person, approve or reject an account request, and give a new
+one-time password to someone who forgot theirs (it also lifts the 15-minute lock). Deactivating and "Access" stay with admins.
 "Checklist": edit, add or remove the steps people tick, set which are optional, and publish a new version (follow-ups already
 started keep the version they began with). The same page sets the most open devices one person may hold and how many days a
 recovered device is watched. Opening a device now starts its fresh APM and TN check at once. A lead or admin who ticks, notes,
@@ -317,3 +319,19 @@ NEW IN VERSION 2.25.5: an SMS command the phone never reports on no longer block
 NEW IN VERSION 2.25.6: commands may contain spaces. Everyone with the app can send commands by SMS (firmware commands by SMS stay with team leads and admins), and there is a bulk send by SMS for up to 50 devices (one SMS every 5 seconds, each device on its own SIM, a table of the answers). A second PC no longer pushes the first one off the relay: it shows "Another PC is already connected" with a Take over button. The phone app is rebuilt: Home, Activity with an icon and the reply for every command, command details, bulk progress, history of the last 200 jobs.
 
 NEW IN VERSION 2.25.7: every user pairs their own phone (Send command > My phone, with a code or QR, also through the remote website) and their SMS commands, single or bulk, leave only from that phone. One active phone per user; pairing again replaces the old one; an admin sees and can remove every phone. A user who is switched off loses their phone and their waiting SMS commands.
+
+NEW IN VERSION 2.33.2
+- Firmware update page (team lead and admin): FOTA, MOTA or both for many devices at once, by device type or from an uploaded IMEI list, for devices that are online and on an older version. Check shows what will happen and why a device is skipped; nothing is sent until you type the confirmation. Each device has a progress bar, the replies it sent, Retry, and the run has an Excel report. Up to 500 devices a run, 10 at a time.
+- A device counts as Updated only when a version at or above the target is read back, from APM or from the device (GETVDETAILS, GETMCU).
+- Before the first run: set the firmware file names in Settings (each name must hold its version, such as QT_1.6.2.bin: that is the target, and a device below it is older; a Neoway GPS file such as MCU_AMV4_0.bin is 4.0), switch on SET FOTA / SET MOTA in Settings > Commands, and try one device. Sending through the APM API has not been confirmed against the real APM.
+- The SMS phone needs phone app 1.4: it keeps reporting every reply for 30 minutes. Older versions report only the first.
+
+NEW IN VERSION 2.33.3
+- APM status checks no longer wait for packet-log downloads, which made "Last checked" hours old on large fleets. Satellite count, battery-low time and OTA alerts, which come from the logs, may now appear a little later.
+- Under the APM row, the monitor shows whether the APM API is working, failing, not reachable or refusing the login, how many devices are checked a minute, and how long one round of all devices takes.
+
+NEW IN VERSION 2.34.0
+- Data API for other teams: an admin makes one key per team in Settings > Data API; their program can read the device list, TN and APM status, categories, health values and online/offline changes through the relay. Read-only, no owner names, mobile numbers or addresses, 60 calls a minute per key. It needs the new relay program, and Remote viewer with "Allow sign-in through the relay" ticked. Guide: docs\APM-IA-API-Integration-Guide.docx.
+
+NEW IN VERSION 2.34.1
+- After an update the screens now load new at once. 2.34.0 kept showing the previous screens, so Settings > Data API did not appear.

@@ -31,7 +31,7 @@ static class CommandTests
         T.True(store.List(Role.Admin).All(c => !c.Text.Any(ch => char.IsWhiteSpace(ch) && ch != ' ')), "no seeded command contains a space except the fixed words SET FOTA / SET MOTA");
         T.True(store.List(Role.Admin).Where(c => c.Active).All(c => c.Text.StartsWith("GET", StringComparison.Ordinal)), "only the read commands (GET...) are switched on");
         T.True(store.List(Role.Admin).All(c => !c.Text.StartsWith("SET", StringComparison.Ordinal) || !c.Active), "no SET... command (firmware, reset) is switched on");
-        T.True(store.List(Role.Admin).Count(c => c.Active) == 6, "the six read commands are on");
+        T.True(store.List(Role.Admin).Count(c => c.Active) == 8, "the six read commands and the two the firmware run asks with are on");
         T.True(store.List(Role.Admin).Where(c => c.TakesFile).All(c => c.Who == 0), "the listed firmware commands are for every role once switched on");
         T.False(store.List(Role.Admin).Any(c => new[] { "MRESET", "SETMRESET", "VRESET", "SETDEFAULT", "SETDFTP" }.Any(x => c.Text.Contains(x))), "no dangerous command is seeded");
         T.True(store.List(Role.Admin).Any(c => c.Text == "SET MOTA {fota},{file}" && c.TakesFile && !c.Active), "GPS firmware (SET MOTA) is seeded, off");

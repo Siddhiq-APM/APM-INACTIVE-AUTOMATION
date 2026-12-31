@@ -1,0 +1,136 @@
+{
+  "info": {
+    "name": "APM Inactive Automation Data API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Set the apiKey variable to your key (keep it as a current value, do not share it). Add the relay certificate under Settings > Certificates > CA certificates."
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      {
+        "key": "key",
+        "value": "X-API-Key"
+      },
+      {
+        "key": "value",
+        "value": "{{apiKey}}"
+      },
+      {
+        "key": "in",
+        "value": "header"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://78.46.190.117:50201"
+    },
+    {
+      "key": "apiKey",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "List devices",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/devices?page=1&pageSize=1000",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "devices"
+          ],
+          "query": [
+            {
+              "key": "page",
+              "value": "1"
+            },
+            {
+              "key": "pageSize",
+              "value": "1000"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Inactive on TN, active on APM",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/devices?tn=inactive&apm=active",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "devices"
+          ],
+          "query": [
+            {
+              "key": "tn",
+              "value": "inactive"
+            },
+            {
+              "key": "apm",
+              "value": "active"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "One device",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/devices/860000000000001",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "devices",
+            "860000000000001"
+          ],
+          "query": []
+        }
+      }
+    },
+    {
+      "name": "Changes since",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/changes?since=2026-12-31T00:00:00Z",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "changes"
+          ],
+          "query": [
+            {
+              "key": "since",
+              "value": "2026-12-31T00:00:00Z"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

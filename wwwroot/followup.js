@@ -65,12 +65,14 @@
     const isHeld = isWaiting, isDue = m => m.next && m.next <= todayIst && !isWaiting(m);
     const rank = m => isDue(m) ? 0 : isHeld(m) ? 1 : 2;
     const sorted = [...mine].sort((a, b) => rank(a) - rank(b) || (a.next || '').localeCompare(b.next || ''));
+    savedChecks.clear(); mine.forEach(m => { if (m.check) savedChecks.set(m.imei, m.check); });
     const rows = sorted.map(m => {
       const held = isHeld(m);
       const flags = [!m.notes ? 'never' : '', isDue(m) ? 'callback' : '', m.data.firmwareOlder ? 'fota' : '', m.data.mainOk === false ? 'power' : '', rank(m) < 2 ? 'pending' : ''].filter(Boolean).join(' ');
       const state = isDue(m) ? '<span class="hpill bad">Due today</span>' : held ? '<span class="hpill warn">Pending</span> <span class="sub">next ' + esc(when(m.holdUntil)) + '</span>' : '';
-      return '<tr data-imei="' + esc(m.imei) + '"' + (held ? ' data-held="1"' : '') + ' data-flags="' + flags + '" data-cat="' + esc(m.category) + '"><td>' + imeiCell(m.imei) + '<div class="sub">' + esc(m.data.deviceType) + '</div></td><td>' + (m.current && !m.current.category ? '<span class="hpill ok" title="The category has cleared since you took it">live now</span> <span class="sub">(started in ' + esc(m.claimed) + ')</span>' : chip(m.category)) + (m.claimed && m.claimed !== m.category && !(m.current && !m.current.category) ? ' <span class="sub" title="The category changed since you took it">(was ' + esc(m.claimed) + ')</span>' : '') + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (m.notes ? esc([m.outcome, m.said, m.bucket].filter(Boolean).map(x => (c.callOutcomes.concat(c.customerSaid).find(k => k.code === x) || { title: x }).title).join(' / ') || m.notes + ' note(s)') : '<span class="hpill warn">Never called</span>') + (m.next ? ' <span class="sub">next ' + esc(m.next) + '</span>' : '') + '</td><td>' + num(m.data.mainVolts, 1) + ' / ' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + esc(when(m.data.tnLastData)) + '</td>' +
-        '<td class="mw-act">' + state + '<button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
+      return '<tr data-imei="' + esc(m.imei) + '"' + (held ? ' data-held="1"' : '') + ' data-flags="' + flags + '" data-cat="' + esc(m.category) + '"><td><input type="checkbox" class="mw-pick" value="' + esc(m.imei) + '" aria-label="Select ' + esc(m.imei) + '"' + (picked.has(m.imei) ? ' checked' : '') + '></td><td>' + imeiCell(m.imei) + '<div class="sub">' + esc(m.data.deviceType) + '</div></td><td>' + (m.current && !m.current.category ? '<span class="hpill ok" title="The category has cleared since you took it">live now</span> <span class="sub">(started in ' + esc(m.claimed) + ')</span>' : chip(m.category)) + (m.claimed && m.claimed !== m.category && !(m.current && !m.current.category) ? ' <span class="sub" title="The category changed since you took it">(was ' + esc(m.claimed) + ')</span>' : '') + (m.mode === 'relapsed' ? ' <span class="hpill bad">Relapsed</span>' : '') + '</td><td>' + esc(when(m.since)) + '</td><td>' + (m.notes ? esc([m.outcome, m.said, m.bucket].filter(Boolean).map(x => (c.callOutcomes.concat(c.customerSaid).find(k => k.code === x) || { title: x }).title).join(' / ') || m.notes + ' note(s)') : '<span class="hpill warn">Never called</span>') + (m.next ? ' <span class="sub">next ' + esc(m.next) + '</span>' : '') + '</td><td>' + num(m.data.mainVolts, 1) + ' / ' + num(m.data.batteryVolts, 1) + '</td><td>' + num(m.data.csq) + '</td><td>' + esc(gpsText(m.data)) + '</td><td>' + fwCell(m.data) + '</td><td>' + esc(when(m.data.apmLastData)) + '</td><td>' + esc(when(m.data.tnLastData)) + '</td>' +
+        '<td class="mw-check" data-check="' + esc(m.imei) + '">' + checkCell(m.imei, m.check) + '</td>' +
+        '<td class="mw-act">' + state + '<button class="button secondary" data-fu="check-row" data-imei="' + esc(m.imei) + '"' + (busyCheck(m.imei) ? ' disabled' : '') + '>Check now</button><button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">' + (held ? 'Open early' : 'Open') + '</button></td></tr>';
     }).join('');
     const pend = sorted.filter(m => rank(m) < 2);
     const pendCard = pend.length ? '<div class="card"><div class="card-head"><h2>Pending devices <span class="hpill warn">' + pend.length + '</span></h2><span class="sub">Due today first, then waiting for their next follow-up date.</span></div><div class="table-wrap"><table class="compact"><thead><tr><th>IMEI</th><th>Category</th><th>Next follow-up</th><th></th></tr></thead><tbody>' +
@@ -96,9 +98,10 @@
         '<label>How many <input name="count" type="number" min="1" max="500" value="50"></label> <span class="sub">or rows</span> ' +
         '<label>From <input name="fromRow" type="number" min="1" class="narrow"></label> <label>To <input name="toRow" type="number" min="1" class="narrow"></label> <button class="button secondary" type="submit">Assign</button>' +
         '<span class="sub">Rows follow the category list, oldest first (row 1 = oldest). If you fill in rows, "how many" is ignored.</span></form>' : '') + '</div></div>' +
-      '<div class="card"><div class="card-head"><h2>My devices</h2><span class="mw-tools"><select id="mw-cat"><option value="">All categories</option>' + [...new Set(mine.map(m => m.category))].sort().map(k => '<option value="' + esc(k) + '"' + (mw.cat === k ? ' selected' : '') + '>' + esc(k) + ' (' + mine.filter(m => m.category === k).length + ')</option>').join('') + '</select> <select id="mw-filter"><option value="">All</option><option value="never">Never called</option><option value="callback">Call-back due</option><option value="fota">Older firmware</option><option value="power">Low main power</option><option value="pending">Pending</option></select> <span id="mw-pager" class="sub"></span></span></div><div class="table-wrap"><table class="compact mw-table"><thead><tr><th>IMEI</th><th>Category</th><th>Since</th><th>Last note</th><th>Main / battery V</th><th>CSQ</th><th>GPS</th><th>Firmware</th><th>APM last data</th><th>TN last data</th><th></th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="11" class="sub">Nothing yet. Take devices above.</td></tr>') + '</tbody></table></div></div>' + closedCard(closed, c);
+      '<div class="card"><div class="card-head"><h2>My devices</h2><span class="mw-tools"><button class="button secondary" type="button" id="mw-check-selected" data-fu="check-selected" disabled>Check selected (0)</button> <span id="mw-check-note" class="sub"></span> <button class="button secondary" type="button" id="mw-check-stop" data-fu="check-stop" hidden>Stop</button> <select id="mw-cat"><option value="">All categories</option>' + [...new Set(mine.map(m => m.category))].sort().map(k => '<option value="' + esc(k) + '"' + (mw.cat === k ? ' selected' : '') + '>' + esc(k) + ' (' + mine.filter(m => m.category === k).length + ')</option>').join('') + '</select> <select id="mw-filter"><option value="">All</option><option value="never">Never called</option><option value="callback">Call-back due</option><option value="fota">Older firmware</option><option value="power">Low main power</option><option value="pending">Pending</option></select> <span id="mw-pager" class="sub"></span></span></div><div class="table-wrap"><table class="compact mw-table"><thead><tr><th><input type="checkbox" id="mw-pick-all" aria-label="Select all on this page"></th><th>IMEI</th><th>Category</th><th>Since</th><th>Last note</th><th>Main / battery V</th><th>CSQ</th><th>GPS</th><th>Firmware</th><th>APM last data</th><th>TN last data</th><th>Last check</th><th></th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="13" class="sub">Nothing yet. Take devices above.</td></tr>') + '</tbody></table></div></div>' + closedCard(closed, c);
     applyMw();
+    paintCheckBar();
   }
 
   function closedCard(all, c) {
@@ -141,6 +144,7 @@
       const start = lookOnly ? '<b>With ' + esc(v.holder) + '.</b> <span class="sub">You can look and check. Ask a team lead to move it to you to work on it.</span>'
         : '<button class="button" data-fu="start" data-imei="' + esc(imei) + '">Start follow-up</button> <span class="sub">' + (v.holder ? 'With ' + esc(v.holder) + '.' : 'Nobody holds it: starting takes it for you.') + '</span>';
       box.innerHTML = head + after + '<div class="card"><div class="card-body">' + start + '</div></div>' + checkCard + who + historyCard(v.history) + act;
+      apmSimMakes(imei);
       return;
     }
     const groups = {}; v.steps.forEach(s => (groups[s.category] = groups[s.category] || []).push(s));
@@ -188,6 +192,7 @@
       '<button class="button" type="submit">Close</button></form><p class="sub">With a next date the device stays with you and you are alerted that day, at the time if you set one. “Solved – Device Live” needs a check from the last 10 minutes showing TN and APM both live; “Solved – Device Live on TN” needs TN live.</p></div></div>' +
       '<div class="card"><div class="card-head"><h2>Notes so far</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>Who</th><th>Call</th><th>Status</th><th>Remarks</th><th>Next</th></tr></thead><tbody>' +
       (entries || '<tr><td colspan="6" class="sub">No notes yet.</td></tr>') + '</tbody></table></div></div>' + historyCard(v.history) + act;
+    apmSimMakes(imei);
     layoutFollowup(box);
     const fill = $('fu-meter'); if (fill) fill.style.width = fill.dataset.w + '%';
     if (autoChecked !== imei) { autoChecked = imei; runCheck(imei).catch(() => {}); } // opening a device starts its fresh APM + TN check (rule 6)
@@ -286,6 +291,88 @@
     return '<div class="card"><div class="card-head"><h2>Before and after</h2><span class="sub">Newest two side by side. Raw packets: shown here only, not copied outside the call.</span></div><div class="card-body"><div class="snap-grid">' + first.map(one).join('') + '</div>' +
       (rest.length ? '<details class="fold"><summary>Earlier (' + rest.length + ')</summary><div class="snap-grid">' + rest.map(one).join('') + '</div></details>' : '') + '</div></div>';
   }
+  // Check now from My devices: two at a time (TN checks no more than that for follow-ups), kept here so it survives a redraw of the page.
+  const checkJobs = new Map(), freshChecks = new Map(), picked = new Set(), batch = { waiting: [], running: 0, done: 0, total: 0 };
+  const fullTime = x => x ? new Date(x).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) + ' IST' : 'no data time';
+  const busyCheck = imei => ['waiting', 'running'].includes((checkJobs.get(imei) || {}).state);
+  const newestCheck = (imei, saved) => { const mine = freshChecks.get(imei); return mine && (!saved || mine.at > saved.at) ? mine : saved; };
+  function checkCell(imei, saved) {
+    const job = checkJobs.get(imei), x = newestCheck(imei, saved);
+    if (busyCheck(imei)) return '<span class="sub">' + (job.state === 'waiting' ? 'Waiting…' : 'Checking ' + esc(job.text) + '…') + '</span>';
+    const failed = job && job.seen === (x && x.at) ? '<div class="hpill warn">' + esc(job.text) + '</div>' : ''; // a newer result replaces the message
+    if (!x) return failed || '<span class="sub">Not checked yet</span>';
+    return failed + '<div>TN ' + (x.tnAnswered ? mark(x.tn) + ' <span class="sub">' + esc(fullTime(x.tnLastDataAt)) + '</span>' : '<span class="hpill warn">TN did not answer</span>') + '</div>' +
+      '<div>APM ' + mark(x.apm) + ' <span class="sub">' + esc(fullTime(x.apmLastDataAt)) + '</span></div>' +
+      '<div>Now ' + (x.categories.length ? x.categories.map(chip).join(' ') : '<span class="hpill ok">none (cleared)</span>') + '</div>' +
+      '<div class="sub">Checked ' + esc(fullTime(x.at)) + '</div>';
+  }
+  const savedChecks = new Map(); // what the server sent with the list
+  function paintCheck(imei) {
+    const cell = document.querySelector('[data-check="' + imei + '"]'); if (cell) cell.innerHTML = checkCell(imei, savedChecks.get(imei));
+    const btn = document.querySelector('[data-fu=check-row][data-imei="' + imei + '"]'); if (btn) btn.disabled = busyCheck(imei);
+  }
+  function paintCheckBar() {
+    const n = document.querySelectorAll('.mw-pick:checked').length, go = $('mw-check-selected'), note = $('mw-check-note'), stop = $('mw-check-stop');
+    if (go) { go.textContent = 'Check selected (' + n + ')'; go.disabled = !n; }
+    if (note) note.textContent = batch.total ? 'Checked ' + batch.done + ' of ' + batch.total + '…' : '';
+    if (stop) stop.hidden = !batch.waiting.length;
+  }
+  function queueChecks(imeis) {
+    imeis.filter(i => !busyCheck(i)).forEach(i => { checkJobs.set(i, { state: 'waiting', text: '' }); batch.waiting.push(i); batch.total++; paintCheck(i); });
+    pumpChecks();
+  }
+  function pumpChecks() {
+    while (batch.running < 2 && batch.waiting.length) { batch.running++; runRowCheck(batch.waiting.shift()); }
+    if (!batch.running) batch.done = batch.total = 0;
+    paintCheckBar();
+  }
+  // A short loss of connection is not the device's fault: try again for about 12 seconds.
+  async function retrying(call, again) {
+    for (let n = 1; ; n++) {
+      try { return await call(); } catch (x) { if (n >= 5 || !again(x)) throw x; await new Promise(res => setTimeout(res, 3000)); }
+    }
+  }
+  // The connection is gone: what has not started goes back to being ticked, ready to run again.
+  function keepTicked(imeis) {
+    imeis.forEach(i => { checkJobs.delete(i); picked.add(i); const c = document.querySelector('.mw-pick[value="' + i + '"]'); if (c) c.checked = true; paintCheck(i); });
+    if (imeis.length) toast('Connection lost. The devices not checked are still ticked.', true);
+  }
+  async function runRowCheck(imei) {
+    let started = false;
+    const job = { state: 'running', text: 'APM' }; checkJobs.set(imei, job); paintCheck(imei);
+    try {
+      // fetch itself fails with a TypeError; a refusal from the server is a plain Error and is not retried
+      const r = await retrying(() => api('/api/followup/' + encodeURIComponent(imei) + '/check', {}), x => x instanceof TypeError);
+      started = true;
+      for (;;) {
+        await new Promise(res => setTimeout(res, TNPOLL));
+        const p = await retrying(() => api('/api/followup/check/' + r.checkId), () => true);
+        if (p.error) throw Error('The check failed (' + p.error + '). Try again.');
+        if (p.result) {
+          const x = p.result;
+          freshChecks.set(imei, { at: x.at, tn: x.tn, apm: x.apm, tnLastDataAt: x.tnLastDataAt, apmLastDataAt: x.apmLastDataAt, tnAnswered: x.tnState === 'done', categories: x.categoriesNow });
+          checkJobs.delete(imei); break;
+        }
+        job.text = p.stage; paintCheck(imei);
+      }
+    } catch (x) {
+      const gone = x instanceof TypeError, last = newestCheck(imei, savedChecks.get(imei));
+      checkJobs.set(imei, { state: 'failed', text: gone ? 'Connection lost. Reload the page to see the result.' : x.message, seen: last && last.at });
+      if (gone) { const rest = batch.waiting.splice(0); batch.total -= rest.length; keepTicked(started ? rest : [imei, ...rest]); }
+    }
+    batch.running--; batch.done++; paintCheck(imei); pumpChecks();
+  }
+  function stopChecks() {
+    batch.waiting.splice(0).forEach(i => { checkJobs.delete(i); batch.total--; paintCheck(i); });
+    paintCheckBar();
+  }
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (t.id === 'mw-pick-all') document.querySelectorAll('tr[data-flags]:not([hidden]) .mw-pick').forEach(c => { c.checked = t.checked; t.checked ? picked.add(c.value) : picked.delete(c.value); });
+    else if (t.classList && t.classList.contains('mw-pick')) t.checked ? picked.add(t.value) : picked.delete(t.value);
+    else return;
+    paintCheckBar();
+  });
   // My devices: filter by category and by flag, 25 a page.
   const mw = { cat: '', flag: '', page: 1 }, MW_SIZE = 25;
   function applyMw() {
@@ -296,6 +383,7 @@
     myOrder = hit.filter(r => !r.dataset.held).map(r => r.dataset.imei);
     const p = $('mw-pager'); if (p) p.innerHTML = hit.length + ' device' + (hit.length === 1 ? '' : 's') + (pages > 1 ? ' · <button class="button secondary" data-fu="mw-page" data-v="-1"' + (mw.page <= 1 ? ' disabled' : '') + '>‹ Prev</button> page ' + mw.page + ' of ' + pages + ' <button class="button secondary" data-fu="mw-page" data-v="1"' + (mw.page >= pages ? ' disabled' : '') + '>Next ›</button>' : '');
     const f = $('mw-filter'); if (f) f.value = mw.flag;
+    const all = $('mw-pick-all'); if (all) all.checked = false; // it speaks for the page shown
   }
   document.addEventListener('change', e => {
     if (e.target.id === 'mw-filter') mw.flag = e.target.value; else if (e.target.id === 'mw-cat') mw.cat = e.target.value; else return;
@@ -328,8 +416,8 @@
       ['Plate', a.plate], ['Chassis', a.chassis], ['Device', a.make], ['RTO', a.rto], ['Purchased', a.purchased], ['Added to APM', a.addedToApm], ['Serial', a.serial]] : []);
     const tnBlock = block('From TN', t.readAt ? 'read ' + when(t.readAt) : 'read with the TN list', [['Owner', t.owner], ['Owner mobile', tel(t.mobile), 1], ['Address', t.address], ['Dealer (franchisee)', t.dealer], ['Vehicle', t.vehicle],
       ['Chassis', t.chassis], ['RTO', t.rto], ['Class', t.vehicleClass], ['TN status', t.status]]);
-    const sims = a && a.sims.length ? '<h4 class="apm-h">SIMs in the device</h4><div class="table-wrap"><table class="compact"><thead><tr><th>Slot</th><th>Operator</th><th>Number</th><th>ICCID</th></tr></thead><tbody>' +
-      a.sims.map(r => '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) + '</td><td>' + esc(r[3]) + '</td></tr>').join('') + '</tbody></table></div>' : '';
+    const sims = a && a.sims.length ? '<h4 class="apm-h">SIMs in the device</h4><div class="table-wrap"><table class="compact"><thead><tr><th>Slot</th><th>Operator</th><th>Number</th><th>ICCID</th><th>SIM make</th></tr></thead><tbody>' +
+      a.sims.map(r => '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td><td>' + esc(r[2]) + '</td><td>' + esc(r[3]) + '</td><td data-make="' + esc(r[0]) + '">…</td></tr>').join('') + '</tbody></table></div>' : '';
     const nice = s => s.replace(/\[(\d+)\]/g, ' $1').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._]/g, ' ').replace(/^./, c => c.toUpperCase());
     const keep = r => r[1] !== '' && r[1] !== null && !/(^|\.)id$|Id$|\.imei$/.test(r[0]) && !/\[([1-9]\d*)\]/.test(r[0]) && r[0] !== 'imei' && r[0] !== 'found';
     const groups = {}; (a ? a.all : []).filter(keep).forEach(r => { const p = r[0].split('.'); const g = p.length > 1 ? p[0] : 'general'; (groups[g] = groups[g] || []).push([nice(p.slice(p.length > 1 ? 1 : 0).join('.')), r[1]]); });
@@ -337,6 +425,11 @@
     return wrap((diff.length ? '<p class="hpill warn">APM and TN give different ' + esc(diff.join(', ')) + '. Check which is right when you call.</p>' : '') + '<div class="sblocks">' + apmBlock + tnBlock + '</div>' + sims + all +
       '<p class="sub">Shown to you for this device only. Opening this is recorded. Do not copy it outside the call.</p>');
   }
+  // Filled in after the card is drawn: the make service can be slow or down, and the page must not wait for it.
+  window.apmSimMakes = async imei => {
+    let makes = {}; try { makes = (await api('/api/followup/simmake/' + encodeURIComponent(imei))).makes; } catch { /* shown as not read */ }
+    document.querySelectorAll('[data-make]').forEach(c => { c.textContent = makes[c.dataset.make] || 'not read'; });
+  };
   const activityCard = rows => '<div class="card"><div class="card-head"><h2>Everything done on this device</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>' +
     (rows.map(r => '<tr><td>' + esc(when(r.at)) + '</td><td>' + esc(r.by || 'system') + '</td><td>' + esc(r.action.replace(/^[a-z]+\./, '')) + '</td><td>' + esc(r.detail || '') + '</td></tr>').join('') || '<tr><td colspan="4" class="sub">Nothing yet.</td></tr>') + '</tbody></table></div></div>';
   const historyCard = h => '<div class="card"><div class="card-head"><h2>Earlier follow-ups</h2><span class="sub">Click one to see every note</span></div><div class="card-body">' + (h.length ?
@@ -384,6 +477,14 @@
       if (a === 'alerts-close') return;
       if (a === 'open' || a === 'show') { if (a === 'open') await api('/api/followup/' + encodeURIComponent(imei) + '/open', {}); current = { imei }; setView('followup'); }
       else if (a === 'back') setView('mywork');
+      else if (a === 'check-row') queueChecks([imei]);
+      else if (a === 'check-selected') {
+        const chosen = [...document.querySelectorAll('.mw-pick:checked')];
+        chosen.forEach(c => { c.checked = false; picked.delete(c.value); });
+        const all = $('mw-pick-all'); if (all) all.checked = false;
+        queueChecks(chosen.map(c => c.value));
+      }
+      else if (a === 'check-stop') stopChecks();
       else if (a === 'tr-bucket') { tr.bucket = t.dataset.v; tr.page = 1; renderTracker(); }
       else if (a === 'tracker-cat') { tr.category = t.dataset.cat; tr.owner = ''; tr.status = ''; tr.q = ''; tr.page = 1; setView('tracker'); }
       else if (a === 'tr-page') { tr.page = Math.max(1, tr.page + +t.dataset.d); renderTracker(); }
@@ -576,27 +677,30 @@
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>SOP guide</h1><p class="sub">What to do for each category, and the sub-categories and solutions you can pick on a note. Checklist version ' + esc(s.version) + '.</p></div></div>' + cards;
   }
 
-  // ---------- Users (admin; also through the https relay from 2.21) ----------
+  // ---------- Users (lead and admin; also through the https relay from 2.21) ----------
 
   let shown = null; // a one-time password is shown once, then gone
   async function renderUsers() {
     const box = startBox();
+    const admin = window.ME && window.ME.role === 'Admin'; // a lead adds and helps Support people only; the server refuses the rest
+    const eyebrow = admin ? 'ADMIN' : 'TEAM LEAD', roles = admin ? '<option>Support</option><option>Lead</option><option>Admin</option>' : '<option>Support</option>';
     let list;
     try { list = await api('/api/users'); }
-    catch (x) { box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Users</h1></div></div><div class="card"><div class="card-body"><p>The user list could not be opened.</p><p class="sub">' + esc(x.message || '') + '</p></div></div>'; return; }
+    catch (x) { box.innerHTML = '<div class="page-head"><div><div class="eyebrow">' + eyebrow + '</div><h1>Users</h1></div></div><div class="card"><div class="card-body"><p>The user list could not be opened.</p><p class="sub">' + esc(x.message || '') + '</p></div></div>'; return; }
     const waiting = list.filter(u => u.pending);
     const waitCard = waiting.length ? '<div class="card alert-card"><div class="card-head"><h2>Waiting for approval <span class="hpill warn">' + waiting.length + '</span></h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>User name</th><th>Name</th><th>Role to give</th><th></th></tr></thead><tbody>' +
-      waiting.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td><td><select><option>Support</option><option>Lead</option><option>Admin</option></select></td><td><button class="button" data-fu="approve" data-id="' + u.id + '">Approve</button> <button class="button danger" data-fu="reject" data-id="' + u.id + '">Reject</button></td></tr>').join('') + '</tbody></table></div></div>' : '';
+      waiting.map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td><td><select>' + roles + '</select></td><td><button class="button" data-fu="approve" data-id="' + u.id + '">Approve</button> <button class="button danger" data-fu="reject" data-id="' + u.id + '">Reject</button></td></tr>').join('') + '</tbody></table></div></div>' : '';
     const rows = list.filter(u => !u.pending).map(u => '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td><td>' + esc(u.role) + '</td><td>' + (u.active ? 'active' : 'deactivated') + (u.mustChange ? ' · must choose a password' : '') + '</td><td>' +
-      (u.active ? '<button class="button secondary" data-fu="reset" data-id="' + u.id + '">New one-time password</button> <button class="button danger" data-fu="deactivate" data-id="' + u.id + '">Deactivate…</button>' : '') + '</td></tr>').join('');
+      (u.active && (admin || u.role === 'Support') ? '<button class="button secondary" data-fu="reset" data-id="' + u.id + '">New one-time password</button>' : '') +
+      (u.active && admin ? ' <button class="button danger" data-fu="deactivate" data-id="' + u.id + '">Deactivate…</button>' : '') + '</td></tr>').join('');
     const people = list.filter(u => u.active);
-    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">ADMIN</div><h1>Users</h1><p class="sub">Each person signs in with their own account.</p></div></div>' +
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">' + eyebrow + '</div><h1>Users</h1><p class="sub">Each person signs in with their own account. A forgotten password cannot be looked up: give a new one-time password.</p></div></div>' +
       (shown ? '<div class="card alert-card"><div class="card-head"><h2>One-time password for ' + esc(shown.name) + '</h2></div><div class="card-body"><p><code>' + esc(shown.pw) + '</code></p><p class="sub">Shown once. Give it to them privately; they choose their own at first sign-in.</p></div></div>' : '') +
       waitCard + '<div class="card"><div class="card-head"><h2>Add a person</h2></div><div class="card-body"><form id="user-form" class="inline-form"><label>User name <input name="username" required></label> <label>Name shown <input name="displayName" required></label> ' +
-      '<label>Role <select name="role"><option>Support</option><option>Lead</option><option>Admin</option></select></label> <button class="button" type="submit">Create</button></form></div></div>' +
+      '<label>Role <select name="role">' + roles + '</select></label> <button class="button" type="submit">Create</button></form></div></div>' +
       '<div class="card"><div class="card-head"><h2>People</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>User name</th><th>Name</th><th>Role</th><th>State</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>' +
-      '<div class="card" id="deact-card" hidden><div class="card-head"><h2>Deactivate</h2></div><div class="card-body"><form id="deact-form" class="inline-form"><input type="hidden" name="id"><label>Move their open devices to <select name="moveTo"><option value="">Back to the pool</option>' +
-      people.map(p => '<option value="' + p.id + '">' + esc(p.displayName) + '</option>').join('') + '</select></label> <button class="button danger" type="submit">Deactivate</button></form></div></div>';
+      (!admin ? '' : '<div class="card" id="deact-card" hidden><div class="card-head"><h2>Deactivate</h2></div><div class="card-body"><form id="deact-form" class="inline-form"><input type="hidden" name="id"><label>Move their open devices to <select name="moveTo"><option value="">Back to the pool</option>' +
+      people.map(p => '<option value="' + p.id + '">' + esc(p.displayName) + '</option>').join('') + '</select></label> <button class="button danger" type="submit">Deactivate</button></form></div></div>');
     shown = null;
   }
 
@@ -998,6 +1102,150 @@
     const s = e.target.closest('[data-cmd-stop]'); if (!s) return;
     try { cmdBatch = await api('/api/followup/command/batch/' + s.dataset.cmdStop + '/stop', {}); drawBatch(); } catch (x) { toast(x.message, true); }
   });
+  // ---------- Firmware update (lead and admin): bulk FOTA / MOTA ----------
+  const FWSTATE = { waiting: ['Waiting', 'idle'], running: ['Running', 'idle'], updated: ['Updated', 'ok'], failed: ['Failed', 'bad'], unconfirmed: ['Not confirmed', 'warn'], review: ['Needs review', 'warn'], skipped: ['Skipped', 'idle'] };
+  const FWRETRY = ['failed', 'unconfirmed', 'review', 'skipped'], FWNOTDONE = ['failed', 'unconfirmed', 'review'];
+  const fw = { type: 'all', make: '', parts: 'BOTH', channel: 'sms', text: '', check: null, run: null, filter: 'all', picked: new Set(), drawn: '', timer: 0, past: false };
+  const fwReq = extra => ({ type: fw.type, make: fw.make, parts: fw.parts, channel: fw.channel, text: fw.text, ...extra });
+  const fwSeg = (name, legend, options) => '<fieldset class="seg"><legend>' + legend + '</legend>' + options.map(([v, t]) => '<label><input type="radio" name="' + name + '" value="' + v + '"' + (fw[name] === v ? ' checked' : '') + '><span>' + t + '</span></label>').join('') + '</fieldset>';
+  const fwVersions = (g, ga, m, ma) => [g || ga ? 'GSM ' + (g || '?') + (ga && ga !== g ? ' → ' + ga : '') : '', m || ma ? 'MCU ' + (m || '?') + (ma && ma !== m ? ' → ' + ma : '') : ''].filter(Boolean).map(esc).join('<br>') || '—';
+
+  async function renderFirmware() {
+    const box = startBox(); let o;
+    try { o = await api('/api/followup/firmware'); } catch (x) { box.innerHTML = '<p>' + esc(x.message) + '</p>'; return; }
+    fw.runs = o.runs; if (!o.makes.includes(fw.make)) fw.make = ''; fw.check = null; fw.drawn = ''; fw.picked.clear();
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Firmware update</h1><p class="sub">Devices that are online and on an older version. FOTA updates the GSM firmware, MOTA the MCU (GPS) firmware.</p></div><button class="button secondary" type="button" data-fw="past">Past runs &amp; report</button></div>' +
+      '<div class="card"><div class="card-body"><form id="fw-form" class="fw-form">' + fwSeg('type', 'Device type', [['all', 'All types'], ['Quicktel', 'Quicktel'], ['Neoway', 'Neoway']]) + (o.makes.length ? fwSeg('make', 'SIM make (Neoway)', [['', 'All'], ...o.makes.map(m => [esc(m), esc(m)])]) : '') + fwSeg('parts', 'Update', [['FOTA', 'FOTA (GSM)'], ['MOTA', 'MOTA (GPS)'], ['BOTH', 'Both']]) + fwSeg('channel', 'Send by', [['sms', 'SMS · phone'], ['apm', 'APM API']]) +
+      '<div class="fw-actions"><label class="button secondary">Upload IMEI list<input type="file" name="file" accept=".txt,.csv" class="fw-file"></label><button class="button secondary" type="button" data-fw="export">Export IMEI</button><button class="button" type="submit">Check</button></div>' +
+      '<details class="fw-list"' + (fw.text ? ' open' : '') + '><summary>IMEI list (empty: every online device on an older version)</summary><textarea name="text" rows="4" aria-label="IMEI list" placeholder="Paste IMEIs, one per line or separated by commas">' + esc(fw.text) + '</textarea></details></form></div></div>' +
+      '<div id="fw-past"></div><div id="fw-check"></div><div id="fw-run"></div>';
+    const f = $('fw-form');
+    f.addEventListener('change', async e => {
+      if (e.target.name === 'file') {
+        const t = await e.target.files[0]?.text(); e.target.value = ''; if (!t) return;
+        // Our own export has columns: take the first. Any other file is read whole, so a bad entry is still reported.
+        fw.text = /^﻿?imei\s*[,;\t]/i.test(t) ? t.split(/\r?\n/).slice(1).map(l => l.split(/[,;\t]/)[0].trim()).filter(Boolean).join('\n') : t.trim();
+        f.text.value = fw.text; f.querySelector('details').open = true;
+      } else if (e.target.name === 'text') fw.text = e.target.value.trim();
+      else fw[e.target.name] = e.target.value;
+      fw.check = null; $('fw-check').innerHTML = '';
+    });
+    f.addEventListener('submit', async e => { e.preventDefault(); fw.text = f.text.value.trim(); await fwCheck(); });
+    fw.past = false;
+    if (o.active || o.runs.length) await fwLoad(o.active || o.runs[0].id);
+  }
+
+  async function fwCheck() {
+    const out = $('fw-check'); out.innerHTML = '<div class="loading"><span class="spin"></span>Checking…</div>';
+    try { fw.check = await api('/api/followup/firmware/check', fwReq()); fwDrawCheck(); } catch (x) { out.innerHTML = ''; toast(x.message, true); }
+  }
+  const fwGoing = () => fw.check.rows.filter(r => r.result !== 'skip' && (!r.sims.length || fw.slots[r.imei])).length;
+  function fwDrawCheck() {
+    const c = fw.check; fw.slots = {};
+    const pill = r => r.result === 'skip' ? '<span class="hpill idle">Skipped: ' + esc(r.reason) + '</span>' : r.sims.length ? '<label class="fw-sim">Pick the SIM <select data-fw-sim="' + esc(r.imei) + '"><option value="">Skip</option>' + r.sims.map(s => '<option value="' + s.slot + '">SIM ' + s.slot + ' ' + esc(s.operator) + '</option>').join('') + '</select></label>'
+      : r.result === 'ask' ? '<span class="hpill warn">Will ask the device first</span>' : '<span class="hpill ok">Will update</span>';
+    $('fw-check').innerHTML = '<div class="card"><div class="card-head"><h2 id="fw-count"></h2><button class="button secondary" type="button" data-fw="close-check">Close</button></div><div class="card-body">' +
+      (c.problems.length ? '<ul class="fw-problems">' + c.problems.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul>' : '') +
+      (c.bad.length ? '<p class="sub">Not an IMEI, left out: ' + esc(c.bad.join(', ')) + '</p>' : '') +
+      (c.rows.length ? '<div class="table-wrap fw-tall"><table class="compact"><thead><tr><th>IMEI</th><th>Type</th><th>SIM make</th><th>Version now</th><th>File</th><th>Result</th></tr></thead><tbody>' + c.rows.map(r => '<tr><td>' + imeiCell(r.imei) + '</td><td>' + esc(r.type) + '</td><td>' + esc(r.make || '—') + '</td><td>' + fwVersions(r.gsm, null, r.mcu, null) + '</td><td>' + esc(r.files || '—') + '</td><td>' + pill(r) + '</td></tr>').join('') + '</tbody></table></div>'
+        : '<p class="sub">No online device on an older version was found.</p>') +
+      '<form id="fw-go" class="inline-form"><label>Type <b id="fw-word"></b> to start <input name="confirm" autocomplete="off" required></label> <button class="button" type="submit">Start update</button></form></div></div>';
+    fwCount();
+    $('fw-go').addEventListener('submit', async e => {
+      e.preventDefault(); const n = fwGoing(), go = e.target;
+      if (go.confirm.value.trim() !== 'UPDATE ' + n) { toast('Type exactly UPDATE ' + n + '.', true); return; }
+      try {
+        go.querySelector('button').disabled = true;
+        const res = await api('/api/followup/firmware/start', fwReq({ imeis: c.rows.map(r => r.imei), slots: fw.slots, confirmCount: n }));
+        fw.check = null; $('fw-check').innerHTML = ''; fw.picked.clear(); await fwLoad(res.id);
+      } catch (x) { toast(x.message, true); go.querySelector('button').disabled = false; }
+    });
+  }
+  function fwCount() {
+    const n = fwGoing(), c = fw.check;
+    $('fw-count').textContent = 'Check: ' + n + ' of ' + c.rows.length + ' will be updated'; $('fw-word').textContent = 'UPDATE ' + n;
+    $('fw-go').hidden = !n || !!c.problems.length;
+  }
+  async function fwExport() {
+    try {
+      const c = fw.check || await api('/api/followup/firmware/check', fwReq());
+      const cell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+      const csv = 'imei,type,gsm,mcu,result,reason\r\n' + c.rows.map(r => [r.imei, r.type, r.gsm, r.mcu, r.result, r.reason].map((v, i) => i ? cell(v) : v).join(',')).join('\r\n');
+      if (!c.rows.length) { toast('There is nothing to export.'); return; }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'firmware-imeis.csv'; a.click(); URL.revokeObjectURL(a.href);
+    } catch (x) { toast(x.message, true); }
+  }
+
+  async function fwLoad(id) {
+    clearTimeout(fw.timer);
+    try { fw.run = await api('/api/followup/firmware/runs/' + id); } catch (x) { if ($('fw-run')) { toast(x.message, true); fw.timer = setTimeout(() => fwLoad(id), 10000); } return; }
+    if (!$('fw-run')) return; // left the page
+    fwDrawRun();
+    if (fw.run.run.state === 'running' || fw.run.run.running) fw.timer = setTimeout(() => fwLoad(id), 3000);
+  }
+  function fwDrawRun() {
+    const box = $('fw-run'), { run, rows } = fw.run, key = JSON.stringify([fw.run, fw.filter]);
+    if (!box || key === fw.drawn) return; // nothing new: keep focus and scroll where they are
+    fw.drawn = key;
+    const groups = { all: rows, running: rows.filter(r => r.state === 'running' || r.state === 'waiting'), failed: rows.filter(r => r.state === 'failed'), unconfirmed: rows.filter(r => r.state === 'unconfirmed' || r.state === 'review'), skipped: rows.filter(r => r.state === 'skipped') };
+    const notDone = rows.filter(r => FWNOTDONE.includes(r.state)).length;
+    const metric = (k, v) => '<div class="card metric"><div class="card-body"><div class="sub">' + k + '</div><div class="metric-value">' + v + '</div></div></div>';
+    const scroll = box.querySelector('.table-wrap')?.scrollTop || 0;
+    box.innerHTML = '<div class="metrics fw-metrics">' + metric('In this run', run.total) + metric('Updated', run.updated) + metric('Running', run.running) + metric('Failed', run.failed) + metric('Not confirmed', run.unconfirmed) + '</div>' +
+      '<div class="card"><div class="card-head"><h2>Run ' + run.id + ' · ' + esc(run.state) + ' · ' + (run.total - run.running) + ' of ' + run.total + ' finished</h2><div class="fw-buttons">' +
+      '<button class="button secondary" type="button" data-fw="retry-picked">Retry selected</button><button class="button secondary" type="button" data-fw="retry-all"' + (notDone ? '' : ' disabled') + '>Retry all failed (' + notDone + ')</button>' +
+      '<a class="button secondary" href="/api/followup/firmware/runs/' + run.id + '/report.xlsx" download>Download report</a>' + (run.running ? '<button class="button danger" type="button" data-fw="stop">Stop</button>' : '') + '</div></div><div class="card-body">' +
+      '<div class="fw-chips">' + Object.entries({ all: 'All', running: 'Running', failed: 'Failed', unconfirmed: 'Not confirmed', skipped: 'Skipped' }).map(([k, t]) => '<button type="button" class="fw-chip" aria-pressed="' + (fw.filter === k) + '" data-fw="filter" data-key="' + k + '">' + t + ' ' + groups[k].length + '</button>').join('') + '</div>' +
+      '<div class="table-wrap fw-tall"><table class="compact"><thead><tr><th><span class="fw-hidden">Select</span></th><th>IMEI</th><th>Version</th><th>Progress</th><th>Status</th><th></th></tr></thead><tbody>' +
+      groups[fw.filter].map(r => {
+        const [label, cls] = FWSTATE[r.state] || [r.state, 'idle'], can = FWRETRY.includes(r.state), bad = r.state === 'failed' || r.state === 'review';
+        return '<tr><td>' + (can ? '<input type="checkbox" data-fw-pick="' + esc(r.imei) + '" aria-label="Select ' + esc(r.imei) + '"' + (fw.picked.has(r.imei) ? ' checked' : '') + '>' : '') + '</td>' +
+          '<td><button type="button" class="fw-link" data-fw="history" data-imei="' + esc(r.imei) + '" title="Show everything that happened">' + esc(r.imei) + '</button><div class="sub">' + esc(r.type) + (r.make ? ' · ' + esc(r.make) : '') + (r.attempts > 1 ? ' · attempt ' + r.attempts : '') + '</div></td>' +
+          '<td>' + fwVersions(r.gsmBefore, r.gsmAfter, r.mcuBefore, r.mcuAfter) + '</td>' +
+          '<td><progress class="fw-p ' + cls + '" max="100" value="' + r.progress + '" aria-label="Progress of ' + esc(r.imei) + '">' + r.progress + '%</progress><div class="sub">' + esc(r.stage) + '</div>' + (r.reply && (bad || r.state === 'running') ? '<pre class="fw-reply' + (bad ? ' bad' : '') + '">' + esc(r.reply) + '</pre>' : '') + '</td>' +
+          '<td><span class="hpill ' + cls + '">' + esc(r.state === 'running' ? (r.progress <= 20 ? 'Reading version' : (r.part === 'MOTA' ? 'MOTA' : 'FOTA') + ' running') : label) + '</span></td>' +
+          '<td>' + (can ? '<button type="button" class="button secondary" data-fw="retry" data-imei="' + esc(r.imei) + '">Retry</button>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div></div></div>';
+    const wrap = box.querySelector('.table-wrap'); if (wrap) wrap.scrollTop = scroll;
+  }
+  function fwDrawPast() {
+    $('fw-past').innerHTML = !fw.past ? '' : '<div class="card"><div class="card-head"><h2>Past runs</h2></div><div class="card-body">' + (fw.runs.length ? '<div class="table-wrap"><table class="compact"><thead><tr><th>Run</th><th>Started</th><th>By</th><th>Update</th><th>Devices</th><th>Updated</th><th>Failed</th><th></th></tr></thead><tbody>' +
+      fw.runs.map(r => '<tr><td>' + r.id + '</td><td>' + esc(when(r.at)) + '</td><td>' + esc(r.by) + '</td><td>' + esc(r.parts) + ' · ' + (r.channel === 'sms' ? 'SMS' : 'APM') + '</td><td>' + r.total + '</td><td>' + r.updated + '</td><td>' + (r.failed + r.unconfirmed) + '</td><td><button type="button" class="button secondary" data-fw="open" data-id="' + r.id + '">Open</button> <a class="button secondary" href="/api/followup/firmware/runs/' + r.id + '/report.xlsx" download>Report</a></td></tr>').join('') + '</tbody></table></div>' : '<p class="sub">No runs yet.</p>') + '</div></div>';
+  }
+  async function fwHistory(imei) {
+    const list = await api('/api/followup/firmware/runs/' + fw.run.run.id + '/events/' + imei);
+    const who = { app: '', sms: 'Device, by SMS', apm: 'APM' };
+    $('detail-content').innerHTML = '<div class="card"><div class="card-head"><h2>' + esc(imei) + ' · run ' + fw.run.run.id + '</h2></div><div class="card-body"><ul class="timeline">' + list.map(e =>
+      '<li' + (/reply|notsent/.test(e.kind) ? ' class="warn"' : '') + '><small>' + esc(when(e.at)) + (who[e.source] ? ' · ' + who[e.source] : '') + '</small>' + (e.kind === 'reply' || e.kind === 'notsent' ? '<pre class="fw-reply">' + esc(e.text) + '</pre>' : esc(e.text)) + '</li>').join('') + '</ul></div></div>';
+    $('detail').showModal();
+  }
+  document.addEventListener('change', e => {
+    const sim = e.target.closest('[data-fw-sim]');
+    if (sim && fw.check) { if (sim.value) fw.slots[sim.dataset.fwSim] = +sim.value; else delete fw.slots[sim.dataset.fwSim]; fwCount(); return; }
+    const pick = e.target.closest('[data-fw-pick]');
+    if (pick) { if (pick.checked) fw.picked.add(pick.dataset.fwPick); else fw.picked.delete(pick.dataset.fwPick); }
+  });
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-fw]'); if (!b) return;
+    const a = b.dataset.fw, id = fw.run?.run.id;
+    try {
+      if (a === 'export') await fwExport();
+      else if (a === 'close-check') { fw.check = null; $('fw-check').innerHTML = ''; }
+      else if (a === 'past') { fw.past = !fw.past; fwDrawPast(); }
+      else if (a === 'open') await fwLoad(+b.dataset.id);
+      else if (a === 'filter') { fw.filter = b.dataset.key; fwDrawRun(); $('fw-run').querySelector('[data-key="' + fw.filter + '"]')?.focus(); }
+      else if (a === 'history') await fwHistory(b.dataset.imei);
+      else if (a === 'stop') { if (confirm('Stop this run? No new commands are sent. Devices already sent are still watched.')) { await api('/api/followup/firmware/runs/' + id + '/stop', {}); await fwLoad(id); } }
+      else if (a === 'retry' || a === 'retry-all' || a === 'retry-picked') {
+        const imeis = a === 'retry' ? [b.dataset.imei] : a === 'retry-picked' ? [...fw.picked] : fw.run.rows.filter(r => FWNOTDONE.includes(r.state)).map(r => r.imei);
+        if (!imeis.length) { toast('Tick some devices first.', true); return; }
+        b.disabled = true;
+        const res = await api('/api/followup/firmware/runs/' + id + '/retry', { imeis });
+        fw.picked.clear(); toast('Trying ' + res.retried + ' again.'); await fwLoad(id);
+      }
+    } catch (x) { toast(x.message, true); b.disabled = false; }
+  });
+  window.renderFirmware = renderFirmware;
   window.renderSendCommand = renderSendCommand;
   window.renderTeam = renderTeam;
   window.renderMyWork = renderMyWork;

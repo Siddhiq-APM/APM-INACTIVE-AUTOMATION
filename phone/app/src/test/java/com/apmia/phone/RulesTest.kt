@@ -47,4 +47,13 @@ class RulesTest {
         assertEquals("G.bin", Rules.firmwareFile("set mota 10.1.1.1,21,u,****,G.bin"))
         assertEquals("", Rules.firmwareFile("GETVSTATUS"))
     }
+    @Test fun everyReplyIsKeptInOrder() {
+        Replies.put("+919000000001", "FOTA START", 1000)
+        Replies.put("+919000000001", "DOWNLOADING", 1000) // same millisecond
+        val two = Replies.since("9000000001", 500)
+        assertEquals(listOf("FOTA START", "DOWNLOADING"), two.map { it.text })
+        Replies.put("+919000000001", "UPDATE OK", 2000)
+        assertEquals(listOf("UPDATE OK"), Replies.since("9000000001", 500, two.last().seq).map { it.text })
+        assertTrue(Replies.since("9000000001", 3000).isEmpty())
+    }
 }

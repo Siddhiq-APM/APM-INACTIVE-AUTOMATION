@@ -52,6 +52,9 @@ static class PermissionTests
                      ("POST", "/api/monitor/stop"), ("POST", "/api/data/clear"), ("GET", "/api/diagnostics.zip"), ("POST", "/api/devices/import"), ("DELETE", "/api/devices/861329084271502"),
                      ("GET", "/api/devices/861329084271502/apm"), ("POST", "/api/relay"), ("GET", "/api/storage"), ("POST", "/api/tn-list/read"), ("POST", "/api/app/exit") })
             Is(Access.Admin, m, p);
+        foreach (var (m, p) in new[] { ("GET", "/api/users"), ("POST", "/api/users"), ("POST", "/api/users/5/reset"), ("POST", "/api/users/5/approve"), ("POST", "/api/users/5/reject") })
+            Is(Access.Lead, m, p); // leads add and help Support people (AuthFlow limits them to Support)
+        foreach (var p in new[] { "/api/users/5/deactivate", "/api/users/5/access" }) Is(Access.Admin, "POST", p);
         Is(Access.Support, "HEAD", "/api/status");                       // HEAD follows GET
         Is(Access.Support, "GET", "/API/Status/");                       // case and a trailing slash do not slip past
         Is(Access.Denied, "GET", "/api/zzz");                            // unlisted_route_is_denied (to everyone)

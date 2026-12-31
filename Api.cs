@@ -35,7 +35,7 @@ public static class DataReset
         var details = Path.Combine(dataDir, ApmDetails.Folder);
         try { if (Directory.Exists(details)) Directory.Move(details, Path.Combine(backup, ApmDetails.Folder)); }
         catch (IOException) { } // as above
-        s.Devices.Clear(); s.Status.Clear(); s.Info.Clear(); s.Live.Clear(); s.NotOnTn.Clear(); s.Categories.Clear();
+        s.Devices.Clear(); s.Status.Clear(); s.Info.Clear(); s.Live.Clear(); s.NotOnTn.Clear(); s.Categories.Clear(); s.LastChecks.Clear();
         s.Running = false; s.RunningSince = null;
         return backup;
     }
@@ -65,7 +65,7 @@ public static partial class Api
     /// <summary>Error message for invalid settings, else null. Timing minimums drop to 1 s in the Testing environment.</summary>
     /// <summary>The one answer to "is this device in this category" for the filter and the counts. A1 and A3 come from the statuses as they are now, so they equal the
     /// live monitor's boxes; the others are the confirmed categories, the same ones the reports and follow-up pages count.</summary>
-    static bool HasCat(AppState s, DeviceState st, string code) =>
+    internal static bool HasCat(AppState s, DeviceState st, string code) =>
         code == Categories.Untagged ? st.Untagged : !st.Untagged && (Categories.StatusBased.Contains(code) ? CrossCounts.Box(st) == (code == "A1" ? "apm-only" : "tn-only") : s.Categories.GetValueOrDefault(st.Imei)?.ContainsKey(code) == true);
     // Confirmed categories, plus pending ones (seen on the last pass, confirmed on the next, within 60 s); pending ones are not counted yet.
     static IEnumerable<object> Cats(AppState s, string imei)
@@ -211,6 +211,7 @@ public static partial class Api
                 tnReport = tnReport.View(s, now),
                 tnRotationMinutes = ages.Count == 0 ? 0 : (int)Math.Round(ages.Average() * 2),
                 tnPass = s.Running ? PassInfo(monitor.Passes, s, onTn, now) : null,
+                apmApi = s.Running ? ApmHealth.Of(ReadingStats.Shared, s.Devices.Count(d => !d.Untagged), now) : null,
                 categoryCheck = new { lastPassAt = CategoryService.Health.LastPassAt, error = CategoryService.Health.Error, devices = CategoryService.Health.Devices },
                 alerts = watchdog.Current, settings = s.Settings, autoStart = AutoStart.IsSet(startupFolder)
             };
@@ -279,7 +280,7 @@ public static partial class Api
         app.MapDelete("/api/devices/{imei}", async (string imei, AssignmentService assignments, CancellationToken ct) =>
         {
             if (!Imports.IsImei(imei)) return Bad("Invalid IMEI.");
-            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.Live.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
+            var removed = await store.UpdateAsync(s => { s.Status.Remove(imei); s.Info.Remove(imei); s.Live.Remove(imei); s.NotOnTn.Remove(imei); s.Categories.Remove(imei); s.LastChecks.Remove(imei); return s.Devices.RemoveAll(d => d.Imei == imei) > 0; }, true, ct);
             if (removed) { details.Delete(imei); try { app.Services.GetRequiredService<ContactStore>().Delete(imei); } catch (Microsoft.Data.Sqlite.SqliteException) { } try { assignments.ReleaseMissing(DateTimeOffset.UtcNow); } catch (Microsoft.Data.Sqlite.SqliteException) { } } // a removed device cannot stay assigned
             return removed ? Results.Ok(new { removed = true }) : Results.NotFound(new { error = "Device not found." });
         });
@@ -580,6 +581,8 @@ public static partial class Api
                     .AppendLine($"  latest readings: active {tn.Count(t => t!.LastReading == Status.Active)}, inactive {tn.Count(t => t!.LastReading == Status.Inactive)}, unknown {tn.Count(t => t!.LastReading == Status.Unknown)}")
                     .AppendLine($"  newest last-seen among inactive: {(seen.Count == 0 ? "none" : seen.Max().ToOffset(TimeSpan.FromMinutes(330)).ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture))}");
             }
+            var apm = ApmHealth.Of(ReadingStats.Shared, s.Devices.Count(d => !d.Untagged), now);
+            summary.AppendLine().AppendLine($"APM API (last 5 minutes): {apm.State}, {apm.Total} checks, {apm.Errors} failed, {apm.PerMinute} a minute, full round about {apm.RoundMinutes} min");
             foreach (var (name, server) in new[] { ("TN", Server.Tn), ("APM", Server.Apm) })
             {
                 var top = ReadingStats.Shared.TopErrors(server, DateTimeOffset.UtcNow.AddMinutes(-30));

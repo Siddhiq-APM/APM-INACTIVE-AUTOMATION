@@ -27,6 +27,7 @@ static class FollowupDeviceTests
             foreach (var (imei, fw) in new[] { (Neo, "1.6.2"), (Quick, "1.6.1"), (Free, "1.6.3") })
             {
                 s.Devices.Add(new Device(imei, "V", T0)); s.Categories[imei] = new() { ["B4"] = new("B4", T0, "") };
+                s.Settings = s.Settings with { FotaFilesBySimMake = "", FotaFileNeoway = "NEO_1.6.3.bin", FotaFileQuicktel = "QT_1.6.2.bin" };
                 s.SetLive(imei, new DeviceInfo(T0.AddMinutes(-3), 21, 12.8, 4.1, "Airtel", fw, true, 9, null, null, true, 0));
                 s.Status[imei] = DeviceState.New(imei) with { Apm = ServerState.New() with { LastDataAt = T0.AddMinutes(-2) }, Tn = ServerState.New() with { LastDataAt = T0.AddMinutes(-30) } };
             }
