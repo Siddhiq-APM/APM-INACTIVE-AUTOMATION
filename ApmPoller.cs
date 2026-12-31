@@ -41,18 +41,48 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> widen = new();
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateOnly> summarised = new();
 
-    protected override async Task ExecuteAsync(CancellationToken ct)
+    // Packet logs are read by their own workers: a status check must never wait for a download (31 Dec: 13,041
+    // devices, APM checks hours behind). One entry per device, so the queue cannot outgrow the fleet.
+    const int LogWorkers = 2;
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> wanted = new();
+    readonly System.Threading.Channels.Channel<string> logQueue = System.Threading.Channels.Channel.CreateUnbounded<string>();
+
+    void QueueInfo(string imei, DateTimeOffset latest)
+    {
+        if (wanted.TryAdd(imei, latest)) logQueue.Writer.TryWrite(imei);
+        else wanted[imei] = latest;
+    }
+
+    async Task LogWorker(CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var imei in logQueue.Reader.ReadAllAsync(ct))
+            {
+                while (DateTimeOffset.UtcNow.UtcTicks < Interlocked.Read(ref pausedUntilTicks)) await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                if (!wanted.TryRemove(imei, out var latest) || !sink.Running) continue;
+                try { await RefreshInfo(imei, latest, ct); }
+                catch (Exception e) when (!ct.IsCancellationRequested) { log.LogWarning("APM log read failed for a device: {Type}", e.GetType().Name); }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    protected override Task ExecuteAsync(CancellationToken ct) =>
+        Task.WhenAll(Enumerable.Range(0, LogWorkers).Select(_ => LogWorker(ct)).Append(CheckLoop(ct)));
+
+    async Task CheckLoop(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), ct);
-                if (!sink.Running) { startedAt = null; logsReadFor.Clear(); askAlone.Clear(); widen.Clear(); summarised.Clear(); continue; }
+                if (!sink.Running) { startedAt = null; logsReadFor.Clear(); askAlone.Clear(); widen.Clear(); summarised.Clear(); wanted.Clear(); continue; }
                 startedAt ??= DateTimeOffset.UtcNow;
                 var state = store.Read();
                 var now = DateTimeOffset.UtcNow;
-                var imeis = state.Devices.Select(d => d.Imei).ToList();
+                var imeis = state.Devices.Where(d => !d.Untagged).Select(d => d.Imei).ToList();
                 foreach (var gone in logsReadFor.Keys.Except(imeis)) logsReadFor.TryRemove(gone, out _); // removed devices start afresh if added again
                 var last = imeis.ToDictionary(i => i, i => state.Status.TryGetValue(i, out var s) ? s.Apm.LastCheckedAt : null);
                 var due = ApmSchedule.Due(imeis, last, now, startedAt.Value, TimeSpan.FromSeconds(state.Settings.ApmIntervalSeconds),
@@ -108,7 +138,7 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
         await sink.OnReadingAsync(r.Ok
             ? new Reading(imei, Server.Apm, StatusRules.ClassifyApm(r.LatestDataAt, settings, checkedAt), r.LatestDataAt, checkedAt, null, false, null, null)
             : new Reading(imei, Server.Apm, Status.Unknown, null, checkedAt, null, false, r.Error, null), ct);
-        if (r.Ok && r.LatestDataAt is { } latest) await RefreshInfo(imei, latest, ct);
+        if (r.Ok && r.LatestDataAt is { } latest) QueueInfo(imei, latest);
     }
 
     // Power, battery, signal and GPS come with every poll (AppState.Live). Packets add satellites, how long the
@@ -125,6 +155,7 @@ public sealed class ApmPoller(IReadingSink sink, StateStore store, ApmClient cli
         var look = ApmLogWindow.For(widen.GetValueOrDefault(imei));
         var from = have is not null && have.At > latest - look ? have.At : latest - look;
         var r = await client.GetAsync(imei, from, latest.AddMinutes(1), true, ct);
+        if (r.HttpStatus is 429 or >= 500) Interlocked.Exchange(ref pausedUntilTicks, DateTimeOffset.UtcNow.AddSeconds(30).UtcTicks);
         if (!r.Ok) return;
         logsReadFor[imei] = (latest, DateTimeOffset.UtcNow);
         // Walk every new packet oldest first: B2 needs how long the battery stayed low, B5 whether an OTA alert came.

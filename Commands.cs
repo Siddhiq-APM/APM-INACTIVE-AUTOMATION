@@ -47,31 +47,40 @@ public sealed class CommandStore(FollowupDb db, Audit audit)
 
     public AllowedCommand? Get(int id)
     {
+        if (id < 0) return typed.GetValueOrDefault(id);
         using var c = db.Open(); using var q = c.CreateCommand();
         q.CommandText = "SELECT id, label, text, who, takes_file, active FROM allowed_commands WHERE id = $i"; q.Parameters.AddWithValue("$i", id);
         using var r = q.ExecuteReader(); return r.Read() ? Row(r) : null;
     }
 
     /// <summary>Anyone may type a command. Each distinct text is kept as its own command (labelled with the text, so the log says what went out);
-    /// sending it then goes through the same checks, device rules, log and batch as any other. Firmware stays with the admin.</summary>
+    /// sending it then goes through the same checks, device rules, log and batch as any other. A typed firmware command carries the FTP login,
+    /// so it is kept in memory only (negative id) and never written to the database.</summary>
     public const string CustomLabel = "Custom";
+    // ponytail: typed firmware is lost on restart and never pruned; a queued SMS for it is then refused and typed again.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<int, AllowedCommand> typed = new();
     public AllowedCommand SaveCustom(Session s, string? text)
     {
         text = (text ?? "").Trim();
         if (CommandText.Check(text) is { } err) throw new ClaimRefused(err);
         var squeezed = text.Replace(" ", "");
         var firmware = squeezed.Contains("FOTA", StringComparison.OrdinalIgnoreCase) || squeezed.Contains("MOTA", StringComparison.OrdinalIgnoreCase);
-        if (firmware && s.Role != Role.Admin) throw new ForbiddenException("Firmware commands cannot be typed here. Use the firmware command from the list.");
-        // A firmware command carries the FTP login: only the admin may send it again (who = 2) and the label, which is logged, never shows its text.
+        // A firmware command carries the FTP login: the label, which is logged, never shows its text.
         // A long label is longer than "Custom: " plus any short text, so typing one command's label can never land on another command.
         var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..12];
         var label = firmware ? CustomLabel + " firmware: " + hash : CustomLabel + ": " + (text.Length <= 50 ? text : text[..38] + "… " + hash);
-        var who = firmware ? 2 : 0;
+        if (firmware)
+        {
+            if (typed.Values.FirstOrDefault(c => c.Text == text) is { } same) return same;
+            var made = new AllowedCommand(-System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, int.MaxValue), label, text, 0, false, true);
+            typed[made.Id] = made;
+            return made;
+        }
         using var c = db.Open(); using var q = c.CreateCommand();
         q.CommandText = "INSERT INTO allowed_commands(label, text, who, takes_file, active) VALUES($l, $t, $w, 0, 1) ON CONFLICT(label) DO UPDATE SET active = 1 WHERE text = $t RETURNING id"; // never rewrites a command someone may have queued
-        q.Parameters.AddWithValue("$l", label); q.Parameters.AddWithValue("$t", text); q.Parameters.AddWithValue("$w", who);
+        q.Parameters.AddWithValue("$l", label); q.Parameters.AddWithValue("$t", text); q.Parameters.AddWithValue("$w", 0);
         var id = q.ExecuteScalar() is long n ? (int)n : throw new ClaimRefused("Another command already has that name. Change the text slightly.");
-        return new(id, label, text, who, false, true);
+        return new(id, label, text, 0, false, true);
     }
 
     static void RequireManager(Session s) { if (s.Role is not (Role.Lead or Role.Admin)) throw new ForbiddenException("Only a team lead or admin can manage commands."); }

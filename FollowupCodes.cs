@@ -31,6 +31,6 @@ public static class FollowupCodes
     public static readonly string[] FinalStatus =
     [
         "Need to Call", "Follow-up in Progress", "Field Visit Required", "Escalated – Technical", "Vehicle Under Service", "Vehicle in Trip",
-        "Device Not Connected in Vehicle", "Unable to Contact", SolvedLive, SolvedLiveTn, "Vehicle Sold", "Customer Not Supporting", "Dealer Device Testing - Live", "Return to office for service",
+        "Device Not Connected in Vehicle", "Unable to Contact", SolvedLive, SolvedLiveTn, "Vehicle Sold", "Customer Not Supporting", "Dealer Device Testing - Live", "Return to office for service", "Device Untagged",
     ];
 }

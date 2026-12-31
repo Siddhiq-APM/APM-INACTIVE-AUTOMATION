@@ -62,5 +62,14 @@ static class MyReportTests
         T.False(string.Join("|", notes.SelectMany(x => x)).Contains(Imei(3)), "nothing of Sue's in Sam's workbook");
         var denied = false; try { rep.Workbook(a, day, day, b.UserId); } catch (ForbiddenException) { denied = true; }
         T.True(denied, "support cannot download another person's workbook");
+
+        // a sign-out from an earlier session, then signed in again and still working: what the app wrote by itself does not count
+        foreach (var (action, minute) in new[] { ("logout", 5), ("login", 20), ("followup.entry", 40), ("sms.result", 300), ("command.auto", 310) })
+            audit.Write(b.UserId, action, null, null, T0.AddMinutes(minute));
+        wb = rep.Workbook(lead, day, day, b.UserId).Bytes;
+        var sue = Sh(3)[1];
+        T.Equal(T0.ToOffset(ist).ToString("HH:mm"), sue[2], "first activity, before the earlier sign-out");
+        T.Equal(T0.AddMinutes(40).ToOffset(ist).ToString("HH:mm"), sue[3], "last thing the person did");
+        T.True(sue[4].StartsWith("last activity") && sue[5] == "0:40", "not signed out: " + sue[4] + " " + sue[5]);
     }
 }

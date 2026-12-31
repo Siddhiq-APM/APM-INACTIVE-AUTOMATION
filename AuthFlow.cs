@@ -17,7 +17,9 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
     static Outcome Bad(string message, int status = 400) => new(status, new { error = message });
     const string PolicyText = "Use at least 6 characters, and not the user name.";
 
-    public Outcome State(bool remote = false) => new(200, new { setupNeeded = !users.AnyAdmin(), canRegister = !remote });
+    static readonly string? Version = typeof(AuthFlow).Assembly.GetName().Version?.ToString(3);
+
+    public Outcome State(bool remote = false) => new(200, new { setupNeeded = !users.AnyAdmin(), canRegister = !remote, version = Version });
 
     /// <summary>Asked for on the monitoring PC only; the account does nothing until an admin approves it.</summary>
     public Outcome Register(string username, string displayName, string password, bool remote, DateTimeOffset now)
@@ -31,19 +33,24 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
         return new(200, new { waiting = true });
     }
 
-    public Outcome Approve(Session admin, long id, string roleText)
+    // The guard lets leads in; what a lead may touch is decided here, so a lead can never make or take over a lead or admin.
+    static bool Beyond(Session by, Role role) => by.Role != Role.Admin && role != Role.Support;
+    static Outcome SupportOnly() => Bad("Team leads manage Support accounts only. Ask an admin.", 403);
+
+    public Outcome Approve(Session by, long id, string roleText)
     {
         var role = Enum.GetNames<Role>().FirstOrDefault(n => n.Equals(roleText, StringComparison.OrdinalIgnoreCase));
         if (role is null) return Bad("Role must be Support, Lead or Admin.");
+        if (Beyond(by, Enum.Parse<Role>(role))) return SupportOnly();
         if (!users.Approve(id, Enum.Parse<Role>(role))) return Bad("That account is not waiting for approval.", 404);
-        audit.Write(admin.UserId, "user.approve", null, $"user {id} {role}");
+        audit.Write(by.UserId, "user.approve", null, $"user {id} {role}");
         return new(200, new { id, role });
     }
 
-    public Outcome Reject(Session admin, long id)
+    public Outcome Reject(Session by, long id)
     {
         if (!users.Reject(id)) return Bad("That account is not waiting for approval.", 404);
-        audit.Write(admin.UserId, "user.reject", null, $"user {id}");
+        audit.Write(by.UserId, "user.reject", null, $"user {id}");
         return new(200, new { id });
     }
 
@@ -87,7 +94,7 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
         sessions.End(token);
     }
 
-    public Outcome Me(Session s) => new(200, new { username = s.Username, role = s.Role.ToString(), displayName = s.DisplayName, mustChange = s.MustChange, grants = s.Grants.Split(',', StringSplitOptions.RemoveEmptyEntries), version = typeof(AuthFlow).Assembly.GetName().Version?.ToString(3) });
+    public Outcome Me(Session s) => new(200, new { username = s.Username, role = s.Role.ToString(), displayName = s.DisplayName, mustChange = s.MustChange, grants = s.Grants.Split(',', StringSplitOptions.RemoveEmptyEntries), version = Version });
 
     public Outcome ChangePassword(Session s, string current, string next, DateTimeOffset now)
     {
@@ -99,17 +106,19 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
 
     public Outcome List() => new(200, users.List().Select(u => new { id = u.Id, username = u.Username, displayName = u.DisplayName, role = u.Role.ToString(), active = u.Active, mustChange = u.MustChange, pending = u.Pending, grants = u.Grants.Split(',', StringSplitOptions.RemoveEmptyEntries) }).ToList());
 
-    static string OneTime() => RandomNumberGenerator.GetString(Alphabet, 16);
+    // Short enough to read out: it must be changed at first sign-in, and five wrong tries lock the name.
+    static string OneTime() => RandomNumberGenerator.GetString(Alphabet, 8);
 
-    public Outcome CreateUser(Session admin, string username, string displayName, string roleText)
+    public Outcome CreateUser(Session by, string username, string displayName, string roleText)
     {
         var role = Enum.GetNames<Role>().FirstOrDefault(n => n.Equals(roleText, StringComparison.OrdinalIgnoreCase));
         if (role is null) return Bad("Role must be Support, Lead or Admin.");
+        if (Beyond(by, Enum.Parse<Role>(role))) return SupportOnly();
         var once = OneTime();
         try
         {
             var u = users.Create(username, displayName, Enum.Parse<Role>(role), once);
-            audit.Write(admin.UserId, "user.created_by", null, $"user {u.Id}");
+            audit.Write(by.UserId, "user.created_by", null, $"user {u.Id}");
             return new(200, new { id = u.Id, username = u.Username, oneTimePassword = once });
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return Bad(e.Message); }
@@ -127,12 +136,13 @@ public sealed class AuthFlow(UserService users, SessionService sessions, Audit a
         return new(200, new { id, grants = keep });
     }
 
-    public Outcome ResetUser(Session admin, long id)
+    public Outcome ResetUser(Session by, long id)
     {
+        if (users.Get(id) is not { } target) return Bad("No such user.", 404);
+        if (Beyond(by, target.Role)) return SupportOnly();
         var once = OneTime();
-        try { users.ResetPassword(id, once); }
-        catch (KeyNotFoundException) { return Bad("No such user.", 404); }
-        audit.Write(admin.UserId, "user.reset_by", null, $"user {id}");
+        users.ResetPassword(id, once);
+        audit.Write(by.UserId, "user.reset_by", null, $"user {id}");
         return new(200, new { id, oneTimePassword = once });
     }
 

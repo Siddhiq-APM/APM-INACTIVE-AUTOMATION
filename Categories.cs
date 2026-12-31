@@ -23,10 +23,12 @@ public static class Categories
     [
         ("A1", "APM live, TN not live"), ("A2", "Intermittent flapping"), ("A3", "Live on TN, APM not live"), ("B1", "Main power disconnected"),
         ("B2", "Internal battery not charging"), ("B3", "Weak signal / low GPS"), ("B4", "No data / logs on APM"),
-        ("B5", "Sudden unexplained stoppage"), ("B6", "Long-term offline"),
+        ("B5", "Sudden unexplained stoppage"), ("B6", "Long-term offline"), (Untagged, "Untagged (removed from SurakshaMitra)"),
     ];
+    /// <summary>TN shows the device untagged: it carries this category alone and nothing checks it.</summary>
+    public const string Untagged = "C1";
     /// <summary>The one category a device is followed up under, by the handover order.</summary>
-    static readonly string[] MainOrder = ["A1", "A2", "A3", "B4", "B1", "B2", "B3", "B6", "B5"];
+    static readonly string[] MainOrder = [Untagged, "A1", "A2", "A3", "B4", "B1", "B2", "B3", "B6", "B5"];
     public static string? MainCategory(IEnumerable<string> codes) { var set = codes.ToHashSet(); return MainOrder.FirstOrDefault(set.Contains); }
 
     public static string Title(string code) => All.FirstOrDefault(c => c.Code == code).Title ?? code;
@@ -48,6 +50,7 @@ public static class Categories
         "B4" => "APM checked but has no packets or logs",
         "B5" => "both servers stopped, last packet showed normal power and signal, no OTA command in the 24 h before it",
         "B6" => $"no data on either server for more than {s.CatOfflineDays} days",
+        Untagged => "TN's list shows the device untagged (removed from SurakshaMitra)",
         _ => code,
     };
 
@@ -56,6 +59,7 @@ public static class Categories
         MonitorSettings s, DateTimeOffset now, bool hasPackets = true)
     {
         var c = new Dictionary<string, string>();
+        if (st.Untagged) { c[Untagged] = "TN's list shows it untagged: removed from SurakshaMitra, not checked"; return c; }
         notOnTn |= st.TnGone;
         var box = CrossCounts.Box(notOnTn ? st with { TnGone = true } : st);
         bool tnLive = !notOnTn && st.Tn.Confirmed == Status.Active, apmLive = st.Apm.Confirmed == Status.Active;
@@ -114,14 +118,14 @@ public static class Categories
         var next = new Dictionary<string, CategoryPeriod>(open);
         var changes = new List<CategoryChange>();
         foreach (var (code, evidence) in now)
-            if (!next.ContainsKey(code) && (StatusBased.Contains(code) || previous?.ContainsKey(code) == true))
+            if (!next.ContainsKey(code) && (code == Untagged || StatusBased.Contains(code) || previous?.ContainsKey(code) == true))
             {
                 next[code] = new(code, at, evidence);
                 changes.Add(new(imei, code, "Started", at, at, evidence));
             }
         foreach (var p in open.Values)
             if (now.TryGetValue(p.Code, out var newer)) { if (newer != p.Evidence) next[p.Code] = p with { Evidence = newer }; } // still met: show today's evidence, not the first
-            else if (StatusBased.Contains(p.Code) || ReadingBased.Contains(p.Code) || previous?.ContainsKey(p.Code) != true) // a recovered reading clears at once; the others need two clean passes
+            else if (now.ContainsKey(Untagged) || p.Code == Untagged || StatusBased.Contains(p.Code) || ReadingBased.Contains(p.Code) || previous?.ContainsKey(p.Code) != true) // a recovered reading clears at once; the others need two clean passes
             {
                 next.Remove(p.Code);
                 changes.Add(new(imei, p.Code, "Cleared", at, p.Since, clearEvidence(p.Code)));
@@ -225,9 +229,14 @@ public sealed class CategoryService(IReadingSink monitor, StateStore store, Jour
         if (followups is not null)
             try { followups.NoteFirstSeen(s.Categories.Where(k => k.Value.Count > 0).Select(k => (k.Key, k.Value.Values.Min(p => p.Since)))); }
             catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException) { log.LogWarning("First-seen dates skipped: {Type}", e.GetType().Name); }
+        // Removed from SurakshaMitra: its follow-up closes and it leaves whoever holds it. Done once, when C1 starts.
+        if (followups is not null)
+            foreach (var ch in changes.Where(x => x.Change == "Started" && x.Code == Categories.Untagged))
+                try { followups.CloseUntagged(ch.Imei, now); }
+                catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or ClaimRefused or InvalidOperationException) { log.LogWarning("Untagged close skipped: {Type}", e.GetType().Name); }
         // A recovered device that gets any category while watched is a relapse.
         if (watches is not null)
-            foreach (var ch in changes.Where(x => x.Change == "Started"))
+            foreach (var ch in changes.Where(x => x.Change == "Started" && x.Code != Categories.Untagged))
                 try { watches.OnCategory(ch.Imei, ch.Code, now); }
                 catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or ClaimRefused or InvalidOperationException) { log.LogWarning("Watch check skipped: {Type}", e.GetType().Name); }
         // An open follow-up whose main category just changed keeps its ticks, gets the new steps and tells its owner.

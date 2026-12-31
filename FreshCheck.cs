@@ -82,13 +82,14 @@ public sealed class FreshCheckService(IApmEvidenceSource apm, IReadingSink sink,
         st = st with { Tn = st.Tn with { Confirmed = tnNow, LastDataAt = tnNow == Status.Active ? st.Tn.LastDataAt : null }, Apm = st.Apm with { Confirmed = apmNow, LastDataAt = a.LatestDataAt ?? st.Apm.LastDataAt } };
         var today = JournalStore.IstDay(begun);
         var offline = (await journal.ReadEventsAsync(today.AddDays(-2), today, ct)).Count(e => e.Imei == imei && e.Direction == Status.Inactive && e.ConfirmedAt > begun.AddHours(-48));
-        var now = Categories.Evaluate(st, s.Latest(imei), s.NotOnTn.ContainsKey(imei) || s.Devices.Any(d => d.Imei == imei && d.OffTn), offline, s.Settings, begun, s.Info.ContainsKey(imei));
+        var now = Categories.Evaluate(st with { Untagged = s.Devices.Any(d => d.Imei == imei && d.Untagged) }, s.Latest(imei), s.NotOnTn.ContainsKey(imei) || s.Devices.Any(d => d.Imei == imei && d.OffTn), offline, s.Settings, begun, s.Info.ContainsKey(imei));
         var nowCodes = now.Keys.ToList();
         string? mainBefore = Categories.MainCategory(before), mainNow = Categories.MainCategory(nowCodes);
         var r = new FreshCheckResult(DateTimeOffset.UtcNow, tnNow, apmNow, before, nowCodes, mainBefore, mainNow, mainBefore != mainNow, tnState,
             begun, (int)(apmDone - begun).TotalSeconds, queuedFor ?? (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, (int)(DateTimeOffset.UtcNow - apmDone).TotalSeconds, a.Ok ? SnapshotService.Take(a.Logs, true) : null,
             s.Status.GetValueOrDefault(imei)?.Tn.LastDataAt, st.Apm.LastDataAt);
         latest[imei] = r;
+        await store.UpdateAsync(x => { if (x.Devices.Any(d => d.Imei == imei)) x.LastChecks[imei] = new(r.At, r.Tn, r.Apm, r.TnLastDataAt, r.ApmLastDataAt, r.TnState == "done", r.CategoriesNow); return 0; }, false, ct);
         return r;
     }
 }

@@ -31,7 +31,7 @@ public sealed class MyReports(FollowupDb db)
         return new { from = from.ToString("yyyy-MM-dd"), to = to.ToString("yyyy-MM-dd"), notes = tot.Item1, devices = tot.Item2, closed, byOutcome = outcome, byCategory = cat, byDay = day, people };
     }
 
-    /// <summary>The same window as an Excel file: one row per person per day (first sign-in, sign-out or last activity, time on the app, counts) and every note written.
+    /// <summary>The same window as an Excel file: one row per person per day (first and last activity, time on the app, counts) and every note written.
     /// The notes sheet has the person's own remarks but never the voice text, and no owner, address or mobile number.</summary>
     public (byte[] Bytes, string Person) Workbook(Session viewer, DateOnly from, DateOnly to, long? person, AppState? state = null)
     {
@@ -49,23 +49,24 @@ public sealed class MyReports(FollowupDb db)
             while (r.Read()) l.Add(Enumerable.Range(0, n).Select(i => r.IsDBNull(i) ? "" : Convert.ToString(r.GetValue(i), CultureInfo.InvariantCulture) ?? "").ToArray());
             return l;
         }
-        // sign-in / sign-out / last activity per person per India day (the audit table holds every action a person took)
-        var days = Rows("SELECT a.user_id, u.display_name, substr(datetime(a.at, '+330 minutes'), 1, 10), MIN(CASE WHEN a.action = 'login' THEN a.at END), MAX(CASE WHEN a.action = 'logout' THEN a.at END), MAX(a.at) " +
-            "FROM audit a JOIN users u ON u.id = a.user_id WHERE a.at >= $a AND a.at < $b AND ($p IS NULL OR a.user_id = $p) GROUP BY 1, 3 ORDER BY 3, 2", 6);
+        // first and last thing each person did per India day, from the audit table. What the app wrote by itself (phone results,
+        // firmware runs, bulk sends still going) is not the person working. "signed out" only when signing out came last.
+        var days = Rows("SELECT a.user_id, u.display_name, substr(datetime(a.at, '+330 minutes'), 1, 10), MIN(a.at), MAX(a.at || CASE WHEN a.action = 'logout' THEN '|out' ELSE '|' END) " +
+            "FROM audit a JOIN users u ON u.id = a.user_id WHERE a.at >= $a AND a.at < $b AND ($p IS NULL OR a.user_id = $p) " +
+            "AND a.action NOT IN ('sms.result', 'sms.reply', 'sms.auto', 'command.auto', 'watch.start', 'denied') GROUP BY 1, 3 ORDER BY 3, 2", 5);
         var counts = Rows("SELECT e.by_id, substr(datetime(e.at, '+330 minutes'), 1, 10), COUNT(*), COUNT(DISTINCT e.followup_id) FROM followup_entries e WHERE e.at >= $a AND e.at < $b AND ($p IS NULL OR e.by_id = $p) GROUP BY 1, 2", 4)
             .ToDictionary(x => (x[0], x[1]), x => (x[2], x[3]));
         var closed = Rows("SELECT f.assignee_id, substr(datetime(f.closed_at, '+330 minutes'), 1, 10), COUNT(*) FROM followups f WHERE f.closed_at >= $a AND f.closed_at < $b AND ($p IS NULL OR f.assignee_id = $p) GROUP BY 1, 2", 3)
             .ToDictionary(x => (x[0], x[1]), x => x[2]);
-        var summary = new List<string[]> { new[] { "Date", "Person", "First sign-in (IST)", "Signed out / last activity (IST)", "How it ended", "Time on the app (h:mm)", "Notes written", "Devices followed up", "Follow-ups closed" } };
+        var summary = new List<string[]> { new[] { "Date", "Person", "First activity (IST)", "Signed out / last activity (IST)", "How it ended", "Time on the app (h:mm)", "Notes written", "Devices followed up", "Follow-ups closed" } };
         int dayCount = 0, noteSum = 0, devSum = 0, closeSum = 0; var spent = TimeSpan.Zero;
         foreach (var d in days)
         {
-            var first = d[3].Length > 0 ? T(d[3]) : (DateTimeOffset?)null; var outAt = d[4].Length > 0 ? T(d[4]) : (DateTimeOffset?)null; var last = T(d[5]);
-            var end = outAt ?? last; var span = first is { } f && end > f ? end - f : (TimeSpan?)null;
+            var last = d[4].Split('|'); var first = T(d[3]); var end = T(last[0]); var span = end - first;
             counts.TryGetValue((d[0], d[2]), out var n); closed.TryGetValue((d[0], d[2]), out var cl);
-            summary.Add([d[2], d[1], first is null ? "(signed in earlier)" : Hm(first), Hm(end), outAt is null ? "last activity (did not sign out)" : "signed out",
-                span is { } s ? $"{(int)s.TotalHours}:{s.Minutes:00}" : "", n.Item1 ?? "0", n.Item2 ?? "0", cl ?? "0"]);
-            dayCount++; noteSum += int.Parse(n.Item1 ?? "0"); devSum += int.Parse(n.Item2 ?? "0"); closeSum += int.Parse(cl ?? "0"); spent += span ?? TimeSpan.Zero;
+            summary.Add([d[2], d[1], Hm(first), Hm(end), last[1] == "out" ? "signed out" : "last activity (did not sign out)",
+                $"{(int)span.TotalHours}:{span.Minutes:00}", n.Item1 ?? "0", n.Item2 ?? "0", cl ?? "0"]);
+            dayCount++; noteSum += int.Parse(n.Item1 ?? "0"); devSum += int.Parse(n.Item2 ?? "0"); closeSum += int.Parse(cl ?? "0"); spent += span;
         }
         var notes = new List<string[]> { new[] { "Date", "Time (IST)", "Person", "IMEI", "Category", "Call outcome", "Customer said", "Device status", "Pending status", "Final status", "Sub-category", "Solution", "Action", "Next follow-up", "Tomorrow category", "Remarks" } };
         foreach (var r in Rows("SELECT e.at, u.display_name, f.imei, f.category, e.call_outcome, e.customer_said, e.device_status, e.pending_status, e.final_status, e.sub_category, e.solution, e.action_bucket, e.next_followup, e.tomorrow_category, e.remarks " +

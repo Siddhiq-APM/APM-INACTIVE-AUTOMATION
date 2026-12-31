@@ -27,6 +27,7 @@ static class FollowupDeviceTests
             foreach (var (imei, fw) in new[] { (Neo, "1.6.2"), (Quick, "1.6.1"), (Free, "1.6.3") })
             {
                 s.Devices.Add(new Device(imei, "V", T0)); s.Categories[imei] = new() { ["B4"] = new("B4", T0, "") };
+                s.Settings = s.Settings with { FotaFilesBySimMake = "", FotaFileNeoway = "NEO_1.6.3.bin", FotaFileQuicktel = "QT_1.6.2.bin" };
                 s.SetLive(imei, new DeviceInfo(T0.AddMinutes(-3), 21, 12.8, 4.1, "Airtel", fw, true, 9, null, null, true, 0));
                 s.Status[imei] = DeviceState.New(imei) with { Apm = ServerState.New() with { LastDataAt = T0.AddMinutes(-2) }, Tn = ServerState.New() with { LastDataAt = T0.AddMinutes(-30) } };
             }
@@ -37,7 +38,7 @@ static class FollowupDeviceTests
         var a = U("sam", Role.Support); var b = U("sue", Role.Support); var lead = U("lena", Role.Lead);
         assign.AssignDevice(lead, Neo, a.UserId, T0); assign.AssignDevice(lead, Quick, a.UserId, T0);
         var audit = new Audit(db); var fake = new FakeApm(80);
-        var svc = new FollowupDeviceService(store, assign, audit, fake);
+        var svc = new FollowupDeviceService(store, audit, fake);
 
         var d = J(svc.Data(a, Neo, T0));
         T.Equal("Neoway", d.GetProperty("deviceType").GetString(), "type from the IMEI");
@@ -52,10 +53,8 @@ static class FollowupDeviceTests
         T.True(q.GetProperty("firmwareOlder").GetBoolean(), "1.6.1 is older than 1.6.2");
         T.Equal(T0.AddMinutes(-2), q.GetProperty("apmLastData").GetDateTimeOffset(), "APM last data");
 
-        var other = false; try { svc.Data(b, Neo, T0); } catch (ForbiddenException) { other = true; }
-        T.True(other, "support cannot read a device nobody gave them");
-        var free = false; try { svc.Data(a, Free, T0); } catch (ForbiddenException) { free = true; }
-        T.True(free, "nor one nobody holds");
+        T.Equal("Neoway", J(svc.Data(b, Neo, T0)).GetProperty("deviceType").GetString(), "support may look at a colleague's device");
+        svc.Data(a, Free, T0); // and at one nobody holds
         T.Equal("Neoway", J(svc.Data(lead, Neo, T0)).GetProperty("deviceType").GetString(), "a lead may read any device");
         var nf = false; try { svc.Data(lead, "861329084279998", T0); } catch (ClaimRefused) { nf = true; }
         T.True(nf, "unknown device");
@@ -76,8 +75,6 @@ static class FollowupDeviceTests
         var recent = J(await svc.RawAsync(a, Neo, 120, T0, default)); T.False(recent.GetProperty("olderThanWindow").GetBoolean(), "a device heard lately is read as before");
         fake.Cutoff = DateTimeOffset.MinValue; var none = J(await svc.RawAsync(a, Neo, 120, T0.AddDays(5), default)); T.Equal(0, none.GetProperty("packets").GetArrayLength(), "if APM holds nothing at all, the list is empty, not an error");
         fake.Cutoff = null;
-        var denied = false; try { await svc.RawAsync(b, Neo, 60, T0, default); } catch (ForbiddenException) { denied = true; }
-        T.True(denied, "support cannot read another person's raw packets");
         using (var c = db.Open())
         {
             using var q2 = c.CreateCommand(); q2.CommandText = "SELECT COUNT(*), COALESCE(MAX(length(COALESCE(detail,''))),0) FROM audit WHERE action = 'raw.view' AND imei = $i"; q2.Parameters.AddWithValue("$i", Neo);

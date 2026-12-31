@@ -14,7 +14,7 @@ public sealed record Followup(long Id, string Imei, long AssigneeId, string Cate
 
 public sealed record FollowupEntry(string? CallOutcome, string? CustomerSaid, string? DeviceStatus, string? PendingStatus, string? FinalStatus, string? Remarks, DateOnly? NextFollowup, string? SubCategory = null, string? Solution = null,
     string? ActionBucket = null, string? LetterStatus = null, DateOnly? LetterDate = null,
-    string? VoiceEn = null, string? VoiceOrig = null, string? VoiceLang = null, string? TomorrowCategory = null);
+    string? VoiceEn = null, string? VoiceOrig = null, string? VoiceLang = null, string? TomorrowCategory = null, TimeOnly? NextTime = null);
 public sealed record EntryView(long Id, DateTimeOffset At, string ByName, FollowupEntry Entry) { public string? FinalStatus => Entry.FinalStatus; }
 
 public sealed record StepView(string Category, string Code, string Text, string Kind, bool Optional, string? Choices, int Version, bool Done, string? ByName, DateTimeOffset? At, string? Note, string? Choice);
@@ -31,7 +31,8 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
     const int MaxRemarks = 1000;
 
     static bool Privileged(Session s) => s.Role is Role.Lead or Role.Admin;
-    static DateTimeOffset IstMidnight(DateOnly d) => new(d.Year, d.Month, d.Day, 0, 0, 0, TimeSpan.FromHours(5.5));
+    /// <summary>The moment a next follow-up falls due: that day in IST, at the chosen time or at its start.</summary>
+    static DateTimeOffset IstAt(DateOnly d, TimeOnly? t) => new(d.ToDateTime(t ?? default), TimeSpan.FromHours(5.5));
 
     // ---- reading ----------------------------------------------------------------------------------------------------------
     const string Cols = "id, imei, assignee_id, category, categories, sop_version, opened_by, opened_at, closed_at, final_status, next_followup";
@@ -133,15 +134,32 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         return all;
     }
 
+    /// <summary>The follow-ups this person held that were closed in a window of IST days, newest first.</summary>
+    public IReadOnlyList<Followup> ClosedBy(long userId, DateOnly from, DateOnly to)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = $"SELECT {Cols} FROM followups WHERE assignee_id = $u AND closed_at IS NOT NULL ORDER BY closed_at DESC"; q.Parameters.AddWithValue("$u", userId);
+        using var r = q.ExecuteReader(); var all = new List<Followup>();
+        while (all.Count < 500 && r.Read())
+        {
+            var f = Row(r); var day = JournalStore.IstDay(f.ClosedAt!.Value);
+            if (day >= from && day <= to) all.Add(f);
+        }
+        return all;
+    }
+
     // ---- opening ----------------------------------------------------------------------------------------------------------
     /// <summary>The owner opens their device's follow-up. A team lead or admin may open anyone's (or a free device) and then holds it; the previous owner is told.</summary>
     public Followup Open(Session by, string imei, DateTimeOffset now)
     {
         var held = assignments.OpenFor(imei);
-        if (held is null && !Privileged(by)) throw new ClaimRefused("Claim or be given this device before you open it.");
         if (held is not null && held.AssigneeId != by.UserId && !Privileged(by)) throw new ForbiddenException("This device is with someone else.");
         if (held is null || held.AssigneeId != by.UserId || Get(imei).Open is null) RequireLeft(by, imei); // starting or taking another device: refuse before anything moves
-        if (held is null) assignments.AssignDevice(by, imei, by.UserId, now);
+        if (held is null && !Privileged(by)) // starting a device nobody holds takes it, within the holding limit
+        {
+            if (assignments.ClaimImeis(by, [imei], now).Refused is [var no, ..]) throw new ClaimRefused(no.Why);
+        }
+        else if (held is null) assignments.AssignDevice(by, imei, by.UserId, now);
         else if (held.AssigneeId != by.UserId) TakeOver(by, imei, held, now);
         assignments.SetHold(imei, null); // opening early ends any wait for the next follow-up date
         var existing = Get(imei).Open;
@@ -308,14 +326,19 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
 
     void Validate(FollowupEntry e, DateTimeOffset now)
     {
-        Check(e.CallOutcome, FollowupCodes.CallOutcomes.Select(x => x.Code), "Call outcome");
-        Check(e.CustomerSaid, FollowupCodes.CustomerSaid.Select(x => x.Code), "Customer said");
-        Check(e.DeviceStatus, FollowupCodes.DeviceStatus, "Device status");
-        Check(e.PendingStatus, FollowupCodes.PendingStatus, "Pending status");
-        Check(e.FinalStatus, FollowupCodes.FinalStatus, "Final status");
+        Check(e.CallOutcome, FollowupCodes.CallOutcomes.Select(x => x.Code).Concat(DropdownOptions.Approved(db, "callOutcome")), "Call outcome");
+        Check(e.CustomerSaid, FollowupCodes.CustomerSaid.Select(x => x.Code).Concat(DropdownOptions.Approved(db, "customerSaid")), "Customer said");
+        Check(e.DeviceStatus, FollowupCodes.DeviceStatus.Concat(DropdownOptions.Approved(db, "deviceStatus")), "Device status");
+        Check(e.PendingStatus, FollowupCodes.PendingStatus.Concat(DropdownOptions.Approved(db, "pendingStatus")), "Pending status");
+        Check(e.FinalStatus, FollowupCodes.FinalStatus.Concat(DropdownOptions.Approved(db, "finalStatus")), "Final status");
         Check(e.TomorrowCategory, Categories.All.Select(x => x.Code), "Tomorrow category");
         if (e.Remarks is { Length: > MaxRemarks }) throw new ClaimRefused($"Remarks can be at most {MaxRemarks} characters.");
         if (e.NextFollowup is { } d && d < JournalStore.IstDay(now)) throw new ClaimRefused("The next follow-up date cannot be in the past.");
+        if (e.NextTime is { } t)
+        {
+            if (e.NextFollowup is not { } day) throw new ClaimRefused("Choose the follow-up date as well as the time.");
+            if (IstAt(day, t) <= now) throw new ClaimRefused("The follow-up time must be in the future.");
+        }
     }
 
     public long AddEntry(Session by, long followupId, FollowupEntry entry, DateTimeOffset now, FreshCheckResult? check = null)
@@ -323,27 +346,27 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         var f = Mine(by, followupId, now);
         Validate(entry, now);
         // the device's own category list, or the call lists C (customer / vehicle) and Z (not diagnosed yet)
-        static bool In(IReadOnlyDictionary<string, string[]> d, string cat, string v) => new[] { cat, "C", "Z" }.Any(k => d.TryGetValue(k, out var l) && l.Contains(v));
-        if (entry.SubCategory is { Length: > 0 } sc && !In(FollowupLists.Subs, f.Category, sc)) throw new ClaimRefused("That sub-category does not belong to " + f.Category + ".");
-        if (entry.Solution is { Length: > 0 } so && !In(FollowupLists.Solutions, f.Category, so)) throw new ClaimRefused("That solution does not belong to " + f.Category + ".");
+        bool In(IReadOnlyDictionary<string, string[]> d, string list, string cat, string v) => new[] { cat, "C", "Z" }.Any(k => d.TryGetValue(k, out var l) && l.Contains(v)) || DropdownOptions.Approved(db, list, cat).Contains(v);
+        if (entry.SubCategory is { Length: > 0 } sc && !In(FollowupLists.Subs, "subCategory", f.Category, sc)) throw new ClaimRefused("That sub-category does not belong to " + f.Category + ".");
+        if (entry.Solution is { Length: > 0 } so && !In(FollowupLists.Solutions, "solution", f.Category, so)) throw new ClaimRefused("That solution does not belong to " + f.Category + ".");
         if (entry.VoiceLang is not null && !VoiceService.Languages.Contains(entry.VoiceLang)) throw new ClaimRefused("Voice language: not a valid choice.");
         if ((entry.VoiceEn?.Length ?? 0) > 4000 || (entry.VoiceOrig?.Length ?? 0) > 4000) throw new ClaimRefused("The voice text is too long.");
-        Check(entry.ActionBucket, ActionBuckets, "Action bucket");
-        Check(entry.LetterStatus, LetterStatuses, "Letter status");
+        Check(entry.ActionBucket, ActionBuckets.Concat(DropdownOptions.Approved(db, "actionBucket")), "Action bucket");
+        Check(entry.LetterStatus, LetterStatuses.Concat(DropdownOptions.Approved(db, "letterStatus")), "Letter status");
         if (entry.LetterStatus is not null && f.Category != "B6") throw new ClaimRefused("A letter status is only for devices in B6.");
         if (entry.LetterDate is { } ld2 && ld2 > JournalStore.IstDay(now)) throw new ClaimRefused("The letter date cannot be in the future.");
         var (mo, ms) = FollowupMap.FromSub(entry.SubCategory); // what the sub-category already says about the call; the person's own choice always wins
         if (string.IsNullOrEmpty(entry.CallOutcome) && mo is not null || string.IsNullOrEmpty(entry.CustomerSaid) && ms is not null)
             entry = entry with { CallOutcome = string.IsNullOrEmpty(entry.CallOutcome) ? mo : entry.CallOutcome, CustomerSaid = string.IsNullOrEmpty(entry.CustomerSaid) ? ms : entry.CustomerSaid };
         // A note closes the follow-up when it names a final status, or has a next date after today (then it comes back as pending that day).
-        var future = entry.NextFollowup is { } nd && nd > JournalStore.IstDay(now);
+        var future = entry.NextFollowup is { } nd && IstAt(nd, entry.NextTime) > now;
         string? closeAs = entry.FinalStatus is { Length: > 0 } fs ? (future && fs is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn ? "Follow-up in Progress" : fs) : future ? "Follow-up in Progress" : null;
         if (closeAs is null && entry.PendingStatus == "No Pending – Closed") throw new ClaimRefused("To close this follow-up choose a final status, or give a next follow-up date.");
         if (closeAs is not null) CheckLive(closeAs, check, now);
         var id = Insert(f, by.UserId, entry, now);
         var said = string.Join(' ', new[] { entry.CallOutcome, entry.CustomerSaid, entry.DeviceStatus, entry.PendingStatus, entry.FinalStatus }.Where(x => !string.IsNullOrEmpty(x)));
         audit.Write(by.UserId, "followup.entry", f.Imei, ((said + " " + entry.Remarks).Trim() is { Length: > 300 } t ? t[..300] : (said + " " + entry.Remarks).Trim()) + (entry.NextFollowup is { } d ? $" (next {d:yyyy-MM-dd})" : ""), now);
-        if (closeAs is not null) Close(by, followupId, closeAs, entry.NextFollowup, check, now);
+        if (closeAs is not null) Close(by, followupId, closeAs, entry.NextFollowup, check, now, entry.NextTime);
         return id;
     }
 
@@ -372,10 +395,10 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
 
     /// <summary>Closes the follow-up. As live it needs a fresh check (TN and APM both live, under 10 minutes old). With a next follow-up date the device stays with its
     /// owner on hold until that day; otherwise it is released.</summary>
-    public void Close(Session by, long followupId, string finalStatus, DateOnly? nextFollowup, FreshCheckResult? check, DateTimeOffset now)
+    public void Close(Session by, long followupId, string finalStatus, DateOnly? nextFollowup, FreshCheckResult? check, DateTimeOffset now, TimeOnly? nextTime = null)
     {
         var f = Mine(by, followupId, now);
-        Validate(new(null, null, null, null, finalStatus, null, nextFollowup), now);
+        Validate(new(null, null, null, null, finalStatus, null, nextFollowup, NextTime: nextTime), now);
         CheckLive(finalStatus, check, now);
         Insert(f, by.UserId, new(null, null, null, null, finalStatus, "Closed", nextFollowup), now);
         using (var c = db.Open())
@@ -386,11 +409,30 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
             q.Parameters.AddWithValue("$nf", nextFollowup is { } d ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : DBNull.Value);
             q.ExecuteNonQuery();
         }
-        if (nextFollowup is { } next) assignments.SetHold(f.Imei, IstMidnight(next));
+        if (nextFollowup is { } next) assignments.SetHold(f.Imei, IstAt(next, nextTime));
         else assignments.Release(f.Imei, "closed", now);
         audit.Write(by.UserId, "followup.close", f.Imei, finalStatus, now);
         if (finalStatus == FollowupCodes.SolvedLive) watches?.Start(f.Imei, by.UserId, now);
         if (finalStatus is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn) snaps?.Save(f.Imei, SnapshotService.Live, by.UserId, check?.Packets, now);
+    }
+
+    /// <summary>TN shows the device untagged: the open follow-up closes as "Device Untagged" (not solved) and the device leaves its holder's list.</summary>
+    public void CloseUntagged(string imei, DateTimeOffset now)
+    {
+        const string Final = "Device Untagged";
+        var holder = assignments.OpenFor(imei)?.AssigneeId;
+        if (Get(imei).Open is { } f)
+        {
+            Resume(f.Id, now);
+            AddNote(f.Id, holder ?? f.AssigneeId, "TN shows this device as untagged: closed automatically.", now);
+            using var c = db.Open(); using var q = c.CreateCommand();
+            q.CommandText = "UPDATE followups SET closed_at = $t, final_status = $fs WHERE id = $id AND closed_at IS NULL";
+            q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$fs", Final); q.Parameters.AddWithValue("$id", f.Id); q.ExecuteNonQuery();
+            audit.Write(null, "followup.close", imei, Final, now);
+        }
+        if (holder is not { } owner) return;
+        assignments.Release(imei, "untagged", now);
+        alerts.Raise(owner, AlertKind.CategoryChanged, $"Device {imei} is untagged on TN (removed from SurakshaMitra): it has left your list.", imei);
     }
 
     // ---- category changes --------------------------------------------------------------------------------------------------

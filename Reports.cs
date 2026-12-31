@@ -67,8 +67,8 @@ public static class Reports
         }
 
         // TN and APM side by side, never merged: each column adds up to the devices uploaded (14 Dec request).
-        var st = state.Devices.Select(state.StateOf).ToList();
-        var onTn = state.Devices.Where(d => !d.OffTn).Select(state.StateOf).ToList(); // the TN column counts what TN still lists, as the live monitor does
+        var st = state.Devices.Where(d => !d.Untagged).Select(state.StateOf).ToList(); // untagged devices show only under their category
+        var onTn = state.Devices.Where(d => !d.OffTn && !d.Untagged).Select(state.StateOf).ToList(); // the TN column counts what TN still lists, as the live monitor does
         int Count(Func<DeviceState, ServerState> sv, Status x) => st.Count(d => sv(d).Confirmed == x);
         int TnCount(Status x) => onTn.Count(d => d.Tn.Confirmed == x);
         string Newest(Func<DeviceState, ServerState> sv) => st.Select(d => sv(d).LastDataAt).Max() is { } t ? Time(t) : "";
@@ -235,11 +235,11 @@ public static class Reports
             ("_events_by_time", timeRows), ("_categories_now", nowRows), ("_category_starts", startRows), ("_top_reasons", reasonRows)], reportTitle);
     }
 
-    static readonly string[] CauseLabels = ["TN not receiving", "APM not receiving", "Power cut", "Weak signal", "No GPS", "Battery low", "No data anywhere", "No issue now"];
+    static readonly string[] CauseLabels = ["TN not receiving", "APM not receiving", "Power cut", "Weak signal", "No GPS", "Battery low", "No data anywhere", "No issue now", "Untagged"];
 
     /// <summary>The dashboard's cause label for a device now.</summary>
     static string CauseLabel(AppState state, string imei) =>
-        Api.Cause(state.StateOf(imei, state.Devices.Count > 0 && offTn.GetValue(state, x => x.Devices.Where(d => d.OffTn).Select(d => d.Imei).ToHashSet()).Contains(imei)), state.Latest(imei), state.Settings)?.Key switch
+        state.Categories.GetValueOrDefault(imei)?.ContainsKey(Categories.Untagged) == true ? "Untagged" : Api.Cause(state.StateOf(imei, state.Devices.Count > 0 && offTn.GetValue(state, x => x.Devices.Where(d => d.OffTn).Select(d => d.Imei).ToHashSet()).Contains(imei)), state.Latest(imei), state.Settings)?.Key switch
         {
             null => "No issue now", "tn-server" => "TN not receiving", "apm-server" => "APM not receiving", "power" => "Power cut",
             "signal" => "Weak signal", "gps" => "No GPS", "battery" => "Battery low", _ => "No data anywhere",

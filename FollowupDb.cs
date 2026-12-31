@@ -142,6 +142,29 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
     "ALTER TABLE sms_queue ADD COLUMN batch_id TEXT;",
     "ALTER TABLE users ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;",
         "UPDATE allowed_commands SET who = 0 WHERE takes_file = 1;", // firmware updates are for every role; an admin still switches each command on // registered, waiting for an admin
+        """
+        -- Options people added to the follow-up dropdowns. status: 0 waiting for a lead or admin, 1 live, 2 removed.
+        CREATE TABLE dropdown_options(id INTEGER PRIMARY KEY AUTOINCREMENT, list TEXT NOT NULL, value TEXT NOT NULL COLLATE NOCASE, scope TEXT NOT NULL,
+            status INTEGER NOT NULL, added_by INTEGER NOT NULL, added_at TEXT NOT NULL, decided_by INTEGER, UNIQUE(list, scope, value));
+        """,
+        // one phone can be shared with the whole team; via_user is whose phone a queued SMS goes to
+        "ALTER TABLE phones ADD COLUMN team INTEGER NOT NULL DEFAULT 0; ALTER TABLE sms_queue ADD COLUMN via_user INTEGER;",
+        """
+        -- Bulk firmware update: one row per run, per device, per thing that happened, and the newest version a device itself reported.
+        CREATE TABLE update_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, parts TEXT NOT NULL, channel TEXT NOT NULL, state TEXT NOT NULL, finished_at TEXT);
+        CREATE TABLE update_devices(run_id INTEGER NOT NULL REFERENCES update_runs(id), imei TEXT NOT NULL, state TEXT NOT NULL, step TEXT NOT NULL, part TEXT NOT NULL, slot INTEGER,
+            attempts INTEGER NOT NULL DEFAULT 1, reason TEXT, gsm_before TEXT, gsm_after TEXT, mcu_before TEXT, mcu_after TEXT, files TEXT, job_id INTEGER, asks INTEGER NOT NULL DEFAULT 0,
+            step_at TEXT, started_at TEXT, finished_at TEXT, PRIMARY KEY(run_id, imei));
+        CREATE TABLE update_events(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL, imei TEXT NOT NULL, at TEXT NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, job_id INTEGER);
+        CREATE INDEX ix_update_events ON update_events(run_id, imei, id);
+        CREATE TABLE device_versions(imei TEXT NOT NULL, part TEXT NOT NULL, version TEXT NOT NULL, at TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(imei, part));
+        INSERT OR IGNORE INTO allowed_commands(label, text, who, takes_file, active) VALUES('Firmware update: GSM version', 'GETVDETAILS', 1, 0, 1);
+        INSERT OR IGNORE INTO allowed_commands(label, text, who, takes_file, active) VALUES('Firmware update: MCU version', 'GETMCU', 1, 0, 1);
+        """,
+        // the make of each SIM card already looked up, for showing it (a firmware send still asks the service)
+        "CREATE TABLE sim_makes(iccid TEXT PRIMARY KEY, make TEXT NOT NULL);",
+        // keys of the read-only data API: only the hash of a key is kept
+        "CREATE TABLE api_keys(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, created_by INTEGER, last_used TEXT, removed INTEGER NOT NULL DEFAULT 0);",
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

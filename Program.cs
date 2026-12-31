@@ -28,9 +28,12 @@ builder.WebHost.ConfigureKestrel(server =>
 });
 builder.Services.AddOptions<MonitorOptions>().BindConfiguration("Monitor");
 builder.Services.AddSingleton<StateStore>().AddSingleton<JournalStore>().AddSingleton<CredentialVault>();
-builder.Services.AddSingleton<FollowupDb>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>().AddSingleton<AuthFlow>().AddSingleton<AlertService>().AddSingleton<AssignmentService>().AddSingleton<SopService>().AddSingleton<FollowupService>().AddHostedService<ReminderService>().AddSingleton<StoppedService>().AddSingleton<EscalationService>().AddSingleton<WatchService>().AddSingleton<DealerService>().AddSingleton<OverviewService>().AddSingleton<TrackerService>().AddSingleton<TeamService>().AddSingleton<FreshCheckService>(sp => new(sp.GetRequiredService<IApmEvidenceSource>(), sp.GetRequiredService<IReadingSink>(), sp.GetRequiredService<TnQueue>(), sp.GetRequiredService<StateStore>(), sp.GetRequiredService<JournalStore>())).AddSingleton(new ShellKey(dataDir)).AddHostedService<FollowupBackup>(); // accounts (follow-up spec 2026-12-19)
+builder.Services.AddSingleton<FollowupDb>().AddSingleton<ApiKeys>().AddSingleton<Audit>().AddSingleton<UserService>().AddSingleton<SessionService>().AddSingleton<AuthGuard>().AddSingleton<AuthFlow>().AddSingleton<AlertService>().AddSingleton<AssignmentService>().AddSingleton<SopService>().AddSingleton<FollowupService>().AddHostedService<ReminderService>().AddSingleton<StoppedService>().AddSingleton<EscalationService>().AddSingleton<WatchService>().AddSingleton<DealerService>().AddSingleton<OverviewService>().AddSingleton<TrackerService>().AddSingleton<TeamService>().AddSingleton<FreshCheckService>(sp => new(sp.GetRequiredService<IApmEvidenceSource>(), sp.GetRequiredService<IReadingSink>(), sp.GetRequiredService<TnQueue>(), sp.GetRequiredService<StateStore>(), sp.GetRequiredService<JournalStore>())).AddSingleton(new ShellKey(dataDir)).AddHostedService<FollowupBackup>(); // accounts (follow-up spec 2026-12-19)
 // Remote viewer: connects out to the relay server once an address and key are saved (spec 2026-12-15).
 builder.Services.AddSingleton(new ApmDetails(dataDir)).AddSingleton<SnapshotService>().AddSingleton<ContactStore>().AddSingleton<ContactService>().AddSingleton<MyReports>().AddSingleton<FollowupDeviceService>().AddSingleton<CommandStore>().AddSingleton<CommandService>().AddSingleton<SmsQueue>();
+builder.Services.AddSingleton<IVersionSource>(sp => new ApmVersionSource(sp.GetRequiredService<ApmClient>(), sp.GetRequiredService<ApmDetails>()));
+// Bulk firmware updates (spec 2026-12-30).
+builder.Services.AddSingleton(sp => ActivatorUtilities.CreateInstance<FirmwareRuns>(sp)).AddHostedService(sp => sp.GetRequiredService<FirmwareRuns>());
 builder.Services.AddSingleton<IProcessRunner, ProcessRunner>().AddSingleton(sp => new WhisperEngine(dataDir, sp.GetRequiredService<IProcessRunner>()))
     .AddSingleton<VoiceInstaller>(_ => new VoiceInstaller(dataDir, new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = true }) { Timeout = TimeSpan.FromHours(2) }));
 // The Testing environment may swap in a canned engine so the page can be tried without the 1.7 GB download.
@@ -46,6 +49,7 @@ builder.Services.AddHttpClient<ApmCommandApi>().ConfigurePrimaryHttpMessageHandl
 builder.Services.AddSingleton<IApmCommandApi>(sp => sp.GetRequiredService<ApmCommandApi>());
 builder.Services.AddHttpClient<SimMakeApi>().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false });
 builder.Services.AddSingleton<ISimMakeApi>(sp => sp.GetRequiredService<SimMakeApi>());
+builder.Services.AddSingleton<SimMakes>();
 builder.Services.AddSingleton<IApmEvidenceSource>(sp => sp.GetRequiredService<ApmClient>())
     .AddSingleton<ITnRunner, TnRunner>().AddSingleton<TnQueue>().AddSingleton<WorkerTrust>().AddSingleton<SleepGuard>()
     .AddSingleton<EvidenceCollector>().AddSingleton<MonitorService>()
@@ -131,4 +135,5 @@ app.MapGet("/api/health", () => new { status = "ok", application = "APM-INACTIVE
 AuthApi.Map(app);
 FollowupApi.Map(app);
 Api.Map(app);
+Api.MapDataApi(app);
 app.Run();

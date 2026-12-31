@@ -97,7 +97,7 @@ public sealed class ReadingStats
     {
         // First line only, numbers folded (IMEIs, timeouts) so the same failure groups together.
         if (string.IsNullOrWhiteSpace(error)) error = null;
-        else error = System.Text.RegularExpressions.Regex.Replace(error.Split('\n')[0].Trim(), @"\d+", "#") is var e && e.Length > 120 ? e[..120] : e;
+        else error = System.Text.RegularExpressions.Regex.Replace(error.Split('\n')[0].Trim(), @"(?<!HTTP \d*)\d+", "#") is var e && e.Length > 120 ? e[..120] : e;
         lock (gate) { readings.Enqueue((at, server, error)); while (readings.Count > 0 && at - readings.Peek().At > TimeSpan.FromMinutes(30)) readings.Dequeue(); }
     }
 
@@ -198,7 +198,7 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
         if (!running) runningSince = default; else if (runningSince == default) { runningSince = now; ForgetChromes(); }
         if (running && store.Read() is { } st) // keeps counting TN passes while no dashboard is open
         {
-            var (done, _) = monitor.Passes.Update(st.RunningSince ?? now, [.. st.Devices.Where(d => !d.OffTn).Select(d => st.Status.GetValueOrDefault(d.Imei)?.Tn.LastCheckedAt)], now);
+            var (done, _) = monitor.Passes.Update(st.RunningSince ?? now, [.. st.Devices.Where(d => !d.OffTn && !d.Untagged).Select(d => st.Status.GetValueOrDefault(d.Imei)?.Tn.LastCheckedAt)], now);
             // A full TN pass just finished: one loop for the report's device timeline.
             if (done > passesDone && done > 0) await journal.AppendLoopAsync(CategoryLoop.Of(st, now), ct);
             passesDone = done;
@@ -488,5 +488,25 @@ public sealed class WatchdogService(MonitorService monitor, StateStore store, Wo
                 && v.ValueKind == JsonValueKind.True)];
         }
         catch (JsonException) { return []; }
+    }
+}
+
+public sealed record ApmHealth(string State, int PerMinute, int RoundMinutes, int Total, int Errors, string? Error)
+{
+    /// <summary>The APM API over the last 5 minutes: does it answer, and how long is one round of all devices at this rate.
+    /// State: waiting, ok, some (some checks failed), failing, unreachable (no answer) or login.</summary>
+    public static ApmHealth Of(ReadingStats stats, int devices, DateTimeOffset now)
+    {
+        var since = now.AddMinutes(-5);
+        var (total, errors) = stats.Counts(Server.Apm, since);
+        if (total == 0 || stats.First(Server.Apm, since) is not { } first) return new("waiting", 0, 0, 0, 0, null);
+        var rate = total / Math.Max(1, (now - first).TotalMinutes);
+        var top = stats.TopErrors(Server.Apm, since, 1).FirstOrDefault();
+        var error = top?[(top.IndexOf(' ') + 1)..];
+        var state = errors * 5 < total ? "ok"
+            : error is not null && (error.Contains("HTTP 401") || error.Contains("HTTP 403") || error.Contains("credentials not saved")) ? "login"
+            : errors * 10 < total * 9 ? "some"
+            : stats.TopErrors(Server.Apm, since, int.MaxValue).All(e => e.Contains("request failed")) ? "unreachable" : "failing";
+        return new(state, (int)Math.Round(rate), (int)Math.Ceiling(devices / rate), total, errors, error);
     }
 }

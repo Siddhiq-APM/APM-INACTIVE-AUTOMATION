@@ -20,10 +20,11 @@
     return el('label', {}, label, el('span', { class: 'pw-row' }, input, show));
   };
 
+  let version = ''; // shown under every sign-in card, so anyone can say which build they are on
   function form(title, intro, fields, button, onSubmit) {
     const error = el('p', { class: 'gate-error', role: 'alert' });
     const submit = el('button', { class: 'button', type: 'submit', text: button });
-    const f = el('form', { class: 'gate-card' }, el('img', { class: 'gate-logo', src: '/logo.png', alt: 'APM' }), el('h1', { text: title }), intro ? el('p', { class: 'sub', text: intro }) : '', ...fields, error, submit);
+    const f = el('form', { class: 'gate-card' }, el('img', { class: 'gate-logo', src: '/logo.png', alt: 'APM' }), el('h1', { text: title }), intro ? el('p', { class: 'sub', text: intro }) : '', ...fields, error, submit, version ? el('p', { class: 'sub', text: 'Version ' + version }) : '');
     f.addEventListener('submit', async (ev) => {
       ev.preventDefault(); error.textContent = ''; submit.disabled = true;
       const values = Object.fromEntries(new FormData(f).entries());
@@ -80,7 +81,7 @@
   async function enter() {
     const r = await fetch('/api/me');
     if (!r.ok) return start();
-    const me = await r.json();
+    const me = await r.json(); version = me.version;
     if (me.mustChange) return changeForm();
     gate.hidden = true; gate.replaceChildren();
     window.ME = me; const ver = document.querySelector('.version'); if (ver && me.version) ver.textContent = 'APM-IA / v' + me.version;
@@ -90,14 +91,14 @@
     const out = el('button', { class: 'button secondary', type: 'button', text: 'Sign out' });
     out.addEventListener('click', async () => { try { await navigator.credentials?.preventSilentAccess(); } catch { /* nothing saved */ } await send('/api/auth/logout', {}); location.reload(); });
     document.querySelector('.topbar')?.append(el('span', { class: 'who' }, el('b', { text: me.displayName }), ' · ' + me.role + ' ', out));
-    for (const src of ['/qr.js?v=20270129-c', '/followup.js?v=20270129-c', '/app.js?v=20270129-c']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
+    for (const src of ['/qr.js?v=2.35.0', '/followup.js?v=2.35.0', '/app.js?v=2.35.0']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
   }
 
   async function start() {
     const me = await fetch('/api/me');
     if (me.ok) return enter();
     const state = await fetch('/api/auth/state').then((r) => r.json()).catch(() => ({}));
-    canRegister = !!state.canRegister;
+    canRegister = !!state.canRegister; version = state.version;
     if (state.setupNeeded) return setupForm();
     try { // a password the browser saved for this site: sign in without showing the form
       const c = window.PasswordCredential ? await navigator.credentials.get({ password: true, mediation: 'silent' }) : null;

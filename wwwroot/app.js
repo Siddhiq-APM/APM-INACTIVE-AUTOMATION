@@ -91,7 +91,7 @@ function renderHealth(error) {
   // Opened through the remote viewer relay: view only, no controls (the relay refuses changes anyway).
   document.body.classList.toggle('remote', !!s.remote);
   const navSettings = document.querySelector('[data-view="settings"]');
-  if (navSettings && s.remote) navSettings.innerHTML = '<span>⚕</span> Health log';
+  if (navSettings && s.remote && window.ME?.role !== 'Lead') navSettings.innerHTML = '<span>⚕</span> Health log';
   box.innerHTML =
     hp(run ? 'ok' : 'bad', run ? '● Monitoring' : '■ Stopped', run ? 'Running since ' + fullDate(s.runningSince) : 'Devices are not being checked') +
     (s.remote ? hp('warn', '👁 View only', 'View only: monitoring is controlled by an admin') :
@@ -119,7 +119,7 @@ const CAUSE_ORDER = Object.keys(CAUSE);
 const PAGE = 15;
 let monTab = 'attention', attCause = 'all', attPage = 1, evPage = 1, catChanges = [];
 const CATS = [['A1', 'APM live, TN not live'], ['A2', 'Intermittent flapping'], ['A3', 'Live on TN, APM not live'], ['B1', 'Main power disconnected'], ['B2', 'Internal battery not charging'],
-  ['B3', 'Weak signal / low GPS'], ['B4', 'No data / logs on APM'], ['B5', 'Sudden unexplained stoppage'], ['B6', 'Long-term offline']];
+  ['B3', 'Weak signal / low GPS'], ['B4', 'No data / logs on APM'], ['B5', 'Sudden unexplained stoppage'], ['B6', 'Long-term offline'], ['C1', 'Untagged (removed from SurakshaMitra)']];
 const catTitle = c => (CATS.find(x => x[0] === c) || [c, c])[1];
 // One chip per current category; hover shows title, since and evidence.
 const catChips = cats => (cats || []).map(p => '<span class="cat cat-' + esc(p.code[0]) + (p.pending ? ' cat-pending' : '') + '" title="' + esc(p.code + ' ' + catTitle(p.code) + (p.pending ? ' — confirming (next check within a minute)' : ' — since ' + fullDate(p.since)) + '\n' + p.evidence) + '">' + esc(p.code) + (p.pending ? '…' : '') + '</span>').join('');
@@ -253,6 +253,15 @@ function renderMonitor() {
       t('Went offline on ' + name, r.offlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Inactive"', 'k-amber') +
       t('Came online on ' + name, r.onlineToday, '<em>devices, today</em>', 'data-action="evtile" data-server="' + srv + '" data-filter="Active"', 'k-blue') + '</div>';
   };
+  // Does the APM API answer, and how long one round of all devices takes. "Last checked" is only as fresh as a round.
+  const apmApiLine = a => {
+    if (!a) return '';
+    const word = { waiting: 'Waiting for the first check', ok: 'Working', some: 'Some checks failing', failing: 'Failing', unreachable: 'Not reachable', login: 'Login refused or not saved' }[a.state] || a.state;
+    const cls = a.state === 'ok' ? 'completed' : a.state === 'some' || a.state === 'waiting' ? 'pending' : 'failed';
+    const round = a.roundMinutes >= 60 ? Math.floor(a.roundMinutes / 60) + ' h ' + a.roundMinutes % 60 + ' min' : a.roundMinutes + ' min';
+    return '<p class="sub both-sum" role="status"><span class="pill ' + cls + '">APM API: ' + esc(word) + '</span>' +
+      (a.total ? ' ' + a.perMinute + ' devices checked a minute · one round of all devices takes about ' + round + (a.errors ? ' · ' + a.errors + ' of ' + a.total + ' checks failed in the last 5 minutes: ' + esc(a.error || '') : '') : '') + '</p>';
+  };
   // Why "All devices" is not TN's own total: TN's list, plus devices the app still watches that the list does not have.
   const listLine = (l, total) => {
     if (!l || !l.on || !l.at) return '';
@@ -297,9 +306,9 @@ function renderMonitor() {
       (s.tnPass.minutesLeft ? ' (~' + (s.tnPass.minutesLeft >= 60 ? Math.floor(s.tnPass.minutesLeft / 60) + ' h ' : '') + s.tnPass.minutesLeft % 60 + ' min left)' : '') +
       ' · full passes done: <b>' + s.tnPass.done + '</b>' : '') + ' · APM every ' + (ap.apmIntervalSeconds < 60 ? ap.apmIntervalSeconds + ' s' : Math.round(ap.apmIntervalSeconds / 6) / 10 + ' min') + '</span></div>' + alerts +
     ccBanner +
-    '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button><span class="sub">Each row counts one server only</span></div>' + listLine(s.tnList, c.devices) +
+    '<div class="kall"><button class="kall-btn" data-action="tile" data-filter="">All devices <b>' + c.devices + '</b></button>' + (c.untagged ? ' <button class="kall-btn" data-action="tile" data-filter="cat-C1" title="Removed from SurakshaMitra: not checked">Untagged <b>' + c.untagged + '</b></button>' : '') + '<span class="sub">Each row counts one server only</span></div>' + listLine(s.tnList, c.devices) +
     serverRow('TN', s.tn, c.tnDevices, [c.notOnTn ? c.notOnTn + ' not on TN' : '', c.tnNotChecked ? c.tnNotChecked + ' not checked' : ''].filter(Boolean).join(' · ') || 'no TN status yet') +
-    serverRow('APM', s.apm, c.devices, 'no APM data yet') +
+    serverRow('APM', s.apm, c.devices, 'no APM data yet') + apmApiLine(s.apmApi) +
     tnReportRow(s.tnReport, s.remote) + bothRow(s.cross, c.devices) +
     '<div class="catstrip"><span class="sub il">Categories now (a device can be in more than one):</span>' + CATS.map(([code, title]) => '<button class="catbtn cat-' + code[0] + '" data-action="tile" data-filter="cat-' + code + '" title="' + esc(title) + '"><b>' + code + '</b> ' + esc(title) + ' <strong>' + ((c.categories || {})[code] ?? 0) + '</strong></button>').join('') + '</div>' +
     '<section class="card mcard"><div class="mtabs">' + tab('attention', 'Needs attention now (inactive on TN or APM)', attention ? attention.length : '…') + tab('events', 'Live events today', events.length + catChanges.length + (events.length >= 500 || catChanges.length >= 500 ? '+' : '')) + '</div>' +
@@ -507,7 +516,7 @@ function apmFullHtml(f, imei) {
     facts('Day totals', [['Running', i2.runningHours], ['Idle', i2.idleHours], ['Stopped', i2.stopHours], ['No data', i2.noDataHours], ['Started', i2.workStartAt], ['Last stop', i2.lastStopAt], ['Last stop at', i2.lastStopLocation],
       ['Position', i1.latitude == null ? null : i1.latitude + ', ' + i1.longitude], ['Odometer', i1.odometer], ['Overspeed', i2.overSpeedCount]], 'when read') +
     '</div>' +
-    ((info.sims || []).length ? '<h4 class="apm-h">SIMs</h4>' + smallTable(['Slot', 'Operator', 'Number', 'ICCID'], info.sims.map(s => [s.slot, s.vendor, s.number, s.iccid])) : '') +
+    ((info.sims || []).length ? '<h4 class="apm-h">SIMs</h4>' + '<div class="table-wrap"><table class="compact"><thead><tr><th>Slot</th><th>Operator</th><th>Number</th><th>ICCID</th><th>SIM make</th></tr></thead><tbody>' + info.sims.map(s => '<tr><td>' + [s.slot, s.vendor, s.number, s.iccid].map(v => esc(apmValue(v))).join('</td><td>') + '</td><td data-make="' + esc(s.slot) + '">…</td></tr>').join('') + '</tbody></table></div>' : '') +
     '<h4 class="apm-h">Firmware ' + esc(apmValue(d.firmwareVersion)) + ' · MCU ' + esc(apmValue(d.mcuVersion)) + '</h4>' +
     (history.length ? smallTable(['Part', 'Version', 'Before', 'First seen', 'Last seen', 'Source'], history) : '<p class="sub">No version history.</p>') +
     '<details class="apm-all"><summary>All fields (' + all.length + ')</summary><label class="check"><input type="checkbox" id="apm-empty"> Show ' + blank + ' empty fields</label>' +
@@ -516,7 +525,7 @@ function apmFullHtml(f, imei) {
 async function loadApmFull(imei, refresh) {
   const box = $('apm-full'); if (!box) return;
   const f = await api('/api/devices/' + encodeURIComponent(imei) + '/apm' + (refresh ? '/refresh' : ''), refresh ? {} : undefined);
-  if (box.isConnected && box.dataset.imei === imei) box.innerHTML = apmFullHtml(f, imei); // another device may have been opened meanwhile
+  if (box.isConnected && box.dataset.imei === imei) { box.innerHTML = apmFullHtml(f, imei); window.apmSimMakes?.(imei); } // another device may have been opened meanwhile
 }
 const yn = v => v == null ? '—' : v ? 'Yes' : 'No';
 async function loadEvidence(el) {
@@ -569,11 +578,14 @@ function setRange(from, to) { if (!from || !to || to < from) return; rFrom = fro
 const mask = u => u ? '•'.repeat(Math.max(3, u.length - 3)) + u.slice(-3) : '';
 async function renderSettings() {
   $('content').innerHTML = '<div class="loading"><span class="spin"></span>Loading…</div>';
-  if (status?.remote) sTab = 'health'; // remote viewers only get the health log
+  // Remote viewers only get the health log; a team lead also gets the command list, which the server lets them manage.
+  const lead = window.ME?.role === 'Lead';
+  if (status?.remote && !(lead && sTab === 'commands')) sTab = 'health';
   try {
     const remote = !!status?.remote;
     const [s, cr, st, iss, rv, cmds, phones] = await Promise.all([remote ? {} : api('/api/settings'), remote ? {} : api('/api/credentials'), remote ? { bytes: 0 } : api('/api/storage'),
       sTab === 'health' ? api('/api/issues?limit=40') : [], sTab === 'remote' ? api('/api/relay') : {}, sTab === 'commands' ? api('/api/followup/commands/all') : [], sTab === 'commands' && !remote ? api('/api/followup/phone').catch(() => []) : []]);
+    const apiKeys = sTab === 'apikeys' && !remote ? await api('/api/apikeys') : [];
     settingsCache = s; credsCache = cr;
     const num = (id, label, v, min, max, help) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="number" step="any" min="' + min + '" max="' + max + '" value="' + v + '">' + (help ? '<small class="sub">' + help + '</small>' : '') + '</div>';
     const cred = (id, name) => '<div class="cred-row"><strong>' + name + '</strong><input id="u-' + id + '" autocomplete="off" placeholder="' + esc(cr[id] ? 'Saved: ' + mask(cr[id]) + ' (type to change)' : 'Username') + '" aria-label="' + name + ' username">' +
@@ -616,6 +628,9 @@ async function renderSettings() {
         '<p class="sub">With a fingerprint saved, this PC trusts the relay only if its certificate matches it exactly. Leave it empty for a relay with a normal certificate.</p>' +
         '<label class="check"><input id="rv-login" type="checkbox"' + (rv.remoteLogin ? ' checked' : '') + '> Allow sign-in through the relay <span class="sub">(only with a wss:// address; passwords never travel over plain ws://)</span></label>' +
         '<div class="actions"><button class="button" data-action="save-relay">Save and connect</button>' + (rv.state === 'Busy' ? '<button class="button" data-action="relay-take">Take over here</button>' : '') + (rv.keySet ? '<button class="button secondary" data-action="relay-off">Turn off</button>' : '') + '</div></div></div>',
+      apikeys: '<div class="card"><div class="card-head"><h2>Data API keys</h2></div><div class="card-body"><p class="sub">A key lets another team\'s program read device status through the relay. It cannot change anything, and it never gets owner names, mobile numbers or addresses. Give each team its own key, so one can be cancelled alone. It works through the relay only while Remote viewer has Allow sign-in through the relay ticked.</p>' +
+        (apiKeys.length ? '<div class="table-wrap"><table class="compact"><thead><tr><th>Team</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>' + apiKeys.map(x => '<tr><td>' + esc(x.name) + '</td><td>' + esc(new Date(x.createdAt).toLocaleString()) + '</td><td>' + (x.lastUsed ? esc(new Date(x.lastUsed).toLocaleString()) : 'never') + '</td><td><button class="button danger" data-action="key-remove" data-id="' + x.id + '" data-label="' + esc(x.name) + '">Cancel key</button></td></tr>').join('') + '</tbody></table></div>' : '<p class="sub">No key yet.</p>') +
+        '<div class="actions"><label for="key-name">Team name</label><input id="key-name" maxlength="60" autocomplete="off"><button class="button" data-action="key-create">Create key</button></div><div id="key-new" role="status"></div></div></div>',
       commands: '<div class="card"><div class="card-head"><h2>Commands people may send</h2></div><div class="card-body"><p class="sub">Sent through APM Connect to a device that is online there. A command is one word: spaces are fine (tabs and line breaks are not). Support sees only the label. Commands start switched off.</p>' +
         '<div class="table-wrap"><table class="compact"><thead><tr><th>Label</th><th>Command</th><th>Who</th><th>Firmware</th><th>On</th><th></th></tr></thead><tbody>' +
         cmds.map(c => '<tr><td>' + esc(c.label) + '</td><td><code>' + esc(c.text) + '</code></td><td>' + ['Support', 'Lead', 'Admin'][c.who] + '</td><td>' + (c.takesFile ? 'yes' : '') + '</td><td><input type="checkbox" data-cmd-on="' + c.id + '"' + (c.active ? ' checked' : '') + ' aria-label="Switch ' + esc(c.label) + '"></td>' +
@@ -624,15 +639,15 @@ async function renderSettings() {
         '<label>Who may send <select name="who"><option value="0">Support, Lead, Admin</option><option value="1">Lead, Admin</option><option value="2">Admin only</option></select></label>' +
         '<label class="check"><input name="takesFile" type="checkbox"> Firmware command (put {file} where the file name goes)</label><label class="check"><input name="active" type="checkbox"> Switched on</label>' +
         '<button class="button" type="submit">Save command</button> <button class="button secondary" type="reset" id="cmd-reset">New</button></form></div></div>' +
-        '<div class="card"><div class="card-head"><h2>Firmware files (FOTA)</h2></div><div class="card-body"><p class="sub">The file name used in a firmware command depends on the device type: Neoway IMEIs start 8618500, all others are Quicktel. The FTP login is saved here, encrypted, and never shown.</p>' +
-        '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div><div class="field"><label for="m-neo">Neoway GPS firmware file (SET MOTA)</label><input id="m-neo" value="' + esc(s.motaFileNeoway || '') + '" placeholder="GPS module file"></div><div class="field"><label for="m-qt">Quicktel GPS firmware file (SET MOTA)</label><input id="m-qt" value="' + esc(s.motaFileQuicktel || '') + '" placeholder="GPS module file"></div>' +
+        (remote ? '' : '<div class="card"><div class="card-head"><h2>Firmware files (FOTA)</h2></div><div class="card-body"><p class="sub">The file name used in a firmware command depends on the device type: Neoway IMEIs start 8618500, all others are Quicktel. The version in the file name (QT_1.6.2.bin is 1.6.2) is the target: a device below it counts as older. The FTP login is saved here, encrypted, and never shown.</p>' +
+        '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div><div class="field"><label for="m-neo">Neoway GPS firmware file (SET MOTA)</label><input id="m-neo" value="' + esc(s.motaFileNeoway || '') + '" placeholder="e.g. GPS_0.1.5.bin"></div><div class="field"><label for="m-qt">Quicktel GPS firmware file (SET MOTA)</label><input id="m-qt" value="' + esc(s.motaFileQuicktel || '') + '" placeholder="e.g. GPS_0.1.5.bin"></div>' +
         '<div class="field wide"><label for="f-sim">Neoway GSM firmware file by SIM make (one line each, MAKE=file.bin)</label><textarea id="f-sim" rows="3" spellcheck="false">' + esc(s.fotaFilesBySimMake || '') + '</textarea><div class="sub">When this list is not empty, a Neoway SET FOTA command looks up the SIM make from the device ICCID and uses the file for that make. A make not listed here is refused. Empty = use the Neoway file above.</div></div><div class="field"><label for="f-simurl">SIM make service address</label><input id="f-simurl" value="' + esc(s.simMakeUrl || '') + '"></div>' +
         '<div class="field"><label for="f-host">FTP server address</label><input id="f-host" value="' + esc(s.fotaHost || '') + '"></div><div class="field"><label for="f-port">FTP port</label><input id="f-port" type="number" min="1" max="65535" value="' + (s.fotaPort || 21) + '"></div></div>' +
-        '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>' + smsCard,
+        '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>' + smsCard),
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
     };
-    $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (remote ? 'HEALTH' : 'SETTINGS') + '</div><h1>' + (remote ? 'Health log' : 'Settings &amp; connection') + '</h1></div><div class="seg">' +
-      (remote ? '' : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('commands', 'Commands') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('app', 'Application')) + '</div></div>' + body[sTab];
+    $('content').innerHTML = '<div class="page-head"><div><div class="eyebrow">' + (remote && !lead ? 'HEALTH' : 'SETTINGS') + '</div><h1>' + (remote ? (lead ? 'Settings' : 'Health log') : 'Settings &amp; connection') + '</h1></div><div class="seg">' +
+      (remote ? (lead ? tab('commands', 'Commands') + tab('health', 'Health') : '') : tab('logins', 'Logins') + tab('monitoring', 'Monitoring') + tab('commands', 'Commands') + tab('storage', 'Storage') + tab('health', 'Health') + tab('remote', 'Remote viewer') + tab('apikeys', 'Data API') + tab('app', 'Application')) + '</div></div>' + body[sTab];
   } catch (x) { $('content').innerHTML = '<p>' + esc(x.message) + '</p>'; }
 }
 function tnListNote(t) {
@@ -652,7 +667,7 @@ async function saveSettings() {
 }
 
 // ---------- Navigation and actions ----------
-const titles = { sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', access: 'Access', smart: 'Smart summary', sop: 'Checklist' };
+const titles = { firmware: 'Firmware update', sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', access: 'Access', smart: 'Smart summary', sop: 'Checklist' };
 // A "Loading…" cover appears only when a page takes more than about a second, so quick pages do not flicker.
 let loadingTimer;
 function loadingWhile(fn) {
@@ -664,7 +679,7 @@ function loadingWhile(fn) {
 function setView(v) {
   view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page', 'smart-page');
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === (v === 'followup' ? 'mywork' : v)));
-  loadingWhile(({ sendcmd: () => window.renderSendCommand(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), smart: () => window.renderSmart(), access: () => window.renderAccess(), sop: () => window.renderSop() })[v]);
+  loadingWhile(({ sendcmd: () => window.renderSendCommand(), firmware: () => window.renderFirmware(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), smart: () => window.renderSmart(), access: () => window.renderAccess(), sop: () => window.renderSop() })[v]);
   if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {
@@ -718,6 +733,8 @@ document.addEventListener('click', async e => {
     else if (a === 'cat-recalc') { t.disabled = true; const r = await api('/api/categories/recalculate', {}); toast('Categories recalculated for ' + r.devices + ' devices.'); await poll(true); renderDevices(); }
     else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value, remoteLogin: $('rv-login').checked, certSha256: $('rv-pin').value.trim() }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
     else if (a === 'relay-take') { if (!confirm('Take the relay from the other PC? That PC loses the remote viewer until you switch this one off.')) return; await api('/api/relay/takeover', {}); toast('Taking over the relay…'); setTimeout(renderSettings, 3000); }
+    else if (a === 'key-create') { const k = await api('/api/apikeys', { name: $('key-name').value }); await renderSettings(); $('key-new').innerHTML = '<p><strong>Key for ' + esc(k.name) + '. Copy it now: it is not shown again.</strong></p><input class="mono" readonly value="' + esc(k.key) + '" aria-label="New API key" size="60">'; $('key-new').querySelector('input').select(); }
+    else if (a === 'key-remove') { if (!confirm('Cancel the key for ' + p.label + '? Their program stops getting data.')) return; await api('/api/apikeys/' + p.id + '/remove', {}); toast('Key cancelled.'); renderSettings(); }
     else if (a === 'relay-off') { if (!confirm('Turn off the remote viewer? The remote page will show "offline".')) return; await api('/api/relay', { off: true }); toast('Remote viewer turned off.'); renderSettings(); }
     else if (a === 'save-cred') {
       const id = p.p, username = $('u-' + id).value.trim() || credsCache[id] || '';

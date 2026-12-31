@@ -160,7 +160,7 @@ private fun askBattery(ctx: android.content.Context) {
 private fun stateInfo(e: Entry): Triple<ImageVector, Color, String> = when (e.state) {
     "replied" -> Triple(Icons.Default.CheckCircle, Ok, "Device replied")
     "sent" -> Triple(Icons.Default.Refresh, Brand, "Sent, waiting for the reply")
-    "noreply" -> Triple(Icons.Default.Info, Warn, "Sent, no reply in 10 minutes")
+    "noreply" -> Triple(Icons.Default.Info, Warn, "Sent, no reply in 30 minutes")
     "failed" -> Triple(Icons.Default.Warning, Bad, "Failed")
     else -> Triple(Icons.Default.Send, Brand, "Sending")
 }

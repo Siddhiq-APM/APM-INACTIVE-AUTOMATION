@@ -69,7 +69,7 @@ public static class AuthApi
         app.MapPost("/api/auth/password", (HttpContext c, PasswordBody b) => Run(c, () => flow.ChangePassword(Who(c)!, b.Current ?? "", b.Next ?? "", now())));
         app.MapGet("/api/me", (HttpContext c) => Run(c, () => flow.Me(Who(c)!)));
 
-        // Admin only (the guard). From 2.21 also through the relay, which refuses these POSTs unless the viewer is on https.
+        // Lead and admin (deactivate and access: admin). From 2.21 also through the relay, which refuses these POSTs unless the viewer is on https.
         app.MapGet("/api/users", (HttpContext c) => Run(c, flow.List));
         app.MapPost("/api/users", (HttpContext c, NewUserBody b) => Run(c, () => flow.CreateUser(Who(c)!, b.Username ?? "", b.DisplayName ?? "", b.Role ?? "")));
         app.MapPost("/api/users/{id:long}/approve", (HttpContext c, long id, ApproveBody b) => Run(c, () => flow.Approve(Who(c)!, id, b.Role ?? "")));

@@ -24,6 +24,12 @@ static class RelayTests
         }
         // Every script the sign-in page adds must reach a remote viewer too (qr.js was missing: no QR code on the website).
         var repo = new DirectoryInfo(AppContext.BaseDirectory); while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "Relay.cs"))) repo = repo.Parent;
+        // Screen files asked for with ?v= are kept by the browser for a day, so every tag must be this release's
+        // version: an unchanged tag left the old screens running on a new server (the Data API tab never appeared).
+        var release = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(repo!.FullName, "ApmIa.csproj")), "<Version>(.+)</Version>").Groups[1].Value;
+        foreach (var page in new[] { "index.html", "login.js" })
+            foreach (System.Text.RegularExpressions.Match tag in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(repo.FullName, "wwwroot", page)), @"\?v=([\w.-]+)"))
+                T.Equal(release, tag.Groups[1].Value, "release tag in " + page);
         var scripts = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(repo!.FullName, "wwwroot", "login.js")), @"'(/[\w.-]+\.js)\?v=");
         T.True(scripts.Count >= 3, "found the scripts login.js loads");
         foreach (System.Text.RegularExpressions.Match m in scripts) T.True(RelayRules.Allowed("GET", m.Groups[1].Value + "?v=1"), "allowed " + m.Groups[1].Value);

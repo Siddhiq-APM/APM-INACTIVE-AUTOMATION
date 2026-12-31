@@ -267,7 +267,13 @@ def scenario(data_dir, restart):
     check("support opens its follow-up", code == 200 and opened["category"] == "A2", (code, opened))
     SESSION["cookie"] = sup3
     check("another support user cannot open it (403)", call(f"/api/followup/{dev}/open", {}, "POST")[0] == 403)
-    check("nor check it (403)", call(f"/api/followup/{dev}/check", {}, "POST")[0] == 403)
+    check("but may look at its data", call(f"/api/followup/device/{dev}")[0] == 200 and call(f"/api/followup/contact/{dev}")[0] == 200)
+    code, got = call("/api/followup/claim-imeis", {"imeis": [dev, "999999999999999"]}, "POST")
+    check("take by IMEI refuses a held and an unknown device", code == 200 and got["taken"] == [] and len(got["refused"]) == 2, (code, got))
+    code, team = call("/api/followup/team")
+    check("team page data carries progress and closed-by-status lists", code == 200 and team["progress"] == [] and call("/api/followup/performance")[1]["byStatus"] == [], team)
+    code, shut = call("/api/followup/closed")
+    check("closed-by-me list answers", code == 200 and shut == [], (code, shut))
     SESSION["cookie"] = sup2
     view = call(f"/api/followup/{dev}")[1]
     code, dd = call(f"/api/followup/device/{dev}")
@@ -277,9 +283,6 @@ def scenario(data_dir, restart):
     mine_rows = call("/api/followup/mine")[1]
     check("My work rows carry the note summary", mine_rows and mine_rows[0]["notes"] == 0 and mine_rows[0]["outcome"] is None, mine_rows)
     check("My work rows carry the device data", mine_rows and "mainVolts" in mine_rows[0]["data"], mine_rows)
-    SESSION["cookie"] = sup3
-    check("another support user cannot read its data or raw packets (403)", call(f"/api/followup/device/{dev}")[0] == 403 and call(f"/api/followup/device/{dev}/raw")[0] == 403)
-    SESSION["cookie"] = sup2
     # ---- commands: the list, one send, a bulk of two ----
     SESSION["cookie"] = lead
     code, made = call("/api/followup/commands", {"label": "Smoke read", "text": "SMOKEREAD", "who": 0, "takesFile": False, "active": True}, "POST")
@@ -315,6 +318,7 @@ def scenario(data_dir, restart):
     result = wait_for("fresh check finishes", lambda: call(f"/api/followup/check/{check_id}")[1].get("result"), 90)
     check("fresh check: TN and APM both live", result["tn"] == "Active" and result["apm"] == "Active", result)
     check("fresh check again within a minute is refused (400)", call(f"/api/followup/{dev}/check", {}, "POST")[0] == 400)
+    check("the team page lists it as in progress", [p["imei"] for p in call("/api/followup/team")[1]["progress"]] == [dev])
     first = view["steps"][0]["code"]
     check("tick a step", call(f"/api/followup/{view['open']['id']}/tick", {"step": first, "done": True}, "POST")[0] == 200)
     view = call(f"/api/followup/{dev}")[1]
@@ -366,7 +370,7 @@ def scenario(data_dir, restart):
     check("lead reads the team page", len(call("/api/followup/team")[1]["rows"]) >= 4)
     check("lead downloads the follow-up report", fetch_bytes("/api/followup/report.xlsx")[:2] == b"PK")
     ov = call("/api/followup/overview")[1]
-    check("lead reads the overview (9 categories, devices counted)", len(ov["categories"]) == 9 and ov["totalDevices"] >= 1, ov)
+    check("lead reads the overview (10 categories, devices counted)", len(ov["categories"]) == 10 and ov["totalDevices"] >= 1, ov)
     tk = call("/api/followup/tracker?size=5")[1]
     check("lead reads the tracker", tk["total"] >= 1 and len(tk["rows"]) <= 5 and "imei" in tk["rows"][0], tk)
     check("tracker filter by a category with no devices is empty", call("/api/followup/tracker?category=A2&status=watching")[1]["total"] == 0)

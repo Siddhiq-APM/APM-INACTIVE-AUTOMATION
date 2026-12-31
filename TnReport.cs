@@ -74,7 +74,7 @@ public static class StatusNow
         }
         var states = s.Devices.ToDictionary(d => d.Imei, s.StateOf);
         var view = TnReportMath.Cross(report, s, now, null, false);
-        var inReport = report.Rows.Select(r => r.Imei).Where(i => states.ContainsKey(i)).ToList();
+        var inReport = report.Rows.Select(r => r.Imei).Where(i => states.TryGetValue(i, out var x) && !x.Untagged).ToList();
         static string Main(IEnumerable<string>? codes) => (codes is null ? null : ApmIa.Categories.MainCategory(codes)) ?? "None";
         string StartOf(string imei) => loops is { Count: > 0 } ? Main(loops[0].Open.GetValueOrDefault(imei)?.Keys) : Main(s.Categories.GetValueOrDefault(imei)?.Keys);
         string FinalOf(string imei) => Main(s.Categories.GetValueOrDefault(imei)?.Keys);

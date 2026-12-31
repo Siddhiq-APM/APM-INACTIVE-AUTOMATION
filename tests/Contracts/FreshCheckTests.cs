@@ -57,6 +57,11 @@ static class FreshCheckTests
         T.True(r.ApmLastDataAt is not null, "the check reports when APM last received data");
         T.True(sink.Got.Any(x => x.Imei == A && x.Server == Server.Apm && x.Status == Status.Active), "reading_written_to_history");
         T.Equal(r.At, svc.Latest(A)!.At, "the server remembers the latest check for closing");
+        var saved = store.Read().LastChecks[A];
+        T.Equal(r.At, saved.At, "last check is saved");
+        T.True(saved.Tn == Status.Active && saved.Apm == Status.Active && saved.TnAnswered, "with both statuses");
+        T.Equal(r.ApmLastDataAt, saved.ApmLastDataAt, "with the APM data time");
+        T.True(saved.Categories.Count == 0, "with the category now");
 
         // TN fails: Unknown, never Inactive
         var q2 = new TnQueue();
@@ -65,6 +70,9 @@ static class FreshCheckTests
         r = await svc.RunAsync(me, A, default); await tn2;
         T.Equal(Status.Unknown, r.Tn, "tn_failure_is_unknown_not_inactive"); T.Equal("failed", r.TnState, "says failed");
         T.False(r.CategoriesNow.Contains("A1"), "no A1 from a failed read");
+        T.True(!store.Read().LastChecks[A].TnAnswered && store.Read().LastChecks[A].Tn == Status.Unknown, "a failed TN read is saved as no answer");
+        await store.UpdateAsync(s => 0, false, default);
+        T.True(store.Read().LastChecks.ContainsKey(A), "an unrelated update keeps it");
 
         // TN never answers: failed after the wait, still Unknown
         svc = new FreshCheckService(new Apm(DateTimeOffset.UtcNow.AddMinutes(-1)), new Sink(), new TnQueue(), store, new JournalStore(store), TimeSpan.FromMilliseconds(300));
