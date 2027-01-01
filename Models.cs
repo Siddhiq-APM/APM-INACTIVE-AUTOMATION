@@ -34,7 +34,9 @@ public sealed record MonitorSettings(double TnCutoffHours = 2, double ApmCutoffH
     int GsmWeakBelow = 10, double BatteryLowVolts = 3.6, bool AutoStart = true, bool Sound = true, int WorkerCount = 10,
     int CatOfflineDays = 10, double CatBatteryHours = 6, int CatFlapCount = 3, int CatCsqBelow = 12, int CatSatsBelow = 7, double CatMainVoltsBelow = 10,
     bool UseTnList = false, string FotaFileNeoway = "", string FotaFileQuicktel = "", string FotaHost = "", int FotaPort = 21, string MotaFileNeoway = "", string MotaFileQuicktel = "",
-    string SimMakeUrl = "http://78.46.190.117:50001/api/sim/simmake/", string FotaFilesBySimMake = "IDEMIA3P=FV_TN1_1.6.4_ID3.bin\nGND=FV_TN1_1.6.4_GND.bin");
+    string SimMakeUrl = "http://78.46.190.117:50001/api/sim/simmake/", string FotaFilesBySimMake = "IDEMIA3P=FV_TN1_1.6.4_ID3.bin\nGND=FV_TN1_1.6.4_GND.bin",
+    // Quicktel GSM firmware below this file's version is updated to it first, then to the normal file.
+    string FotaFirstFileQuicktel = "", string FotaFirstCommand = "SET FOTA {fota},{file}");
 /// <summary>Chrome TN workers: ports 9323.. one per slot. Arrays are sized for Max; only the first Count are used.</summary>
 public static class Workers
 {

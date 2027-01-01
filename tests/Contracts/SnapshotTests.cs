@@ -66,8 +66,8 @@ static class SnapshotTests
             System.Xml.Linq.XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"; return [.. System.Xml.Linq.XDocument.Load(st).Descendants(ns + "row").Select(r => r.Descendants(ns + "t").Select(x => x.Value).ToArray())]; }
         var per = Sh(2); var devs = Sh(4);
         T.True(per.Count == 2 && per[1][0] == "sam" && per[1][1] == "2" && per[1][2] == "1" && per[1][5] == "1", "sam: 2 devices worked, 1 made live, 1 command sent");
-        T.True(devs.Any(r => r[1] == d && r[3].StartsWith("Made live")), "the closed-live device is listed with its result");
-        T.True(devs.Any(r => r[4].Contains("Get vehicle status -> Command sent. GPRS ACTIVE")), "the command name and the answer are listed, not the command text");
+        T.True(devs.Any(r => r[1] == d && r[5].StartsWith("Made live")), "the closed-live device is listed with its result");
+        T.True(devs.Any(r => r.Any(c => c.Contains("Get vehicle status -> Command sent. GPRS ACTIVE"))), "the command name and the answer are listed, not the command text");
         var supportWb = rep.Workbook(a, day, day.AddDays(1), null, store.Read()).Bytes; T.True(supportWb.Length > 0, "support gets their own");
         SqliteConnection.ClearAllPools();
     }

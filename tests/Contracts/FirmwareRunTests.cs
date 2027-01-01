@@ -46,6 +46,11 @@ static class FirmwareRunTests
         T.Equal("1.6.4", ReplyRules.Version("IMEI:1\nVER:1.6.4\nIP:10.1.1.1."), "version beside an IP");
         T.Null(ReplyRules.Version("HW 1.0.0 SW 1.6.4"), "two versions: not guessed");
 
+        // a real reply seen on 1 Jan 2027: the device labels its GSM firmware FirVer
+        const string Real = "FirVer = TN1_1.6.4\nBuild Date - Dec 17 2026 12:32:12\nSIM Make: AUTO_GND_IDEMIA (AUTO3P)\nProfile: 3 (AIRTEL)\nBinary Size - 60120\nCheckSum 0x51AC";
+        T.Equal("1.6.4", ReplyRules.Firmware(Real), "FirVer reply"); T.False(ReplyRules.Failed(Real), "not a failure");
+        T.Null(ReplyRules.Firmware("DOWNLOADING FV_TN1_1.6.4_GND.bin"), "a file name is not FirVer");
+
         // ---- the target is the version in the file's name ----
         T.Equal("1.6.4", SimFiles.VersionOf("FV_TN1_1.6.4_GND.bin"), "the version in the name, not the 1 of TN1");
         T.Equal("0.1.5", SimFiles.VersionOf("GPS_V0.1.5.bin"), "with a V");
@@ -97,7 +102,7 @@ static class FirmwareRunTests
             File.WriteAllText(Path.Combine(dir, "apm-details", i + ".json"), "{\"at\":\"2026-12-30T05:00:00+00:00\",\"device\":{\"deviceInfo\":{\"sims\":[{\"slot\":1,\"vendor\":\"Airtel\",\"number\":\"1000000000001\"}" +
                 (i == TwoSim ? ",{\"slot\":2,\"vendor\":\"Airtel\",\"number\":\"1000000000002\"}" : "") + "]}}}");
         var (phone, _) = sms.Pair(sms.NewCode(lead, now), "Lead phone", now);
-        var apm = new Apm();
+        var apm = new Apm(); apm.Offline.Add(Off);
         var runs = new FirmwareRuns(db, cmdSvc, cmds, sms, apm, store, details, makes, audit, () => now);
         void Versions(string imei, string? gsm, string? mcu) => apm.Now[imei] = (gsm, mcu);
         foreach (var i in all) Versions(i, i == Current ? "1.6.4" : "1.6.2", i == Current ? "0.1.5" : "0.1.3");
@@ -128,10 +133,26 @@ static class FirmwareRunTests
         T.True(found.Rows.All(x => x.Imei != Current && x.Imei != Off), "without a list, current and offline devices are not offered");
         var listed = await runs.CheckAsync(lead, req with { Text = string.Join('\n', all) + "\n999999999999999\nabc" }, now);
         string? Why(string i) => listed.Rows.Single(x => x.Imei == i).Reason;
-        T.Equal("Offline.", Why(Off), "offline"); T.Equal("Already on the target version.", Why(Current), "current");
+        // by SMS an offline device is still updated (its data link can be down while SMS works); the APM API cannot reach it
+        var offRow = listed.Rows.Single(x => x.Imei == Off);
+        T.True(offRow.Result != "skip" && offRow.Reason!.StartsWith("Offline (last data ") && offRow.Reason.EndsWith("goes by SMS."), "SMS: not skipped, and says why: " + offRow.Reason);
+        var byApm = (await runs.CheckAsync(lead, req with { Channel = "apm", Imeis = [Off] }, now)).Rows[0];
+        T.True(byApm.Result == "skip" && byApm.Reason!.StartsWith("Offline: last data "), "APM API: skipped with the last data time: " + byApm.Reason);
+        T.Equal("Already on the target version.", Why(Current), "current");
         T.True(Why(NoSim)!.Contains("No SIM number"), "no number"); T.Equal(2, listed.Rows.Single(x => x.Imei == TwoSim).Sims.Count, "two SIMs to pick from");
+        apm.Offline.Add(Current);
+        T.Equal("Already on the target version.", (await runs.CheckAsync(lead, req with { Channel = "apm", Imeis = [Current] }, now)).Rows[0].Reason, "on the target: said even when offline");
+        apm.Offline.Remove(Current);
         T.Equal("Not in the app.", Why("999999999999999"), "unknown"); T.Equal(1, listed.Bad.Count, "bad entry reported");
         T.True((await Refused(() => runs.CheckAsync(sup, req, now)))!.StartsWith("forbidden"), "support cannot");
+
+        // ---- listed devices are read from APM now: a saved reading may be old ----
+        apm.Offline.Remove(Off);
+        T.True((await runs.CheckAsync(lead, req with { Imeis = [Off] }, now)).Rows[0].Result != "skip", "online on APM now, though the saved reading is an hour old");
+        apm.Silent.Add(Off);
+        var quiet = (await runs.CheckAsync(lead, req with { Channel = "apm", Imeis = [Off] }, now)).Rows[0].Reason!;
+        T.True(quiet.StartsWith("APM did not answer. Check again (last data "), "APM does not answer: says so, not just Offline: " + quiet);
+        apm.Silent.Clear(); apm.Offline.Add(Off);
 
         // ---- a file name without a version stops the run ----
         await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFileQuicktel = "QT.bin" }; return 0; }, false, default);
@@ -287,6 +308,62 @@ static class FirmwareRunTests
         await Tick(2); await Tick(31);
         T.Equal("unconfirmed", Row(mute, A).State, "APM never answers: the row still ends");
         apm.Silent.Clear();
+
+        // ---- an offline device really is sent its command by SMS ----
+        await Reset(); apm.Offline.Add(A); jobs.Remove(A);
+        var gone = await runs.StartAsync(lead, new("all", "FOTA", "sms", Imeis: [A], ConfirmCount: 1), now);
+        await Tick(2); await Phone(); await Tick();
+        T.True(jobs.TryGetValue(A, out var sentOff) && sentOff.Text.StartsWith("SET FOTA "), "sent by SMS though APM shows it offline: " + Row(gone, A).Reason);
+        await Finish(gone); apm.Offline.Remove(A);
+
+        // ---- the FirVer reply to the update command itself completes the row, though APM still shows the old version ----
+        var told = await Begin(A, "FOTA", "sms");
+        await Tick(2); await Phone(); await Tick();
+        await Answer(A, Real); await Tick(1);
+        T.Equal("updated", Row(told, A).State, "FirVer reply proves it");
+
+        // ---- older than 1.6.2: that file first, then the target once the device is back online on it ----
+        async Task On(string imei, string gsm) { await Reset(); Versions(imei, gsm, null); await store.UpdateAsync(s => { s.Info[imei] = s.Info[imei] with { At = now, Firmware = gsm }; return 0; }, false, default); }
+        var older = new FirmwareRequest("all", "FOTA", "sms", Imeis: [A], ConfirmCount: 1, Older: true);
+        await On(A, "1.5.7");
+        T.True((await runs.CheckAsync(lead, older, now)).Problems.Any(x => x.Contains("older than")), "no first file set: says so");
+        await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFirstFileQuicktel = "QT_1.6.2.bin" }; return 0; }, false, default);
+        var plan = (await runs.CheckAsync(lead, older, now)).Rows[0];
+        T.Equal("1.6.2", plan.Via, "goes through 1.6.2"); T.Equal("QT_1.6.2.bin, QT_1.6.4.bin", plan.Files, "both files shown");
+        T.Equal("QT_1.6.4.bin", (await runs.CheckAsync(lead, older with { Older = false }, now)).Rows[0].Files, "unticked: one step, as before");
+        T.Equal("QT_9.9.bin", (await runs.CheckAsync(lead, older with { OlderFile = "QT_1.6.3.bin" }, now)).Rows[0].Files.Replace("QT_1.6.3.bin, QT_1.6.4.bin", "QT_9.9.bin"), "a typed file wins over the setting");
+
+        var steps = await runs.StartAsync(lead, older, now);
+        await Tick(2); await Phone(); await Tick();
+        T.True(jobs[A].Text.StartsWith("SET FOTA 10.1.1.1,21,ftpuser,") && jobs[A].Text.EndsWith(",QT_1.6.2.bin"), "step 1 sends the older file");
+        apm.Offline.Add(A);
+        await Answer(A, "FirVer = TN1_1.6.2"); await Tick(1); await Tick(3); await Phone();
+        T.Equal("running", Row(steps, A).State, "on 1.6.2 but not back online: waits");
+        T.True(Row(steps, A).Stage.Contains("1.6.2"), "says what it waits for: " + Row(steps, A).Stage);
+        T.True(jobs[A].Text.EndsWith(",QT_1.6.2.bin"), "nothing more sent while offline");
+        apm.Offline.Remove(A); Versions(A, "1.6.2", null);
+        await Tick(3); await Phone(); await Tick();
+        T.True(jobs[A].Text.EndsWith(",QT_1.6.4.bin"), "step 2 sends the target: " + Row(steps, A).Stage);
+        await Answer(A, "FirVer = TN1_1.6.4"); await Tick(1);
+        T.Equal("updated", Row(steps, A).State, "done"); T.Equal("1.5.7", Row(steps, A).GsmBefore, "where it started"); T.Equal("1.6.4", Row(steps, A).GsmAfter, "where it ended");
+
+        await On(A, "1.6.2");
+        T.Equal("QT_1.6.4.bin", (await runs.CheckAsync(lead, older, now)).Rows[0].Files, "already on 1.6.2: straight to the target");
+
+        // a row of a plain run can be retried with the older file first
+        await On(A, "1.5.7");
+        var plain = await runs.StartAsync(lead, older with { Older = false }, now);
+        await runs.StopAsync(lead, plain, now);
+        await runs.RetryAsync(lead, plain, [A], now, older: true);
+        await Tick(2); await Phone(); await Tick();
+        T.True(jobs[A].Text.EndsWith(",QT_1.6.2.bin"), "retried with the older file");
+        await Finish(plain);
+
+        // a FirVer answer to a command sent by hand counts too
+        now = now.AddHours(1);
+        await sms.QueueAsync(lead, B, cmds.List(Role.Admin).Single(c => c.Text == "GETVDETAILS").Id, now, null, default);
+        await Phone(); await Answer(B, "FirVer = TN1_1.6.4");
+        T.Equal("1.6.4", runs.Known(B, "FOTA"), "read from a reply outside any run");
 
         // ---- SIM make: read once, shown, and a filter for Neoway ----
         File.WriteAllText(Path.Combine(dir, "apm-details", Neo + ".json"), "{\"at\":\"2026-12-30T05:00:00+00:00\",\"device\":{\"deviceInfo\":{\"sims\":[{\"slot\":1,\"vendor\":\"Airtel\",\"number\":\"1000000000001\",\"iccid\":\"8991000000000000001\"}]}}}");

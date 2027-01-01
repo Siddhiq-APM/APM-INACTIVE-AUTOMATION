@@ -112,6 +112,9 @@ public static partial class Api
         if (s.FotaHost.Length > 200 || s.FotaHost.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ',')) return "FOTA server address cannot contain spaces or commas.";
         if (s.FotaPort is < 1 or > 65535) return "FOTA port must be 1-65535.";
         if (SimFiles.TableError(s.FotaFilesBySimMake) is { } e5) return e5;
+        if (FotaFileError(s.FotaFirstFileQuicktel) is { } e6) return "First-step firmware file: " + e6;
+        if (s.FotaFirstFileQuicktel.Length > 0 && SimFiles.VersionOf(s.FotaFirstFileQuicktel).Length == 0) return "First-step firmware file: put its version in the name, like QT_1.6.2.bin.";
+        if (!s.FotaFirstCommand.StartsWith("SET FOTA ", StringComparison.Ordinal) || CommandText.Check(s.FotaFirstCommand, true) is not null) return "First-step command must start with SET FOTA and hold one {file}.";
         if (s.SimMakeUrl.Length > 200 || !Uri.TryCreate(s.SimMakeUrl, UriKind.Absolute, out var su) || su.Scheme is not ("http" or "https") || s.SimMakeUrl.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))) return "SIM make address must be a web address starting with http:// or https://.";
         return null;
     }
@@ -147,6 +150,14 @@ public static partial class Api
 
     /// <summary>Why a device is down right now: server side first (one server still receives), then what its
     /// last APM packet shows. Order is the order the dashboard groups them in.</summary>
+    /// <summary>Live monitor: a device TN now shows untagged is out of today's "went offline / came online" tiles and out of the live feed.
+    /// Its history stays in the journal and in reports.</summary>
+    public static IEnumerable<MonitorEvent> TaggedOnly(AppState s, IEnumerable<MonitorEvent> events)
+    {
+        var untagged = s.Devices.Where(d => d.Untagged).Select(d => d.Imei).ToHashSet();
+        return events.Where(e => !untagged.Contains(e.Imei));
+    }
+
     public static (string Key, string Label)? Cause(DeviceState st, DeviceInfo? i, MonitorSettings s)
     {
         bool tnOff = st.Tn.Confirmed == Status.Inactive, apmOff = st.Apm.Confirmed == Status.Inactive;
@@ -184,7 +195,7 @@ public static partial class Api
             var now = DateTimeOffset.UtcNow;
             var s = store.Read();
             var states = s.Devices.Where(d => !d.Untagged).Select(s.StateOf).ToList(); // untagged devices are counted apart
-            var today = await TodayEvents(ct);
+            var today = TaggedOnly(s, await TodayEvents(ct)).ToList();
             var remote = req.Headers["X-ApmIa-Remote"] == "1"; // asked through the remote viewer relay: the page shows view only
             var onTn = s.Devices.Where(d => !d.OffTn && !d.Untagged).Select(s.StateOf).ToList(); // a device TN no longer lists is not a TN device
             var ages = onTn.Where(d => d.Tn.LastCheckedAt is not null).Select(d => (now - d.Tn.LastCheckedAt!.Value).TotalMinutes).ToList();
@@ -382,6 +393,8 @@ public static partial class Api
             var events = await journal.ReadEventsAsync(from, to, ct);
             // Each event also carries the device's current TN and APM state, so the feed answers "what does the other server say now?".
             var snapshot = store.Read();
+            // No dates asked: this is Live monitor's own feed. A dated request (Reports) keeps the full history.
+            if (!req.Query.ContainsKey("from") && !req.Query.ContainsKey("to")) events = [.. TaggedOnly(snapshot, events)];
             var list = new List<System.Text.Json.Nodes.JsonObject>();
             foreach (var e in events.Where(e => (server is null || e.Server == server) && (direction is null || e.Direction == direction) && (since is null || e.ConfirmedAt > since))
                 .OrderByDescending(e => e.ConfirmedAt).Take(MaxEvents))
@@ -436,7 +449,7 @@ public static partial class Api
             var data = Reports.SummaryData(range, history, snapshot, from, to, today, catChanges, null, loops);
             if (categoriesOnly) data = Reports.CategoryData(data);
             data = Reports.ForDownload(data);
-            if (!categoriesOnly) data = data with { Sheets = [.. data.Sheets, ("Device details", Reports.DetailRows(snapshot, details.Read))] };
+            if (!categoriesOnly) data = Reports.WithDeviceDetails(data, Reports.DetailRows(snapshot, details.Read));
             return Results.File(await Reports.RenderAsync(data, options.PythonExecutable, env.ContentRootPath, ct),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"apm-ia-{(categoriesOnly ? "categories" : "summary")}_{from:yyyy-MM-dd}_to_{to:yyyy-MM-dd}.xlsx");
         }

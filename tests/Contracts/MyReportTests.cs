@@ -63,6 +63,14 @@ static class MyReportTests
         var denied = false; try { rep.Workbook(a, day, day, b.UserId); } catch (ForbiddenException) { denied = true; }
         T.True(denied, "support cannot download another person's workbook");
 
+        // the versions APM gave sit beside each IMEI on the Devices sheet
+        var apm = new ApmDetails(dir);
+        apm.Save(Imei(0), "{\"device\":{\"firmwareVersion\":\"1.6.4\",\"mcuVersion\":\"V0.1.5\"}}", T0);
+        wb = new MyReports(db, apm).Workbook(a, day, day, null).Bytes;
+        devs = Sh(4);
+        T.Equal("Person,IMEI,GSM version (APM),MCU version (APM),Category", string.Join(",", devs[0].Take(5)), "version columns beside the IMEI");
+        T.Equal($"{Imei(0)},1.6.4,V0.1.5", string.Join(",", devs[1].Skip(1).Take(3)), "APM's versions");
+
         // a sign-out from an earlier session, then signed in again and still working: what the app wrote by itself does not count
         foreach (var (action, minute) in new[] { ("logout", 5), ("login", 20), ("followup.entry", 40), ("sms.result", 300), ("command.auto", 310) })
             audit.Write(b.UserId, action, null, null, T0.AddMinutes(minute));

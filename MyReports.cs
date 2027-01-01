@@ -4,7 +4,7 @@ namespace ApmIa;
 
 /// <summary>A person's follow-up report, built from the notes they wrote. Support sees only their own; Lead and Admin see everyone, or one person.
 /// Counts only: no remarks, no customer details.</summary>
-public sealed class MyReports(FollowupDb db)
+public sealed class MyReports(FollowupDb db, ApmDetails? apm = null)
 {
     static readonly TimeSpan Ist = TimeSpan.FromHours(5.5);
     static DateTimeOffset Start(DateOnly d) => new(d.ToDateTime(TimeOnly.MinValue), Ist);
@@ -100,13 +100,20 @@ public sealed class MyReports(FollowupDb db)
             var cat = state.Categories.TryGetValue(imei, out var open) ? ApmIa.Categories.MainCategory(open.Keys) : null;
             return $"Yes: {(tn && apm ? "TN and APM" : tn ? "TN" : "APM")} inactive" + (cat is not null ? $" · {cat}: {(FollowupLists.Actions.TryGetValue(cat, out var a) ? a.Rule : "")}" : "");
         }
-        var devices = new List<string[]> { new[] { "Person", "IMEI", "Category", "Result", "Commands sent", "Went offline again", "Came online by itself", "Still inactive now, and why" } };
+        (string Gsm, string Mcu) Versions(string imei)
+        {
+            if (apm?.Read(imei) is not { } saved) return ("", "");
+            var read = ApmVersionSource.Read(saved.Device, saved.At);
+            return (read.Gsm ?? "", read.Mcu ?? "");
+        }
+        var devices = new List<string[]> { new[] { "Person", "IMEI", "GSM version (APM)", "MCU version (APM)", "Category", "Result", "Commands sent", "Went offline again", "Came online by itself", "Still inactive now, and why" } };
         var people = new Dictionary<string, int[]>(); // devices, made live, offline again, came back, commands, still inactive
         foreach (var w in worked)
         {
             var live = w[4] is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn;
             var sent = cmds[w[0]].ToList(); var off = relapsed[(w[1], w[6])].ToList(); var back = cameBack[(w[1], w[6])].ToList(); var still = StillInactive(w[1]);
-            devices.Add([w[3], w[1], w[2], w[5].Length == 0 ? "Open" : live ? "Made live: " + w[4] : "Closed: " + w[4], string.Join("; ", sent),
+            var (gsm, mcu) = Versions(w[1]);
+            devices.Add([w[3], w[1], gsm, mcu, w[2], w[5].Length == 0 ? "Open" : live ? "Made live: " + w[4] : "Closed: " + w[4], string.Join("; ", sent),
                 off.Count > 0 ? "Yes, " + Hm(off[^1]) + " on " + off[^1].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "", back.Count > 0 ? "Yes, " + Hm(back[^1]) + " on " + back[^1].ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "", still]);
             var p = people.TryGetValue(w[3], out var arr) ? arr : people[w[3]] = new int[6];
             p[0]++; p[1] += live ? 1 : 0; p[2] += off.Count > 0 ? 1 : 0; p[3] += back.Count > 0 ? 1 : 0; p[4] += sent.Count; p[5] += still.StartsWith("Yes") ? 1 : 0;

@@ -1103,30 +1103,80 @@
     try { cmdBatch = await api('/api/followup/command/batch/' + s.dataset.cmdStop + '/stop', {}); drawBatch(); } catch (x) { toast(x.message, true); }
   });
   // ---------- Firmware update (lead and admin): bulk FOTA / MOTA ----------
-  const FWSTATE = { waiting: ['Waiting', 'idle'], running: ['Running', 'idle'], updated: ['Updated', 'ok'], failed: ['Failed', 'bad'], unconfirmed: ['Not confirmed', 'warn'], review: ['Needs review', 'warn'], skipped: ['Skipped', 'idle'] };
+  const FWSTATE = { waiting: ['Waiting', 'idle'], running: ['Running', 'idle'], updated: ['Updated', 'ok'], failed: ['Failed', 'bad'], unconfirmed: ['Not confirmed', 'warn'], review: ['Needs review', 'warn'], current: ['Already updated', 'ok'], skipped: ['Skipped', 'idle'] };
+  const FWCURRENT = 'Already on the target version.'; // nothing to send: shown as its own group, not as skipped
   const FWRETRY = ['failed', 'unconfirmed', 'review', 'skipped'], FWNOTDONE = ['failed', 'unconfirmed', 'review'];
-  const fw = { type: 'all', make: '', parts: 'BOTH', channel: 'sms', text: '', check: null, run: null, filter: 'all', picked: new Set(), drawn: '', timer: 0, past: false };
-  const fwReq = extra => ({ type: fw.type, make: fw.make, parts: fw.parts, channel: fw.channel, text: fw.text, ...extra });
+  const fw = { type: 'all', make: '', parts: 'BOTH', channel: 'sms', text: '', older: null, olderFile: '', check: null, run: null, filter: 'all', picked: new Set(), drawn: '', timer: 0, past: false };
+  const fwReq = extra => ({ type: fw.type, make: fw.make, parts: fw.parts, channel: fw.channel, text: fw.text, older: !!fw.older, olderFile: fw.olderFile, ...extra });
+  const fwVer = file => (String(file || '').match(/\d+(\.\d+)+/) || ['the older file'])[0];
   const fwSeg = (name, legend, options) => '<fieldset class="seg"><legend>' + legend + '</legend>' + options.map(([v, t]) => '<label><input type="radio" name="' + name + '" value="' + v + '"' + (fw[name] === v ? ' checked' : '') + '><span>' + t + '</span></label>').join('') + '</fieldset>';
   const fwVersions = (g, ga, m, ma) => [g || ga ? 'GSM ' + (g || '?') + (ga && ga !== g ? ' → ' + ga : '') : '', m || ma ? 'MCU ' + (m || '?') + (ma && ma !== m ? ' → ' + ma : '') : ''].filter(Boolean).map(esc).join('<br>') || '—';
+
+  // xlsx-start
+  // An .xlsx is a zip of XML. It is read here in the browser, so the server and the relay need no new route.
+  // Gives the column of the first sheet that holds the most IMEIs, one cell per line; '' when no column has one.
+  async function xlsxImeis(data) {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength), parts = {};
+    let end = data.length - 22;
+    while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+    if (end < 0) throw new Error('not a zip');
+    for (let i = 0, at = view.getUint32(end + 16, true); i < view.getUint16(end + 10, true); i++) {
+      const name = new TextDecoder().decode(data.subarray(at + 46, at + 46 + view.getUint16(at + 28, true))), local = view.getUint32(at + 42, true);
+      const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+      parts[name] = { method: view.getUint16(at + 10, true), bytes: data.subarray(start, start + view.getUint32(at + 20, true)) };
+      at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+    }
+    const xml = async name => {
+      const p = parts[name]; if (!p) return null;
+      const body = p.method === 8 ? new Blob([p.bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')) : new Blob([p.bytes]);
+      return new DOMParser().parseFromString(await new Response(body).text(), 'application/xml');
+    };
+    const all = (node, tag) => node ? [...node.getElementsByTagNameNS('*', tag)] : [];
+    const first = all(await xml('xl/workbook.xml'), 'sheet')[0].getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    const target = all(await xml('xl/_rels/workbook.xml.rels'), 'Relationship').find(r => r.getAttribute('Id') === first).getAttribute('Target');
+    const shared = all(await xml('xl/sharedStrings.xml'), 'si').map(si => all(si, 't').map(t => t.textContent).join(''));
+    const columns = {};
+    for (const c of all(await xml(target.startsWith('/') ? target.slice(1) : 'xl/' + target), 'c')) {
+      const type = c.getAttribute('t'), raw = all(c, type === 'inlineStr' ? 't' : 'v')[0]?.textContent ?? '';
+      // A number cell may be stored as 8.6E+14: 15 digits are still exact.
+      const value = (type === 's' ? shared[+raw] : (!type || type === 'n') && raw && Number.isInteger(+raw) ? String(+raw) : raw).trim();
+      if (value) (columns[(c.getAttribute('r') || '').replace(/\d+$/, '')] ??= []).push(value);
+    }
+    const count = list => list.filter(v => /^\d{15}$/.test(v)).length;
+    const best = Object.values(columns).sort((a, b) => count(b) - count(a))[0];
+    if (!best || !count(best)) return '';
+    return (/^imei/i.test(best[0]) ? best.slice(1) : best).join('\n');
+  }
+  // xlsx-end
 
   async function renderFirmware() {
     const box = startBox(); let o;
     try { o = await api('/api/followup/firmware'); } catch (x) { box.innerHTML = '<p>' + esc(x.message) + '</p>'; return; }
     fw.runs = o.runs; if (!o.makes.includes(fw.make)) fw.make = ''; fw.check = null; fw.drawn = ''; fw.picked.clear();
+    if (fw.older === null) { fw.olderFile = o.olderFile || ''; fw.older = !!fw.olderFile; }
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Firmware update</h1><p class="sub">Devices that are online and on an older version. FOTA updates the GSM firmware, MOTA the MCU (GPS) firmware.</p></div><button class="button secondary" type="button" data-fw="past">Past runs &amp; report</button></div>' +
       '<div class="card"><div class="card-body"><form id="fw-form" class="fw-form">' + fwSeg('type', 'Device type', [['all', 'All types'], ['Quicktel', 'Quicktel'], ['Neoway', 'Neoway']]) + (o.makes.length ? fwSeg('make', 'SIM make (Neoway)', [['', 'All'], ...o.makes.map(m => [esc(m), esc(m)])]) : '') + fwSeg('parts', 'Update', [['FOTA', 'FOTA (GSM)'], ['MOTA', 'MOTA (GPS)'], ['BOTH', 'Both']]) + fwSeg('channel', 'Send by', [['sms', 'SMS · phone'], ['apm', 'APM API']]) +
-      '<div class="fw-actions"><label class="button secondary">Upload IMEI list<input type="file" name="file" accept=".txt,.csv" class="fw-file"></label><button class="button secondary" type="button" data-fw="export">Export IMEI</button><button class="button" type="submit">Check</button></div>' +
+      '<div class="fw-older inline-form"><label><input type="checkbox" name="older"' + (fw.older ? ' checked' : '') + '> <span id="fw-older-label">Quicktel older than ' + esc(fwVer(fw.olderFile)) + ': update to it first</span></label><label>Older file <input name="olderFile" value="' + esc(fw.olderFile) + '" placeholder="e.g. QT_1.6.2.bin" autocomplete="off" spellcheck="false"></label></div>' +
+      '<div class="fw-actions"><label class="button secondary">Upload IMEI list<input type="file" name="file" accept=".txt,.csv,.xlsx" class="fw-file"></label><button class="button secondary" type="button" data-fw="export">Export IMEI</button><button class="button" type="submit">Check</button></div>' +
       '<details class="fw-list"' + (fw.text ? ' open' : '') + '><summary>IMEI list (empty: every online device on an older version)</summary><textarea name="text" rows="4" aria-label="IMEI list" placeholder="Paste IMEIs, one per line or separated by commas">' + esc(fw.text) + '</textarea></details></form></div></div>' +
-      '<div id="fw-past"></div><div id="fw-check"></div><div id="fw-run"></div>';
+      '<div id="fw-past"></div><div id="fw-check"></div><div id="fw-run"></div><div id="fw-cmd"></div>';
     const f = $('fw-form');
     f.addEventListener('change', async e => {
       if (e.target.name === 'file') {
-        const t = await e.target.files[0]?.text(); e.target.value = ''; if (!t) return;
+        const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+        let t;
+        if (/\.xlsx$/i.test(file.name)) {
+          try { if (file.size > 2000000) throw new Error('too big'); t = await xlsxImeis(new Uint8Array(await file.arrayBuffer())); }
+          catch { toast('The Excel file could not be read (2 MB limit).', true); return; }
+          if (!t) { toast('No IMEI column found in the Excel file.', true); return; }
+        } else t = await file.text();
+        if (!t) return;
         // Our own export has columns: take the first. Any other file is read whole, so a bad entry is still reported.
         fw.text = /^﻿?imei\s*[,;\t]/i.test(t) ? t.split(/\r?\n/).slice(1).map(l => l.split(/[,;\t]/)[0].trim()).filter(Boolean).join('\n') : t.trim();
         f.text.value = fw.text; f.querySelector('details').open = true;
       } else if (e.target.name === 'text') fw.text = e.target.value.trim();
+      else if (e.target.name === 'older') fw.older = e.target.checked;
+      else if (e.target.name === 'olderFile') { fw.olderFile = e.target.value.trim(); $('fw-older-label').textContent = 'Quicktel older than ' + fwVer(fw.olderFile) + ': update to it first'; }
       else fw[e.target.name] = e.target.value;
       fw.check = null; $('fw-check').innerHTML = '';
     });
@@ -1142,8 +1192,8 @@
   const fwGoing = () => fw.check.rows.filter(r => r.result !== 'skip' && (!r.sims.length || fw.slots[r.imei])).length;
   function fwDrawCheck() {
     const c = fw.check; fw.slots = {};
-    const pill = r => r.result === 'skip' ? '<span class="hpill idle">Skipped: ' + esc(r.reason) + '</span>' : r.sims.length ? '<label class="fw-sim">Pick the SIM <select data-fw-sim="' + esc(r.imei) + '"><option value="">Skip</option>' + r.sims.map(s => '<option value="' + s.slot + '">SIM ' + s.slot + ' ' + esc(s.operator) + '</option>').join('') + '</select></label>'
-      : r.result === 'ask' ? '<span class="hpill warn">Will ask the device first</span>' : '<span class="hpill ok">Will update</span>';
+    const pill = r => r.result === 'skip' ? (r.reason === FWCURRENT ? '<span class="hpill ok">Already updated</span>' : '<span class="hpill idle">Skipped: ' + esc(r.reason) + '</span>') : r.sims.length ? '<label class="fw-sim">Pick the SIM <select data-fw-sim="' + esc(r.imei) + '"><option value="">Skip</option>' + r.sims.map(s => '<option value="' + s.slot + '">SIM ' + s.slot + ' ' + esc(s.operator) + '</option>').join('') + '</select></label>'
+      : (r.result === 'ask' ? '<span class="hpill warn">Will ask the device first</span>' : '<span class="hpill ok">Will update</span>') + (r.via ? ' <span class="hpill ok">2 steps: ' + esc(r.via) + ' first</span>' : '') + (r.reason ? ' <span class="sub">' + esc(r.reason) + '</span>' : '');
     $('fw-check').innerHTML = '<div class="card"><div class="card-head"><h2 id="fw-count"></h2><button class="button secondary" type="button" data-fw="close-check">Close</button></div><div class="card-body">' +
       (c.problems.length ? '<ul class="fw-problems">' + c.problems.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul>' : '') +
       (c.bad.length ? '<p class="sub">Not an IMEI, left out: ' + esc(c.bad.join(', ')) + '</p>' : '') +
@@ -1166,6 +1216,14 @@
     $('fw-count').textContent = 'Check: ' + n + ' of ' + c.rows.length + ' will be updated'; $('fw-word').textContent = 'UPDATE ' + n;
     $('fw-go').hidden = !n || !!c.problems.length;
   }
+  // The same "Send command" box as on a device page: pick a saved command or type one.
+  async function fwCommands(imei) {
+    const box = $('fw-cmd'), card = await commandBlock(imei);
+    const quick = fw.run.rows.find(r => r.imei === imei)?.type === 'Quicktel';
+    box.innerHTML = '<div class="card"><div class="card-head"><h2>' + esc(imei) + '</h2><div class="fw-buttons">' + (quick ? '<button class="button secondary" type="button" data-fw="older-first" data-imei="' + esc(imei) + '">Older version first</button>' : '') + '<button class="button secondary" type="button" data-fw="close-commands">Close</button></div></div></div>' + card;
+    box.scrollIntoView({ block: 'nearest' });
+  }
+
   async function fwExport() {
     try {
       const c = fw.check || await api('/api/followup/firmware/check', fwReq());
@@ -1187,24 +1245,24 @@
     const box = $('fw-run'), { run, rows } = fw.run, key = JSON.stringify([fw.run, fw.filter]);
     if (!box || key === fw.drawn) return; // nothing new: keep focus and scroll where they are
     fw.drawn = key;
-    const groups = { all: rows, running: rows.filter(r => r.state === 'running' || r.state === 'waiting'), failed: rows.filter(r => r.state === 'failed'), unconfirmed: rows.filter(r => r.state === 'unconfirmed' || r.state === 'review'), skipped: rows.filter(r => r.state === 'skipped') };
+    const groups = { all: rows, running: rows.filter(r => r.state === 'running' || r.state === 'waiting'), failed: rows.filter(r => r.state === 'failed'), unconfirmed: rows.filter(r => r.state === 'unconfirmed' || r.state === 'review'), current: rows.filter(r => r.state === 'skipped' && r.reason === FWCURRENT), skipped: rows.filter(r => r.state === 'skipped' && r.reason !== FWCURRENT) };
     const notDone = rows.filter(r => FWNOTDONE.includes(r.state)).length;
     const metric = (k, v) => '<div class="card metric"><div class="card-body"><div class="sub">' + k + '</div><div class="metric-value">' + v + '</div></div></div>';
     const scroll = box.querySelector('.table-wrap')?.scrollTop || 0;
-    box.innerHTML = '<div class="metrics fw-metrics">' + metric('In this run', run.total) + metric('Updated', run.updated) + metric('Running', run.running) + metric('Failed', run.failed) + metric('Not confirmed', run.unconfirmed) + '</div>' +
+    box.innerHTML = '<div class="metrics fw-metrics">' + metric('In this run', run.total) + metric('Updated', run.updated) + metric('Already updated', groups.current.length) + metric('Running', run.running) + metric('Failed', run.failed) + metric('Not confirmed', run.unconfirmed) + '</div>' +
       '<div class="card"><div class="card-head"><h2>Run ' + run.id + ' · ' + esc(run.state) + ' · ' + (run.total - run.running) + ' of ' + run.total + ' finished</h2><div class="fw-buttons">' +
       '<button class="button secondary" type="button" data-fw="retry-picked">Retry selected</button><button class="button secondary" type="button" data-fw="retry-all"' + (notDone ? '' : ' disabled') + '>Retry all failed (' + notDone + ')</button>' +
       '<a class="button secondary" href="/api/followup/firmware/runs/' + run.id + '/report.xlsx" download>Download report</a>' + (run.running ? '<button class="button danger" type="button" data-fw="stop">Stop</button>' : '') + '</div></div><div class="card-body">' +
-      '<div class="fw-chips">' + Object.entries({ all: 'All', running: 'Running', failed: 'Failed', unconfirmed: 'Not confirmed', skipped: 'Skipped' }).map(([k, t]) => '<button type="button" class="fw-chip" aria-pressed="' + (fw.filter === k) + '" data-fw="filter" data-key="' + k + '">' + t + ' ' + groups[k].length + '</button>').join('') + '</div>' +
+      '<div class="fw-chips">' + Object.entries({ all: 'All', running: 'Running', failed: 'Failed', unconfirmed: 'Not confirmed', current: 'Already updated', skipped: 'Skipped' }).map(([k, t]) => '<button type="button" class="fw-chip" aria-pressed="' + (fw.filter === k) + '" data-fw="filter" data-key="' + k + '">' + t + ' ' + groups[k].length + '</button>').join('') + '</div>' +
       '<div class="table-wrap fw-tall"><table class="compact"><thead><tr><th><span class="fw-hidden">Select</span></th><th>IMEI</th><th>Version</th><th>Progress</th><th>Status</th><th></th></tr></thead><tbody>' +
       groups[fw.filter].map(r => {
-        const [label, cls] = FWSTATE[r.state] || [r.state, 'idle'], can = FWRETRY.includes(r.state), bad = r.state === 'failed' || r.state === 'review';
+        const done = r.state === 'skipped' && r.reason === FWCURRENT, [label, cls] = FWSTATE[done ? 'current' : r.state] || [r.state, 'idle'], can = !done && FWRETRY.includes(r.state), bad = r.state === 'failed' || r.state === 'review';
         return '<tr><td>' + (can ? '<input type="checkbox" data-fw-pick="' + esc(r.imei) + '" aria-label="Select ' + esc(r.imei) + '"' + (fw.picked.has(r.imei) ? ' checked' : '') + '>' : '') + '</td>' +
           '<td><button type="button" class="fw-link" data-fw="history" data-imei="' + esc(r.imei) + '" title="Show everything that happened">' + esc(r.imei) + '</button><div class="sub">' + esc(r.type) + (r.make ? ' · ' + esc(r.make) : '') + (r.attempts > 1 ? ' · attempt ' + r.attempts : '') + '</div></td>' +
           '<td>' + fwVersions(r.gsmBefore, r.gsmAfter, r.mcuBefore, r.mcuAfter) + '</td>' +
           '<td><progress class="fw-p ' + cls + '" max="100" value="' + r.progress + '" aria-label="Progress of ' + esc(r.imei) + '">' + r.progress + '%</progress><div class="sub">' + esc(r.stage) + '</div>' + (r.reply && (bad || r.state === 'running') ? '<pre class="fw-reply' + (bad ? ' bad' : '') + '">' + esc(r.reply) + '</pre>' : '') + '</td>' +
           '<td><span class="hpill ' + cls + '">' + esc(r.state === 'running' ? (r.progress <= 20 ? 'Reading version' : (r.part === 'MOTA' ? 'MOTA' : 'FOTA') + ' running') : label) + '</span></td>' +
-          '<td>' + (can ? '<button type="button" class="button secondary" data-fw="retry" data-imei="' + esc(r.imei) + '">Retry</button>' : '') + '</td></tr>';
+          '<td>' + (can ? '<div class="fw-row-actions"><button type="button" class="button secondary" data-fw="retry" data-imei="' + esc(r.imei) + '">Retry</button><button type="button" class="button secondary" data-fw="commands" data-imei="' + esc(r.imei) + '">Command</button></div>' : '') + '</td></tr>';
       }).join('') + '</tbody></table></div></div></div>';
     const wrap = box.querySelector('.table-wrap'); if (wrap) wrap.scrollTop = scroll;
   }
@@ -1235,6 +1293,14 @@
       else if (a === 'open') await fwLoad(+b.dataset.id);
       else if (a === 'filter') { fw.filter = b.dataset.key; fwDrawRun(); $('fw-run').querySelector('[data-key="' + fw.filter + '"]')?.focus(); }
       else if (a === 'history') await fwHistory(b.dataset.imei);
+      else if (a === 'commands') await fwCommands(b.dataset.imei);
+      else if (a === 'close-commands') $('fw-cmd').innerHTML = '';
+      else if (a === 'older-first') {
+        if (!confirm('Send ' + (fw.olderFile || 'the older file from Settings') + ' to ' + b.dataset.imei + ' first, then the normal file once it is back online?')) return;
+        b.disabled = true;
+        await api('/api/followup/firmware/runs/' + id + '/retry', { imeis: [b.dataset.imei], older: true, olderFile: fw.olderFile });
+        $('fw-cmd').innerHTML = ''; toast('Started with the older file.'); await fwLoad(id);
+      }
       else if (a === 'stop') { if (confirm('Stop this run? No new commands are sent. Devices already sent are still watched.')) { await api('/api/followup/firmware/runs/' + id + '/stop', {}); await fwLoad(id); } }
       else if (a === 'retry' || a === 'retry-all' || a === 'retry-picked') {
         const imeis = a === 'retry' ? [b.dataset.imei] : a === 'retry-picked' ? [...fw.picked] : fw.run.rows.filter(r => FWNOTDONE.includes(r.state)).map(r => r.imei);
