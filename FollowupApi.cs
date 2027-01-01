@@ -296,7 +296,7 @@ public static class FollowupApi
         app.MapPost("/api/followup/firmware/start", async (HttpContext c, FirmwareRequest b, CancellationToken ct) => await AuthApi.RunAsync(c, async () => Ok(new { id = await fw.StartAsync(Me(c), b, now(), ct) })));
         app.MapGet("/api/followup/firmware/runs/{id:int}", (HttpContext c, int id) => AuthApi.Run(c, () => Ok(fw.View(Me(c), id))));
         app.MapGet("/api/followup/firmware/runs/{id:int}/events/{imei}", (HttpContext c, int id, string imei) => AuthApi.Run(c, () => Ok(fw.Events(Me(c), id, imei))));
-        app.MapPost("/api/followup/firmware/runs/{id:int}/retry", async (HttpContext c, int id, FirmwareRetry b) => await AuthApi.RunAsync(c, async () => Ok(new { retried = await fw.RetryAsync(Me(c), id, b.Imeis, now()) })));
+        app.MapPost("/api/followup/firmware/runs/{id:int}/retry", async (HttpContext c, int id, FirmwareRetry b) => await AuthApi.RunAsync(c, async () => Ok(new { retried = await fw.RetryAsync(Me(c), id, b.Imeis, now(), b.Older, b.OlderFile) })));
         app.MapPost("/api/followup/firmware/runs/{id:int}/stop", async (HttpContext c, int id) => await AuthApi.RunAsync(c, async () => { await fw.StopAsync(Me(c), id, now()); return Ok(new { stopped = true }); }));
         app.MapGet("/api/followup/firmware/runs/{id:int}/report.xlsx", (HttpContext c, int id) =>
         {

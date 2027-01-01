@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 namespace ApmIa;
 
 /// <summary>One command a person may send through APM Connect. Who = the lowest role that may send it (0 Support, 1 Lead, 2 Admin).</summary>
-public sealed record AllowedCommand(int Id, string Label, string Text, int Who, bool TakesFile, bool Active);
+public sealed record AllowedCommand(int Id, string Label, string Text, int Who, bool TakesFile, bool Active, string? File = null);
 
 /// <summary>Command text: ordinary spaces are fine (SET SLEEP 30,90); tabs, line breaks, odd or invisible spaces and control characters are not, so it cannot be altered on the way.</summary>
 public static class CommandText
@@ -81,6 +81,15 @@ public sealed class CommandStore(FollowupDb db, Audit audit)
         q.Parameters.AddWithValue("$l", label); q.Parameters.AddWithValue("$t", text); q.Parameters.AddWithValue("$w", 0);
         var id = q.ExecuteScalar() is long n ? (int)n : throw new ClaimRefused("Another command already has that name. Change the text slightly.");
         return new(id, label, text, 0, false, true);
+    }
+
+    /// <summary>A firmware command that carries its own file name, for the step before the normal target. Kept in memory like a typed one.</summary>
+    public AllowedCommand WithFile(string text, string file)
+    {
+        if (typed.Values.FirstOrDefault(c => c.Text == text && c.File == file) is { } same) return same;
+        var made = new AllowedCommand(-System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, int.MaxValue), "Set GSM firmware, first step " + file, text, 0, true, true, file);
+        typed[made.Id] = made;
+        return made;
     }
 
     static void RequireManager(Session s) { if (s.Role is not (Role.Lead or Role.Admin)) throw new ForbiddenException("Only a team lead or admin can manage commands."); }

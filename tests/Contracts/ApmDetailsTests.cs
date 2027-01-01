@@ -47,6 +47,12 @@ static class ApmDetailsTests
             T.True(rows.All(x => x.Length == rows[0].Length), "every row is full width");
             T.False(rows.SelectMany(x => x).Any(v => v.Contains("OWNER") || v == "0000000000"), "no owner name or mobile in the report");
 
+            // the versions APM gave sit beside each IMEI on the device timeline
+            var both = Reports.WithDeviceDetails(new ReportData([("Device timeline", new List<string[]> { new[] { "IMEI", "Vehicle", "Why" }, new[] { imei, "", "x" }, new[] { other, "TN99", "y" } })], "t"), rows);
+            T.Equal("IMEI,Vehicle,GSM version (APM),MCU version (APM),Why", string.Join(",", both.Sheets[0].Rows[0]), "version columns");
+            T.Equal($"{imei},,1.6.4,V0.1.5,x|{other},TN99,,,y", string.Join("|", both.Sheets[0].Rows.Skip(1).Select(x => string.Join(",", x))), "versions by IMEI, blank when APM gave none");
+            T.Equal("Device details", both.Sheets[^1].Name, "the details sheet is still added");
+
             using var zip = new MemoryStream();
             Diagnostics.WriteZip(zip, dir, "x");
             T.False(Encoding.Latin1.GetString(zip.ToArray()).Contains("apm-details"), "not in the diagnostics ZIP");

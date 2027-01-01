@@ -37,6 +37,9 @@ static class UntaggedTests
         T.True(st.Untagged && st.Apm.Confirmed == Status.Unknown, "an untagged device has no server status");
         T.Equal("untagged", CrossCounts.Box(st), "and is in none of the five boxes");
         T.Equal(0, ServerCounts.Of([st], [], Server.Apm).Unknown, "nor in a server's counts");
+        var ev = new MonitorEvent("a1", D, "TN97U8086", Server.Apm, Status.Inactive, now, "apm", now, now, null, null, "x", [], "");
+        T.Equal("860000000000009", string.Join(",", Api.TaggedOnly(snap, [ev, ev with { Imei = "860000000000009" }]).Select(e => e.Imei)),
+            "Live monitor: an untagged device's events are left out of today's tiles and feed");
 
         var svc = new CategoryService(new Sink(), store, new JournalStore(store), NullLogger<CategoryService>.Instance, fu);
         await svc.PassAsync(now, default);

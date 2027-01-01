@@ -298,6 +298,19 @@ public static class Reports
         return [[.. header], .. rows.OrderBy(r => r.Main is null).ThenBy(r => r.Main, StringComparer.Ordinal).ThenBy(r => r.Row[0], StringComparer.Ordinal).Select(r => r.Row)];
     }
 
+    /// <summary>Adds the Device details sheet and puts APM's GSM and MCU version beside each IMEI on the device timeline.</summary>
+    public static ReportData WithDeviceDetails(ReportData data, IReadOnlyList<string[]> details)
+    {
+        int gsm = Array.IndexOf(details[0], "Firmware"), mcu = Array.IndexOf(details[0], "MCU");
+        var versions = details.Skip(1).ToDictionary(r => r[0], r => (Gsm: r[gsm], Mcu: r[mcu]));
+        IReadOnlyList<string[]> Beside(IReadOnlyList<string[]> rows) => [.. rows.Select((r, i) =>
+        {
+            var v = i == 0 ? (Gsm: "GSM version (APM)", Mcu: "MCU version (APM)") : versions.GetValueOrDefault(r[0], (Gsm: "", Mcu: ""));
+            return (string[])[r[0], r[1], v.Gsm, v.Mcu, .. r[2..]];
+        })];
+        return data with { Sheets = [.. data.Sheets.Select(s => s.Name == "Device timeline" ? (s.Name, Beside(s.Rows)) : s), ("Device details", details)] };
+    }
+
     /// <summary>What APM knows about each device, one row each. The owner's name and mobile are left out on purpose: reports get shared.</summary>
     public static IReadOnlyList<string[]> DetailRows(AppState state, Func<string, ApmDetails.Saved?> read)
     {

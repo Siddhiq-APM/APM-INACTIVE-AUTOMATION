@@ -165,6 +165,8 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         "CREATE TABLE sim_makes(iccid TEXT PRIMARY KEY, make TEXT NOT NULL);",
         // keys of the read-only data API: only the hash of a key is kept
         "CREATE TABLE api_keys(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, created_by INTEGER, last_used TEXT, removed INTEGER NOT NULL DEFAULT 0);",
+        // firmware runs: the file a device older than it gets first, before the target (null = one step)
+        "ALTER TABLE update_runs ADD COLUMN first_file TEXT;",
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

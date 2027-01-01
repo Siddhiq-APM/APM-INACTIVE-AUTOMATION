@@ -53,7 +53,7 @@ async function api(path, body, method) {
 }
 function arrayBufferToBase64(buffer) { let b = ''; const u = new Uint8Array(buffer); for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b); }
 
-let view = 'monitor', status = null, events = [], newest = '', attention = null, settingsCache = null, credsCache = {};
+let view = 'monitor', status = null, events = [], newest = '', attention = null, attentionAt = 0, settingsCache = null, credsCache = {};
 let evFilter = 'all', evDir = 'all', devFilter = '', devQ = '', devPage = 1, devTotal = 0, audio, sTab = 'logins';
 const openEv = new Set();
 
@@ -372,8 +372,13 @@ async function pollOnce(first) {
     status = await api('/api/status');
     if (window.ME && window.ME.role !== 'Admin') status.remote = true; // view only for everyone but the admin; the server refuses the rest anyway
     if (!support) loginAlert();
+    // Draw the tiles as soon as the small status is here: the lists below are far bigger and fill in when they arrive.
+    if (first) { renderHealth(); if (view === 'monitor' && !busy()) renderMonitor(); }
     if (heavy) {
-      const [evs, att, cats] = await Promise.all([api('/api/events'), view === 'monitor' || first ? api('/api/attention') : Promise.resolve(attention), api('/api/categories')]);
+      // The attention list is every device that is down (megabytes on a large fleet): read it every 2 minutes, not every 30 s.
+      const wanted = first || (view === 'monitor' && (!attention || Date.now() - attentionAt >= 120000));
+      const [evs, att, cats] = await Promise.all([api('/api/events'), wanted ? api('/api/attention') : Promise.resolve(attention), api('/api/categories')]);
+      if (wanted) attentionAt = Date.now();
       attention = att; catChanges = cats;
       addEvents(evs, initialLoaded); initialLoaded = true;
     }
@@ -642,7 +647,7 @@ async function renderSettings() {
         (remote ? '' : '<div class="card"><div class="card-head"><h2>Firmware files (FOTA)</h2></div><div class="card-body"><p class="sub">The file name used in a firmware command depends on the device type: Neoway IMEIs start 8618500, all others are Quicktel. The version in the file name (QT_1.6.2.bin is 1.6.2) is the target: a device below it counts as older. The FTP login is saved here, encrypted, and never shown.</p>' +
         '<div class="set-grid"><div class="field"><label for="f-neo">Neoway firmware file</label><input id="f-neo" value="' + esc(s.fotaFileNeoway || '') + '" placeholder="e.g. NEO_1.6.3.bin"></div><div class="field"><label for="f-qt">Quicktel firmware file</label><input id="f-qt" value="' + esc(s.fotaFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"></div><div class="field"><label for="m-neo">Neoway GPS firmware file (SET MOTA)</label><input id="m-neo" value="' + esc(s.motaFileNeoway || '') + '" placeholder="e.g. GPS_0.1.5.bin"></div><div class="field"><label for="m-qt">Quicktel GPS firmware file (SET MOTA)</label><input id="m-qt" value="' + esc(s.motaFileQuicktel || '') + '" placeholder="e.g. GPS_0.1.5.bin"></div>' +
         '<div class="field wide"><label for="f-sim">Neoway GSM firmware file by SIM make (one line each, MAKE=file.bin)</label><textarea id="f-sim" rows="3" spellcheck="false">' + esc(s.fotaFilesBySimMake || '') + '</textarea><div class="sub">When this list is not empty, a Neoway SET FOTA command looks up the SIM make from the device ICCID and uses the file for that make. A make not listed here is refused. Empty = use the Neoway file above.</div></div><div class="field"><label for="f-simurl">SIM make service address</label><input id="f-simurl" value="' + esc(s.simMakeUrl || '') + '"></div>' +
-        '<div class="field"><label for="f-host">FTP server address</label><input id="f-host" value="' + esc(s.fotaHost || '') + '"></div><div class="field"><label for="f-port">FTP port</label><input id="f-port" type="number" min="1" max="65535" value="' + (s.fotaPort || 21) + '"></div></div>' +
+        '<div class="field"><label for="f-first">Quicktel older-version file (sent first)</label><input id="f-first" value="' + esc(s.fotaFirstFileQuicktel || '') + '" placeholder="e.g. QT_1.6.2.bin"><div class="sub">A Quicktel device below this version gets this file first, and the normal file once it is back online. Empty = one step.</div></div><div class="field"><label for="f-firstcmd">Command for the older-version step</label><input id="f-firstcmd" value="' + esc(s.fotaFirstCommand || '') + '" spellcheck="false"><div class="sub">Must start with SET FOTA and hold one {file}. {fota} is the FTP address and login.</div></div><div class="field"><label for="f-host">FTP server address</label><input id="f-host" value="' + esc(s.fotaHost || '') + '"></div><div class="field"><label for="f-port">FTP port</label><input id="f-port" type="number" min="1" max="65535" value="' + (s.fotaPort || 21) + '"></div></div>' +
         '<div class="actions"><button class="button" data-action="save-fota">Save firmware settings</button></div>' + cred('fota-ftp', 'FOTA FTP login') + '</div></div>' + smsCard),
       app: '<div class="card"><div class="card-head"><h2>Application</h2></div><div class="card-body"><p class="sub">Exit closes this app and stops monitoring. Chrome windows stay open; run Start.cmd to open the app again.</p><button class="button danger" data-action="exit">Exit application</button></div></div>',
     };
@@ -729,7 +734,7 @@ document.addEventListener('click', async e => {
     else if (a === 'sms-remove') { if (confirm('Remove this phone? It stops working at once.')) { await api('/api/followup/phone/' + p.id + '/remove', {}); toast('Phone removed.'); renderSettings(); } }
     else if (a === 'dl-diag') window.apmDownload('/api/diagnostics.zip');
     else if (a === 'stab') { sTab = p.v; renderSettings(); }
-    else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), motaFileNeoway: $('m-neo').value.trim(), motaFileQuicktel: $('m-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaFilesBySimMake: $('f-sim').value.replace(/\r/g, '').trim(), simMakeUrl: $('f-simurl').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
+    else if (a === 'save-fota') { settingsCache = await api('/api/settings', { ...settingsCache, fotaFileNeoway: $('f-neo').value.trim(), fotaFileQuicktel: $('f-qt').value.trim(), motaFileNeoway: $('m-neo').value.trim(), motaFileQuicktel: $('m-qt').value.trim(), fotaHost: $('f-host').value.trim(), fotaFirstFileQuicktel: $('f-first').value.trim(), fotaFirstCommand: $('f-firstcmd').value.trim(), fotaFilesBySimMake: $('f-sim').value.replace(/\r/g, '').trim(), simMakeUrl: $('f-simurl').value.trim(), fotaPort: Math.round(parseFloat($('f-port').value) || 21) }); toast('Firmware settings saved.'); }
     else if (a === 'cat-recalc') { t.disabled = true; const r = await api('/api/categories/recalculate', {}); toast('Categories recalculated for ' + r.devices + ' devices.'); await poll(true); renderDevices(); }
     else if (a === 'save-relay') { await api('/api/relay', { address: $('rv-addr').value.trim(), key: $('rv-key').value, remoteLogin: $('rv-login').checked, certSha256: $('rv-pin').value.trim() }); toast('Remote viewer saved. Connecting…'); setTimeout(renderSettings, 3000); renderSettings(); }
     else if (a === 'relay-take') { if (!confirm('Take the relay from the other PC? That PC loses the remote viewer until you switch this one off.')) return; await api('/api/relay/takeover', {}); toast('Taking over the relay…'); setTimeout(renderSettings, 3000); }

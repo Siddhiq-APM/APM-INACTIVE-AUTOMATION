@@ -16,6 +16,10 @@ public static class ReplyRules
 
     public static bool Failed(string reply) => Failure.IsMatch(reply ?? "");
 
+    // "FirVer = TN1_1.6.4": the device's own label for its GSM firmware, so it counts in a reply to any command.
+    static readonly Regex FirVer = new(@"(?<![A-Za-z])FirVer\s*[=:]\s*(?:[A-Za-z0-9]+_)?[Vv]?(?<n>\d+\.\d+\.\d+)(?!\d|\.\d|_|\.bin)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    public static string? Firmware(string reply) => FirVer.Match(reply ?? "") is { Success: true } m ? m.Groups["n"].Value : null;
+
     /// <summary>The version in an answer to GETVDETAILS or GETMCU: only when there is exactly one, and the text is not about an update in progress.</summary>
     public static string? Version(string reply)
     {
@@ -55,10 +59,10 @@ public sealed class ApmVersionSource(ApmClient apm, ApmDetails details) : IVersi
     }
 }
 
-public sealed record FirmwareRequest(string? Type, string? Parts, string? Channel, string? Text = null, string[]? Imeis = null, Dictionary<string, int>? Slots = null, int ConfirmCount = 0, string? Make = null);
-public sealed record FirmwareRetry(string[]? Imeis);
+public sealed record FirmwareRequest(string? Type, string? Parts, string? Channel, string? Text = null, string[]? Imeis = null, Dictionary<string, int>? Slots = null, int ConfirmCount = 0, string? Make = null, bool Older = false, string? OlderFile = null);
+public sealed record FirmwareRetry(string[]? Imeis, bool Older = false, string? OlderFile = null);
 public sealed record SimSlot(int Slot, string Operator);
-public sealed record CheckRow(string Imei, string Type, string? Gsm, string? Mcu, string Files, string Result, string? Reason, IReadOnlyList<SimSlot> Sims, string? Make = null);
+public sealed record CheckRow(string Imei, string Type, string? Gsm, string? Mcu, string Files, string Result, string? Reason, IReadOnlyList<SimSlot> Sims, string? Make = null, string? Via = null);
 public sealed record CheckResult(IReadOnlyList<CheckRow> Rows, IReadOnlyList<string> Bad, IReadOnlyList<string> Problems);
 public sealed record RunSummary(int Id, string At, string By, string Type, string Parts, string Channel, string State, int Total, int Updated, int Running, int Failed, int Unconfirmed, int Skipped);
 public sealed record RunRow(string Imei, string Type, string State, string Part, string Stage, int Progress, int Attempts, string? Reason, string? GsmBefore, string? GsmAfter,
@@ -84,7 +88,7 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
 
     sealed record Row(int Run, string Imei, string State, string Step, string Part, int? Slot, int Attempts, string? Reason, string? GsmBefore, string? GsmAfter,
         string? McuBefore, string? McuAfter, string? Files, long? Job, int Asks, DateTimeOffset? StepAt, DateTimeOffset? Started, DateTimeOffset? Finished);
-    sealed record Info(int Id, long User, string Kind, string Parts, string Channel, string State);
+    sealed record Info(int Id, long User, string Kind, string Parts, string Channel, string State, string? First);
 
     void Hook()
     {
@@ -126,15 +130,31 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
         var listed = (r.Imeis is { Length: > 0 }) || !string.IsNullOrWhiteSpace(r.Text);
         var known = state.Devices.Select(d => d.Imei).ToHashSet();
         var busy = Busy();
+        var first = PartsOf(parts).Contains(Fota) ? FirstFile(r.Older, r.OlderFile) : null;
+        var firstBad = FirstError(first);
+        // Listed devices are read from APM now: the monitor's saved reading can be older than the online limit.
+        var live = new Dictionary<string, ApmVersions>();
+        if (listed)
+            foreach (var chunk in given.Valid.Where(i => known.Contains(i) && (kind == "all" || kind == DeviceType.Name(i))).Chunk(AtOnce))
+            {
+                var got = await apm.ReadAsync(chunk, now, ct);
+                if (got.Count == 0) break; // APM is not answering: the saved readings count, and a long list does not wait on it
+                foreach (var (imei, v) in got) live[imei] = v;
+            }
         var rows = new List<CheckRow>(); var taken = 0; var askMakes = true;
         foreach (var imei in listed ? given.Valid : state.Devices.Select(d => d.Imei))
         {
             var type = DeviceType.Name(imei);
-            var online = state.Status.GetValueOrDefault(imei)?.Apm.LastDataAt is { } at && now - at <= TimeSpan.FromMinutes(CommandService.OnlineMinutes);
+            var seen = live.TryGetValue(imei, out var read) ? read.LastData : state.Status.GetValueOrDefault(imei)?.Apm.LastDataAt;
+            var online = seen is { } at && now - at <= TimeSpan.FromMinutes(CommandService.OnlineMinutes);
             var gsm = Known(imei, Fota); var mcu = Known(imei, Mota);
             var rightType = kind == "all" || kind == type;
             if (!listed && (!rightType || !online)) continue;
-            string? skip = !known.Contains(imei) ? "Not in the app." : !rightType ? $"Not a {kind} device." : !online ? "Offline." : null;
+            // An SMS can reach a device whose data link is down, so only the APM API needs it online.
+            var bySms = channel == "sms";
+            var last = seen is { } d ? "last data " + d.ToOffset(TimeSpan.FromMinutes(330)).ToString("dd MMM HH:mm", CultureInfo.InvariantCulture) : "no data from APM";
+            string? skip = !known.Contains(imei) ? "Not in the app." : !rightType ? $"Not a {kind} device." : null;
+            var offline = online || bySms ? null : listed && !live.ContainsKey(imei) ? $"APM did not answer. Check again ({last})." : $"Offline: {last}.";
             // Once the service has not answered, show only what is remembered: a long list must not wait on it device by device.
             var make = await makes.MainAsync(imei, ct, askMakes && skip is null);
             if (make is null && skip is null && details.Read(imei) is { } card && SimFiles.IccidOf(card.Device) is not null) askMakes = false;
@@ -157,12 +177,14 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
                         if (Older(p == Fota ? gsm : mcu, target) == false) continue;
                         todo.Add(p); names.Add(file);
                     }
-                    skip ??= todo.Count == 0 ? "Already on the target version." : null;
+                    skip ??= todo.Count == 0 ? "Already on the target version." : offline; // a device already there needs no signal
                 }
                 catch (ClaimRefused e) { skip = e.Message; }
             }
             if (!listed && skip == "Already on the target version.") continue;
             skip ??= busy.Contains(imei) ? "Already being updated." : taken >= Max ? $"Over the limit of {Max}." : null;
+            var via = skip is null && firstBad is null && NeedsFirst(imei, gsm, first) ? SimFiles.VersionOf(first!) : null;
+            if (via is not null) names.Insert(0, first!);
             var files = skip is null ? string.Join(", ", names) : ""; IReadOnlyList<SimSlot> sims = []; string? why = null;
             if (skip is null)
             {
@@ -178,10 +200,23 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
             }
             if (skip is null) taken++;
             var result = skip is not null ? "skip" : todo.Any(p => (p == Fota ? gsm : mcu) is null) ? "ask" : "update";
-            rows.Add(new(imei, type, gsm, mcu, files, result, skip ?? why, sims, make));
+            var note = skip is null && !online ? $"Offline ({last}): the command goes by SMS." : null;
+            rows.Add(new(imei, type, gsm, mcu, files, result, skip ?? why ?? note, sims, make, via));
         }
-        return new(rows, given.Bad, Problems(s, parts, channel, kind));
+        var problems = Problems(s, parts, channel, kind);
+        if (firstBad is not null) problems.Add(firstBad);
+        return new(rows, given.Bad, problems);
     }
+
+    /// <summary>The file for the step before the target: what was typed, else the setting. Null when the first step is not asked for.</summary>
+    string? FirstFile(bool older, string? typed) => !older ? null : string.IsNullOrWhiteSpace(typed) ? monitor.Read().Settings.FotaFirstFileQuicktel : typed.Trim();
+
+    string? FirstError(string? file) => file is null ? null : SimFiles.VersionOf(file).Length == 0 || Api.FotaFileError(file) is not null
+        || !(Older(SimFiles.VersionOf(file), SimFiles.Standard(monitor.Read().Settings, DeviceKind.Quicktel, false)) ?? false)
+        ? "Set the older than target firmware file for Quicktel: a .bin name with a version older than the target, like QT_1.6.2.bin (Settings > Commands)." : null;
+
+    /// <summary>Quicktel only: this device is below the first-step version.</summary>
+    static bool NeedsFirst(string imei, string? gsm, string? file) => file is not null && DeviceType.Of(imei) != DeviceKind.Neoway && Older(gsm, SimFiles.VersionOf(file)) == true;
 
     List<string> Problems(Session s, string parts, string channel, string kind)
     {
@@ -224,8 +259,8 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
             var go = check.Rows.Count(Goes);
             if (go == 0) throw new ClaimRefused("None of these devices can be updated.");
             if (r.ConfirmCount != go) throw new ClaimRefused($"The list changed: {go} devices would be updated, not {r.ConfirmCount}. Check it again.");
-            var id = (int)Convert.ToInt64(Scalar("INSERT INTO update_runs(user_id, at, kind, parts, channel, state) VALUES($u, $t, $k, $p, $c, 'running') RETURNING id",
-                ("$u", s.UserId), ("$t", Stamp(now)), ("$k", kind), ("$p", parts), ("$c", channel)));
+            var id = (int)Convert.ToInt64(Scalar("INSERT INTO update_runs(user_id, at, kind, parts, channel, state, first_file) VALUES($u, $t, $k, $p, $c, 'running', $ff) RETURNING id",
+                ("$u", s.UserId), ("$t", Stamp(now)), ("$k", kind), ("$p", parts), ("$c", channel), ("$ff", PartsOf(parts).Contains(Fota) ? FirstFile(r.Older, r.OlderFile) : null)));
             foreach (var x in check.Rows)
             {
                 var goes = Goes(x);
@@ -240,7 +275,7 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
         finally { gate.Release(); }
     }
 
-    public async Task<int> RetryAsync(Session s, int runId, string[]? imeis, DateTimeOffset now)
+    public async Task<int> RetryAsync(Session s, int runId, string[]? imeis, DateTimeOffset now, bool older = false, string? olderFile = null)
     {
         Hook(); Lead(s);
         await gate.WaitAsync();
@@ -248,10 +283,16 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
         {
             var run = RunInfo(runId);
             if (ActiveId() is { } other && other != runId) throw new ClaimRefused("Another run is still going. Wait for it to finish or stop it.");
-            var pick = Rows("run_id = $r", ("$r", runId)).Where(x => x.State is "failed" or "unconfirmed" or "review" or "skipped" && (imeis is not { Length: > 0 } || imeis.Contains(x.Imei))).ToList();
+            var pick = Rows("run_id = $r", ("$r", runId)).Where(x => x.State is "failed" or "unconfirmed" or "review" or "skipped" && x.Reason != "Already on the target version." && (imeis is not { Length: > 0 } || imeis.Contains(x.Imei))).ToList();
             var busy = Busy();
             pick.RemoveAll(x => busy.Contains(x.Imei));
             if (pick.Count == 0) throw new ClaimRefused("There is nothing to retry.");
+            if (older)
+            {
+                var first = FirstFile(true, olderFile);
+                if (FirstError(first) is { } bad) throw new ClaimRefused(bad);
+                Exec("UPDATE update_runs SET first_file = $f WHERE id = $i", ("$f", first), ("$i", runId));
+            }
             foreach (var x in pick)
             {
                 Save(x with { State = "waiting", Step = "read", Part = PartsOf(run.Parts)[0], Job = null, Asks = 0, StepAt = null, Reason = null, Files = null, Started = null, Finished = null, Attempts = x.Attempts + 1 });
@@ -377,12 +418,17 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
             return;
         }
         if (older == false) { PartDone(run, row, version!, now); return; }
-        if (read.LastData is null || now - read.LastData > TimeSpan.FromMinutes(CommandService.OnlineMinutes))
+        // The first command by SMS goes even when APM shows the device offline. Anything after it waits: the device restarts after an update.
+        // After the first step it must also have sent data since then, so the next file never goes to a device that has not come back.
+        var sentBefore = !string.IsNullOrEmpty(row.Files);
+        var between = run.First is not null && row.Part == Fota && row.Files == run.First;
+        if ((run.Channel != "sms" || sentBefore) && (read.LastData is null || now - read.LastData > TimeSpan.FromMinutes(CommandService.OnlineMinutes) || between && read.LastData <= row.StepAt))
         {
             // After an update the device restarts and looks offline for a while: then wait for it.
-            if (row.Job is null) End(row, "skipped", "Offline.", now);
-            else if (row.StepAt is { } since && now - since >= TimeSpan.FromMinutes(GiveUpAfter)) End(row, "unconfirmed", "The device did not come back online.", now);
-            else if (row.Reason is null) Save(row with { Reason = "Waiting for the device to come online." });
+            var on = between ? SimFiles.VersionOf(run.First!) + " is on" : null;
+            if (!sentBefore) End(row, "skipped", "Offline.", now);
+            else if (row.StepAt is { } since && now - since >= TimeSpan.FromMinutes(GiveUpAfter)) End(row, "unconfirmed", on is null ? "The device did not come back online." : on + ", but the device did not come back online. Retry carries on.", now);
+            else if (row.Reason is null) Save(row with { Reason = on is null ? "Waiting for the device to come online." : on + ". Waiting for the device to come back online." });
             return;
         }
         if (older is null)
@@ -390,7 +436,7 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
             if (await AskAsync(run, s!, row, now, ct, smsFirst: false)) { var fresh = Get(run.Id, row.Imei); Save(fresh with { Step = "ask", StepAt = now, Reason = null }); }
             return;
         }
-        await SendAsync(run, s!, row with { Reason = null }, version!, now, ct);
+        await SendAsync(run, s!, row with { Reason = null }, version!, now, ct, row.Part == Fota && NeedsFirst(row.Imei, version, run.First) ? run.First : null);
     }
 
     /// <summary>The file a device would get now. Kept for 10 minutes: a Neoway file needs a SIM make lookup, and a step runs every few seconds.</summary>
@@ -402,12 +448,13 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
         return file;
     }
 
-    async Task SendAsync(Info run, Session s, Row row, string version, DateTimeOffset now, CancellationToken ct)
+    async Task SendAsync(Info run, Session s, Row row, string version, DateTimeOffset now, CancellationToken ct, string? firstFile)
     {
-        var cmd = Command(row.Part == Fota ? FotaText : MotaText) ?? throw new ClaimRefused("The firmware command is missing.");
-        var (file, _) = await commands.FileForAsync(cmd.Text, row.Imei, ct);
+        var cmd = (firstFile is not null ? store.WithFile(monitor.Read().Settings.FotaFirstCommand, firstFile) : Command(row.Part == Fota ? FotaText : MotaText))
+            ?? throw new ClaimRefused("The firmware command is missing.");
+        var file = firstFile ?? (await commands.FileForAsync(cmd.Text, row.Imei, ct)).File;
         var files = string.IsNullOrEmpty(row.Files) ? file : row.Files + ", " + file;
-        var next = row with { Step = "confirm", Files = files, Asks = 0, StepAt = null, GsmBefore = row.Part == Fota ? version : row.GsmBefore, McuBefore = row.Part == Mota ? version : row.McuBefore };
+        var next = row with { Step = "confirm", Files = files, Asks = 0, StepAt = null, GsmBefore = row.Part == Fota && !(run.First is not null && row.Files == run.First) ? version : row.GsmBefore, McuBefore = row.Part == Mota ? version : row.McuBefore };
         if (RunInfo(run.Id).State != "running") return; // stopped while the file was being looked up
         if (run.Channel == "sms")
         {
@@ -458,6 +505,12 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
     void PartDone(Info run, Row row, string version, DateTimeOffset now)
     {
         row = row.Part == Fota ? row with { GsmAfter = version } : row with { McuAfter = version };
+        if (row.Part == Fota && run.First is not null && row.Files == run.First)
+        {
+            Save(row with { Step = "read", Asks = 0, StepAt = now, Reason = null }); // the first step is on: the target goes next
+            reads.Remove(row.Imei);
+            return;
+        }
         if (run.Parts == Both && row.Part == Fota)
         {
             Save(row with { Part = Mota, Step = "read", Asks = 0, StepAt = now, Reason = null });
@@ -480,6 +533,7 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
         if (text.Length == 0) return;
         try
         {
+            if (sent && ReplyRules.Firmware(text) is { } gsm) Store(imei, Fota, gsm, now, "sms reply");
             int run = 0; string? kind = null;
             using (var c = db.Open()) using (var q = c.CreateCommand())
             {
@@ -489,7 +543,7 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
             }
             if (kind is null) return;
             Event(run, imei, "sms", sent ? "reply" : "notsent", text, now);
-            if (sent && kind.StartsWith("ask-", StringComparison.Ordinal) && ReplyRules.Version(text) is { } v) StoreAnswer(imei, kind[4..], v, now, "sms reply");
+            if (ReplyRules.Firmware(text) is null && sent && kind.StartsWith("ask-", StringComparison.Ordinal) && ReplyRules.Version(text) is { } v) StoreAnswer(imei, kind[4..], v, now, "sms reply");
         }
         catch (SqliteException e) { IssueLog.Current?.Write("server/FirmwareRuns", "error", "A device reply could not be recorded", e.Message); }
     }
@@ -543,7 +597,7 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
     public object Overview(Session s)
     {
         Lead(s);
-        return new { active = ActiveId(), makes = SimFiles.Makes(monitor.Read().Settings.FotaFilesBySimMake), runs = Ids("SELECT id FROM update_runs ORDER BY id DESC LIMIT 30").Select(Summary).ToList() };
+        return new { active = ActiveId(), makes = SimFiles.Makes(monitor.Read().Settings.FotaFilesBySimMake), olderFile = monitor.Read().Settings.FotaFirstFileQuicktel, runs = Ids("SELECT id FROM update_runs ORDER BY id DESC LIMIT 30").Select(Summary).ToList() };
     }
 
     public RunSummary Summary(int id)
@@ -585,6 +639,7 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
             else if (x.State == "updated") (stage, p) = ("New version confirmed", 100);
             else if (x.State != "running") stage = x.Reason ?? x.State;
             else if (x.Reason is not null) stage = x.Reason;
+            if (x.State == "running" && x.Reason is null && run.First is not null && x.Part == Fota && x.Files == run.First) stage = "Step 1 of 2 (" + SimFiles.VersionOf(run.First) + "): " + stage;
             return new RunRow(x.Imei, DeviceType.Name(x.Imei), x.State, x.Part, stage, p, x.Attempts, x.Reason, x.GsmBefore, x.GsmAfter, x.McuBefore, x.McuAfter, x.Files,
                 last.GetValueOrDefault(x.Imei), x.Started is { } a ? Stamp(a) : null, x.Finished is { } b ? Stamp(b) : null, cards[x.Imei]);
         }).ToList();
@@ -669,8 +724,8 @@ public sealed class FirmwareRuns(FollowupDb db, CommandService commands, Command
 
     Info RunInfo(int id)
     {
-        using var c = db.Open(); using var q = c.CreateCommand(); q.CommandText = "SELECT user_id, kind, parts, channel, state FROM update_runs WHERE id = $i"; q.Parameters.AddWithValue("$i", id);
-        using var r = q.ExecuteReader(); return r.Read() ? new(id, r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)) : throw new ClaimRefused("No such run.");
+        using var c = db.Open(); using var q = c.CreateCommand(); q.CommandText = "SELECT user_id, kind, parts, channel, state, first_file FROM update_runs WHERE id = $i"; q.Parameters.AddWithValue("$i", id);
+        using var r = q.ExecuteReader(); return r.Read() ? new(id, r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5)) : throw new ClaimRefused("No such run.");
     }
 
     Row Get(int run, string imei) => Rows("run_id = $r AND imei = $i", ("$r", run), ("$i", imei))[0];

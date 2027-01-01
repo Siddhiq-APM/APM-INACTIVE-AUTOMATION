@@ -91,7 +91,7 @@
     const out = el('button', { class: 'button secondary', type: 'button', text: 'Sign out' });
     out.addEventListener('click', async () => { try { await navigator.credentials?.preventSilentAccess(); } catch { /* nothing saved */ } await send('/api/auth/logout', {}); location.reload(); });
     document.querySelector('.topbar')?.append(el('span', { class: 'who' }, el('b', { text: me.displayName }), ' · ' + me.role + ' ', out));
-    for (const src of ['/qr.js?v=2.35.0', '/followup.js?v=2.35.0', '/app.js?v=2.35.0']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
+    for (const src of ['/qr.js?v=2.35.7', '/followup.js?v=2.35.7', '/app.js?v=2.35.7']) { const s = el('script', { src }); s.async = false; document.body.append(s); }
   }
 
   async function start() {

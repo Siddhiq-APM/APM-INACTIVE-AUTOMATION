@@ -335,3 +335,29 @@ NEW IN VERSION 2.34.0
 
 NEW IN VERSION 2.34.1
 - After an update the screens now load new at once. 2.34.0 kept showing the previous screens, so Settings > Data API did not appear.
+
+NEW IN VERSION 2.35.1
+- Firmware update: Check and Start now ask APM for the current state of the IMEIs you list or upload, so a device that is sending data is no longer skipped as Offline because of an older reading. A long list takes a little longer to check.
+- The screens use the APM One look: navy menu, blue buttons, white cards and the Inter font. Pages and rules are the same. Over the web the font needs the new relay program; with the old one the screens show Segoe UI.
+
+NEW IN VERSION 2.35.2
+- Firmware update: Upload IMEI list also takes an Excel (.xlsx) file. It reads the IMEI column of the first sheet.
+
+NEW IN VERSION 2.35.3
+- Reports show the GSM and MCU version APM gave for each device: on Device timeline in the summary report and on Devices in the follow-up report.
+- Live monitor: devices TN shows untagged are left out of today's went offline / came online counts and out of Live events today.
+
+NEW IN VERSION 2.35.4
+- Faster to open: the tiles show as soon as the app answers, without waiting for the lists. The needs-attention list is read again every 2 minutes instead of every 30 seconds.
+
+NEW IN VERSION 2.35.5
+- Firmware update by SMS no longer skips an offline device: the SMS can still reach a device whose data link is down. The row says when it last sent data. The download itself still needs the device to get a data connection.
+- By APM API an offline device is still skipped, and the row now says why: its last data time, or that APM did not answer.
+
+NEW IN VERSION 2.35.6
+- Firmware update reads the version from a "FirVer = TN1_1.6.4" reply, so the device is marked updated at once instead of staying on running until APM shows the new version.
+- A device already on the target version shows as "Already updated" (even when offline), with its own count and no Retry button. No command is sent to it.
+
+NEW IN VERSION 2.35.7
+- Quicktel devices on an older GSM version can be updated in two steps. Set the older file (for example 1.6.2) in Settings > Commands > Firmware files, and tick the option on Firmware update: a device below it gets that file first, and the normal file only after it is back online on the older one.
+- A failed or skipped firmware row has a Command button: pick a saved command or type one, or send the older version first.

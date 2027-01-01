@@ -243,7 +243,7 @@ public sealed class CommandService
         if (cmd.TakesFile)
         {
             var st = store.Read().Settings;
-            (file, make) = await FileForAsync(text, imei, ct);
+            if (cmd.File is { } own) file = own; else (file, make) = await FileForAsync(text, imei, ct);
             text = text.Replace(CommandText.FileMark, file);
             if (text.Contains("{fota}"))
             {
