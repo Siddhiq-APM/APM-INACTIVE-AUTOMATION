@@ -231,8 +231,15 @@ public static class FollowupApi
         app.MapGet("/api/followup/escalations", (HttpContext c) => AuthApi.Run(c, () => Ok(new
         {
             causes = EscalationService.Causes,
-            open = c.RequestServices.GetRequiredService<EscalationService>().Open(Me(c)).Select(e => new { id = e.Id, imei = e.Imei, raisedBy = e.RaisedByName, to = e.ToName, toId = e.ToUserId, cause = e.Cause, message = e.Message, at = e.At }),
+            open = c.RequestServices.GetRequiredService<EscalationService>().Open(Me(c)).Select(e => new { id = e.Id, imei = e.Imei, raisedBy = e.RaisedByName, to = e.ToName, toId = e.ToUserId, mine = e.ToUserId == Me(c).UserId, cause = e.Cause, message = e.Message, at = e.At }),
         })));
+        app.MapGet("/api/followup/help", (HttpContext c) => AuthApi.Run(c, () => Ok(c.RequestServices.GetRequiredService<EscalationService>().History(Me(c)).Select(h => new
+        {
+            id = h.Request.Id, imei = h.Request.Imei, raisedBy = h.Request.RaisedByName, to = h.Request.ToName, mine = h.Request.ToUserId == Me(c).UserId, asked = h.Request.RaisedBy == Me(c).UserId,
+            cause = h.Request.Cause, message = h.Request.Message, at = h.Request.At, endedAt = h.EndedAt, endedBy = h.EndedBy, result = h.Result, ended = h.Ended,
+            replies = h.Replies.Select(r => new { by = r.By, at = r.At, text = r.Text }),
+        }))));
+        app.MapPost("/api/followup/escalations/{id:long}/reply", (HttpContext c, long id, AnswerBody b) => AuthApi.Run(c, () => { c.RequestServices.GetRequiredService<EscalationService>().Reply(Me(c), id, b.Result ?? "", now()); return Ok(new { replied = true }); }));
         app.MapPost("/api/followup/escalate", (HttpContext c, EscalateBody b) => AuthApi.Run(c, () => Ok(new { id = c.RequestServices.GetRequiredService<EscalationService>().Raise(Me(c), b.Imei ?? "", b.ToUserId, b.Cause ?? "", b.Message ?? "", now()) })));
         app.MapPost("/api/followup/escalations/{id:long}/answer", (HttpContext c, long id, AnswerBody b) => AuthApi.Run(c, () => { c.RequestServices.GetRequiredService<EscalationService>().Answer(Me(c), id, b.Result ?? "", now()); return Ok(new { answered = true }); }));
         app.MapPost("/api/followup/{id:long}/outside", (HttpContext c, long id, OutsideBody b) => AuthApi.Run(c, () => { c.RequestServices.GetRequiredService<EscalationService>().RecordOutside(Me(c), id, b.Who ?? "", b.Answer ?? "", now()); return Ok(new { recorded = true }); }));
@@ -244,7 +251,7 @@ public static class FollowupApi
         app.MapGet("/api/followup/device/{imei}/raw", async (HttpContext c, string imei, CancellationToken ct) => await AuthApi.RunAsync(c, async () => Ok(await c.RequestServices.GetRequiredService<FollowupDeviceService>().RawAsync(Me(c), imei, int.TryParse(c.Request.Query["minutes"], out var m) ? m : 120, now(), ct))));
         var commands = app.Services.GetRequiredService<CommandStore>();
         // Support sees the label only: the command text stays with the people who manage the list.
-        app.MapGet("/api/followup/commands", (HttpContext c) => AuthApi.Run(c, () => Ok(commands.List(Me(c).Role, true).Select(x => new { id = x.Id, label = x.Label, takesFile = x.TakesFile }))));
+        app.MapGet("/api/followup/commands", (HttpContext c) => AuthApi.Run(c, () => Ok(commands.List(Me(c).Role, true).Select(x => new { id = x.Id, label = x.Label, takesFile = x.TakesFile, restart = CommandText.IsRestart(x.Text) }))));
         app.MapGet("/api/followup/commands/all", (HttpContext c) => AuthApi.Run(c, () => Ok(commands.List(Me(c).Role))));
         app.MapPost("/api/followup/commands", (HttpContext c, CommandBody b) => AuthApi.Run(c, () => Ok(commands.Save(Me(c), new(b.Id ?? 0, b.Label ?? "", b.Text ?? "", b.Who ?? 0, b.TakesFile ?? false, b.Active ?? false)))));
         app.MapPost("/api/followup/commands/custom", (HttpContext c, CustomBody b) => AuthApi.Run(c, () => Ok(new { id = commands.SaveCustom(Me(c), b.Text).Id })));

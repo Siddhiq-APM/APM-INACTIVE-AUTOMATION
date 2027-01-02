@@ -201,7 +201,7 @@ private fun time(t: Long) = java.text.DateFormat.getDateTimeInstance(java.text.D
                         StateIcon(jobs.first()); Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(imei, fontWeight = FontWeight.Bold)
-                            Text("${jobs.size} command${if (jobs.size == 1) "" else "s"} · last ${time(jobs.first().at)}", style = MaterialTheme.typography.bodySmall)
+                            Text("${jobs.size} command${if (jobs.size == 1) "" else "s"} · last ${time(jobs.first().at)}" + jobs.first().who.let { if (it.isEmpty()) "" else " by $it" }, style = MaterialTheme.typography.bodySmall)
                             Text(last?.let { "Last reply: " + it.reply } ?: "No reply yet", style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                         }
                         Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, if (expanded) "Hide commands" else "Show commands")
@@ -215,7 +215,7 @@ private fun time(t: Long) = java.text.DateFormat.getDateTimeInstance(java.text.D
                         Column(Modifier.weight(1f)) {
                             Text(e.command, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             Rules.firmwareFile(e.command).takeIf { it.isNotEmpty() }?.let { Text("File: $it", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold) }
-                            Text("${time(e.at)} · ${e.sim}", style = MaterialTheme.typography.bodySmall)
+                            Text("${time(e.at)} · ${e.sim}" + if (e.who.isEmpty()) "" else " · by ${e.who}", style = MaterialTheme.typography.bodySmall)
                             Text(if (e.reply.isNotEmpty()) e.reply else stateInfo(e).third, style = MaterialTheme.typography.bodyMedium, color = stateInfo(e).second)
                         }
                     }

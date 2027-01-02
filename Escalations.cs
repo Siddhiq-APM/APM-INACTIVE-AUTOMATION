@@ -4,6 +4,9 @@ namespace ApmIa;
 
 public sealed record Escalation(long Id, string Imei, long RaisedBy, string RaisedByName, long ToUserId, string ToName, string Cause, string Message, DateTimeOffset At);
 
+public sealed record HelpReply(string By, DateTimeOffset At, string Text);
+public sealed record HelpItem(Escalation Request, IReadOnlyList<HelpReply> Replies, DateTimeOffset? EndedAt, string? EndedBy, string? Result, string? Ended);
+
 /// <summary>Raising a device to a named app user, and the answer coming back as an entry on the device. Help from people without an account is
 /// recorded by the owner as a note (call 4). Nothing is sent outside the app.</summary>
 public sealed class EscalationService(FollowupDb db, AlertService alerts, FollowupService followups)
@@ -38,13 +41,71 @@ public sealed class EscalationService(FollowupDb db, AlertService alerts, Follow
         using (var c = db.Open())
         {
             using var q = c.CreateCommand();
-            q.CommandText = "UPDATE escalations SET answered_by = $by, answered_at = $t, result = $r WHERE id = $id AND answered_at IS NULL";
+            q.CommandText = "UPDATE escalations SET answered_by = $by, answered_at = $t, result = $r, ended = 'fixed' WHERE id = $id AND answered_at IS NULL";
             q.Parameters.AddWithValue("$by", by.UserId); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$r", result.Trim()); q.Parameters.AddWithValue("$id", id);
             if (q.ExecuteNonQuery() != 1) throw new ClaimRefused("That was already answered.");
         }
         followups.AddNote(followupId, by.UserId, "Answer to escalation: " + result.Trim(), now);
         audit.Write(by.UserId, "escalation.answer", imei, result.Trim(), now);
-        if (raisedBy != by.UserId) alerts.Raise(raisedBy, AlertKind.Escalation, $"{by.DisplayName} answered your request about device {imei}: {result.Trim()}", imei, null, now);
+        if (raisedBy != by.UserId) alerts.Raise(raisedBy, AlertKind.Answer, $"{by.DisplayName} marked your request about device {imei} fixed: {result.Trim()}", imei, null, now);
+    }
+
+    /// <summary>A message on an open request. It stays open; the other side is told.</summary>
+    public void Reply(Session by, long id, string text, DateTimeOffset now)
+    {
+        var (imei, followupId, raisedBy, to, answered) = Load(id);
+        if (by.UserId != to && by.UserId != raisedBy && by.Role is not (Role.Lead or Role.Admin)) throw new ForbiddenException("Only the two people, a team lead or an admin can reply.");
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 1000) throw new ClaimRefused("Write the reply (up to 1000 characters).");
+        if (answered) throw new ClaimRefused("That request has already ended.");
+        using (var c = db.Open())
+        {
+            using var q = c.CreateCommand();
+            q.CommandText = "INSERT INTO escalation_replies(escalation_id, user_id, at, text) VALUES($e, $u, $t, $x)";
+            q.Parameters.AddWithValue("$e", id); q.Parameters.AddWithValue("$u", by.UserId); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$x", text.Trim());
+            q.ExecuteNonQuery();
+        }
+        followups.AddNote(followupId, by.UserId, "Help reply: " + text.Trim(), now);
+        audit.Write(by.UserId, "escalation.reply", imei, text.Trim(), now);
+        var message = $"{by.DisplayName} replied about device {imei}: {text.Trim()}";
+        if (raisedBy != by.UserId) alerts.Raise(raisedBy, AlertKind.Answer, message, imei, null, now);
+        if (to != by.UserId && to != raisedBy) alerts.Raise(to, AlertKind.Escalation, message, imei, null, now);
+    }
+
+    /// <summary>The requests this person may look back at, open ones first, newest first, with their replies.</summary>
+    public IReadOnlyList<HelpItem> History(Session viewer)
+    {
+        var all = viewer.Role is Role.Lead or Role.Admin;
+        static DateTimeOffset T(string s) => DateTimeOffset.Parse(s, CultureInfo.InvariantCulture);
+        const string Mine = "($all = 1 OR e.raised_by = $me OR e.to_user_id = $me)";
+        using var c = db.Open();
+        var replies = new Dictionary<long, List<HelpReply>>();
+        using (var q = c.CreateCommand())
+        {
+            q.CommandText = "SELECT p.escalation_id, u.display_name, p.at, p.text FROM escalation_replies p JOIN escalations e ON e.id = p.escalation_id JOIN users u ON u.id = p.user_id WHERE " + Mine + " ORDER BY p.id";
+            q.Parameters.AddWithValue("$all", all ? 1 : 0); q.Parameters.AddWithValue("$me", viewer.UserId);
+            using var r = q.ExecuteReader();
+            while (r.Read())
+            {
+                if (!replies.TryGetValue(r.GetInt64(0), out var list)) replies[r.GetInt64(0)] = list = [];
+                list.Add(new(r.GetString(1), T(r.GetString(2)), r.GetString(3)));
+            }
+        }
+        using var s = c.CreateCommand();
+        // ponytail: the newest 200 requests; page it if a team ever needs older ones
+        s.CommandText = "SELECT e.id, e.imei, e.raised_by, r.display_name, e.to_user_id, t.display_name, e.cause, e.message, e.created_at, e.answered_at, a.display_name, e.result, e.ended " +
+                        "FROM escalations e JOIN users r ON r.id = e.raised_by JOIN users t ON t.id = e.to_user_id LEFT JOIN users a ON a.id = e.answered_by WHERE " + Mine +
+                        " ORDER BY e.answered_at IS NULL DESC, e.id DESC LIMIT 200";
+        s.Parameters.AddWithValue("$all", all ? 1 : 0); s.Parameters.AddWithValue("$me", viewer.UserId);
+        using var rd = s.ExecuteReader();
+        var items = new List<HelpItem>();
+        while (rd.Read())
+        {
+            var e = new Escalation(rd.GetInt64(0), rd.GetString(1), rd.GetInt64(2), rd.GetString(3), rd.GetInt64(4), rd.GetString(5), rd.GetString(6), rd.GetString(7), T(rd.GetString(8)));
+            var answered = !rd.IsDBNull(9);
+            items.Add(new(e, replies.GetValueOrDefault(e.Id) ?? [], answered ? T(rd.GetString(9)) : null, rd.IsDBNull(10) ? null : rd.GetString(10), rd.IsDBNull(11) ? null : rd.GetString(11),
+                !answered ? null : rd.IsDBNull(12) ? "answered" : rd.GetString(12)));
+        }
+        return items;
     }
 
     /// <summary>Someone outside the app helped (a SIM vendor, a dealer): the owner writes down who and what they said.</summary>

@@ -401,7 +401,8 @@ public sealed class SmsQueue(FollowupDb db, CommandService commands, CommandStor
             var all = late && old.Length > 0 ? old + "\n" + msg : msg;
             Exec("UPDATE sms_queue SET state = $s, reply = $r WHERE id = $i", ("$s", late || ok ? "sent" : "failed"), ("$r", all.Length > 2000 ? all[..2000] : all), ("$i", jobId));
             audit.Write(user, late ? "sms.reply" : "sms.result", imei, label + (late ? " answered by the device" : ok ? " sent by SMS" : " failed by SMS"), now);
-            Replied?.Invoke(jobId, imei, late || ok, msg, now);
+            if (late || ok) DeviceVersions.Learn(db, imei, msg, now, "sms");
+        Replied?.Invoke(jobId, imei, late || ok, msg, now);
             var quiet = batch.StartsWith(RunBatch, StringComparison.Ordinal);
             if (quiet) { }
             else if (!ok && !late) Tell(user, imei, label, $"SMS to {imei} failed{(msg.Length > 0 ? ": " + msg : "")}", now);

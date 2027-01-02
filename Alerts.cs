@@ -5,7 +5,7 @@ namespace ApmIa;
 public static class AlertKind
 {
     public const string Claim = "claim", Assigned = "assigned", HandOver = "handover", Reminder = "reminder", Late = "late",
-        Escalation = "escalation", CategoryChanged = "category", Relapse = "relapse", Stopped = "stopped", Online = "online", Sms = "sms", TnLogin = "tnlogin";
+        Escalation = "escalation", CategoryChanged = "category", Relapse = "relapse", Stopped = "stopped", Online = "online", Sms = "sms", TnLogin = "tnlogin", Answer = "answer";
 }
 
 public sealed record Alert(long Id, long ToUserId, string Kind, string Subject, string? Imei, DateTimeOffset CreatedAt, DateTimeOffset? DueAt, DateTimeOffset? ReadAt);

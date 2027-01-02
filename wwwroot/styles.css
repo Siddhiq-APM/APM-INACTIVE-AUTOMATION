@@ -533,3 +533,9 @@ dialog{background:var(--bg);border-radius:14px}dialog::backdrop{background:#0715
 .metric{border-top-color:var(--brand)}.gate-card>.button.secondary{justify-content:center}
 .fw-row-actions { display: grid; gap: 6px; }
 .fw-older { margin: 10px 0; }
+/* help requests: badge on every page, pop-up above it, Help page rows */
+#help-float{position:fixed;right:16px;bottom:16px;z-index:69;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.help-chip{border:1px solid;border-radius:999px;padding:9px 16px;font-weight:600;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.help-chip.wait{background:#fdecea;border-color:#e3a49f;color:#8c1d14}.help-chip.done{background:#e7f6ec;border-color:#a9d8b8;color:#12603a}
+#popups{bottom:72px}#toast{z-index:80;bottom:72px}.popup.help{cursor:default;border-color:#e3a49f}.help-actions{margin-top:8px;display:flex;gap:6px}
+.help-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}ul.plain>li.help-item{display:block}.help-item>div{margin:2px 0}.help-item form,.help-item>button{margin-top:6px}

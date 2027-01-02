@@ -29,6 +29,36 @@ public static class ReplyRules
     }
 }
 
+/// <summary>Versions a device told us in answer to a command, kept beside what APM and firmware runs record.</summary>
+public static class DeviceVersions
+{
+    static readonly Regex McuTalk = new(@"MCU[ _]*VER", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>Only an answer that names what it is: "FirVer = …" for GSM, "MCU … Version" for the MCU. Any other number is left alone.</summary>
+    public static void Learn(FollowupDb db, string imei, string reply, DateTimeOffset at, string source)
+    {
+        if (ReplyRules.Firmware(reply) is { } gsm) Store(db, imei, "FOTA", gsm, at, source);
+        else if (McuTalk.IsMatch(reply ?? "") && ReplyRules.Version(reply!) is { } mcu) Store(db, imei, "MOTA", mcu, at, source);
+    }
+
+    static void Store(FollowupDb db, string imei, string part, string version, DateTimeOffset at, string source)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "INSERT INTO device_versions(imei, part, version, at, source) VALUES($i, $p, $v, $t, $s) ON CONFLICT(imei, part) DO UPDATE SET version = $v, at = $t, source = $s WHERE $t > at";
+        q.Parameters.AddWithValue("$i", imei); q.Parameters.AddWithValue("$p", part); q.Parameters.AddWithValue("$v", FollowupDeviceService.Clean(version)); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(at)); q.Parameters.AddWithValue("$s", source);
+        q.ExecuteNonQuery();
+    }
+
+    public static (string Version, DateTimeOffset At)? Answered(FollowupDb db, string imei, string part)
+    {
+        using var c = db.Open(); using var q = c.CreateCommand();
+        q.CommandText = "SELECT version, at FROM device_versions WHERE imei = $i AND part = $p";
+        q.Parameters.AddWithValue("$i", imei); q.Parameters.AddWithValue("$p", part);
+        using var r = q.ExecuteReader();
+        return r.Read() ? (r.GetString(0), DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture)) : null;
+    }
+}
+
 public sealed record ApmVersions(DateTimeOffset? LastData, string? Gsm, DateTimeOffset? GsmAt, string? Mcu, DateTimeOffset? McuAt);
 /// <summary>A live APM read. A device APM did not answer for is left out, so a failed read is never taken for "offline".</summary>
 public interface IVersionSource { Task<IReadOnlyDictionary<string, ApmVersions>> ReadAsync(IReadOnlyList<string> imeis, DateTimeOffset now, CancellationToken ct); }

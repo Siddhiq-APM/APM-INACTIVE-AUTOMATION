@@ -361,3 +361,12 @@ NEW IN VERSION 2.35.6
 NEW IN VERSION 2.35.7
 - Quicktel devices on an older GSM version can be updated in two steps. Set the older file (for example 1.6.2) in Settings > Commands > Firmware files, and tick the option on Firmware update: a device below it gets that file first, and the normal file only after it is back online on the older one.
 - A failed or skipped firmware row has a Command button: pick a saved command or type one, or send the older version first.
+
+NEW IN VERSION 2.35.8
+- Help requests: a badge on every page, three beeps and a pop-up when one arrives (repeated every minute until opened), Reply and Fixed, and a Help page with the history. Closing a follow-up without a next date ends its request.
+- The restart command SETVRESET can be sent, by a team lead or admin, to one device at a time. The other reset commands stay blocked. By SMS it needs phone app 1.5.
+- My work: approved dropdown options are folded away.
+- Phone app 1.5: Activity shows who sent each command.
+
+NEW IN VERSION 2.35.9
+- A version in a command answer (FirVer for GSM, MCU Version for the MCU), by SMS or APM, is saved and shown on the device page.

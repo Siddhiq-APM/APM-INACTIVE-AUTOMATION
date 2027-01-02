@@ -412,8 +412,24 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
         if (nextFollowup is { } next) assignments.SetHold(f.Imei, IstAt(next, nextTime));
         else assignments.Release(f.Imei, "closed", now);
         audit.Write(by.UserId, "followup.close", f.Imei, finalStatus, now);
+        if (nextFollowup is null) EndHelp(f.Imei, by.UserId, finalStatus, now);
         if (finalStatus == FollowupCodes.SolvedLive) watches?.Start(f.Imei, by.UserId, now);
         if (finalStatus is FollowupCodes.SolvedLive or FollowupCodes.SolvedLiveTn) snaps?.Save(f.Imei, SnapshotService.Live, by.UserId, check?.Packets, now);
+    }
+
+    /// <summary>A follow-up closed for good ends the help requests still open on that device, and tells whoever asked.</summary>
+    void EndHelp(string imei, long? by, string finalStatus, DateTimeOffset now)
+    {
+        var askers = new List<long>();
+        using (var c = db.Open())
+        {
+            using var q = c.CreateCommand();
+            q.CommandText = "UPDATE escalations SET answered_by = $by, answered_at = $t, result = $r, ended = 'closed' WHERE imei = $i AND answered_at IS NULL RETURNING raised_by";
+            q.Parameters.AddWithValue("$by", (object?)by ?? DBNull.Value); q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$r", "Follow-up closed: " + finalStatus); q.Parameters.AddWithValue("$i", imei);
+            using var r = q.ExecuteReader();
+            while (r.Read()) askers.Add(r.GetInt64(0));
+        }
+        foreach (var asker in askers.Where(a => a != by)) alerts.Raise(asker, AlertKind.Answer, $"Your help request about device {imei} ended: the follow-up was closed ({finalStatus}).", imei, null, now);
     }
 
     /// <summary>TN shows the device untagged: the open follow-up closes as "Device Untagged" (not solved) and the device leaves its holder's list.</summary>
@@ -429,6 +445,7 @@ public sealed class FollowupService(FollowupDb db, AssignmentService assignments
             q.CommandText = "UPDATE followups SET closed_at = $t, final_status = $fs WHERE id = $id AND closed_at IS NULL";
             q.Parameters.AddWithValue("$t", FollowupDb.Stamp(now)); q.Parameters.AddWithValue("$fs", Final); q.Parameters.AddWithValue("$id", f.Id); q.ExecuteNonQuery();
             audit.Write(null, "followup.close", imei, Final, now);
+            EndHelp(imei, null, Final, now);
         }
         if (holder is not { } owner) return;
         assignments.Release(imei, "untagged", now);

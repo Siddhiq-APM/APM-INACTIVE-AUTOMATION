@@ -167,6 +167,8 @@ public sealed class FollowupDb(IOptions<MonitorOptions> options, IWebHostEnviron
         "CREATE TABLE api_keys(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, created_by INTEGER, last_used TEXT, removed INTEGER NOT NULL DEFAULT 0);",
         // firmware runs: the file a device older than it gets first, before the target (null = one step)
         "ALTER TABLE update_runs ADD COLUMN first_file TEXT;",
+        // help requests: replies that keep one open, and how it ended ('fixed' or 'closed'; older answered ones have none)
+        "CREATE TABLE escalation_replies(id INTEGER PRIMARY KEY AUTOINCREMENT, escalation_id INTEGER NOT NULL, user_id INTEGER NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL); ALTER TABLE escalations ADD COLUMN ended TEXT;",
     ];
 
     bool ready; // set once the database exists and is migrated: from then on a vanished file is an error, never a quiet new empty database

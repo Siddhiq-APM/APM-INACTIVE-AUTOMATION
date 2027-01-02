@@ -345,7 +345,7 @@ function addEvents(list, announce) {
 let lastLoginBeep = 0;
 function loginAlert() {
   const down = status.running && !status.tnSession.ok;
-  document.title = (down ? '⚠ TN LOGIN NEEDED · ' : '') + 'APM Inactive Automation';
+  document.title = (down ? '⚠ TN LOGIN NEEDED · ' : '') + (window.helpTitle || '') + 'APM Inactive Automation';
   if (!down) { lastLoginBeep = 0; return; }
   if (status.settings?.sound && Date.now() - lastLoginBeep > 60000) { lastLoginBeep = Date.now(); beep(); setTimeout(beep, 350); setTimeout(beep, 700); }
 }
@@ -672,7 +672,7 @@ async function saveSettings() {
 }
 
 // ---------- Navigation and actions ----------
-const titles = { firmware: 'Firmware update', sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', access: 'Access', smart: 'Smart summary', sop: 'Checklist' };
+const titles = { help: 'Help', firmware: 'Firmware update', sendcmd: 'Send command', fureport: 'Follow-up report', monitor: 'Live monitor', devices: 'Devices', reports: 'Reports', settings: 'Settings', mywork: 'My work', overview: 'Follow-up overview', dealers: 'Dealers', guide: 'SOP guide', tracker: 'Tracker', followup: 'Follow-up', team: 'Team', users: 'Users', access: 'Access', smart: 'Smart summary', sop: 'Checklist' };
 // A "Loading…" cover appears only when a page takes more than about a second, so quick pages do not flicker.
 let loadingTimer;
 function loadingWhile(fn) {
@@ -684,7 +684,7 @@ function loadingWhile(fn) {
 function setView(v) {
   view = v; $('breadcrumb').textContent = titles[v]; $('content').classList.remove('fu-page', 'smart-page');
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === (v === 'followup' ? 'mywork' : v)));
-  loadingWhile(({ sendcmd: () => window.renderSendCommand(), firmware: () => window.renderFirmware(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), smart: () => window.renderSmart(), access: () => window.renderAccess(), sop: () => window.renderSop() })[v]);
+  loadingWhile(({ help: () => window.renderHelp(), sendcmd: () => window.renderSendCommand(), firmware: () => window.renderFirmware(), fureport: () => window.renderFuReport(), monitor: renderMonitor, devices: renderDevices, reports: renderReports, settings: renderSettings, mywork: () => window.renderMyWork(), overview: () => window.renderOverview(), dealers: () => window.renderDealers(), guide: () => window.renderGuide(), tracker: () => window.renderTracker(), followup: () => window.renderFollowup(), team: () => window.renderTeam(), users: () => window.renderUsers(), smart: () => window.renderSmart(), access: () => window.renderAccess(), sop: () => window.renderSop() })[v]);
   if (v === 'monitor') poll();
 }
 document.addEventListener('click', async e => {

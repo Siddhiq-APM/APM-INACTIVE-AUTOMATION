@@ -15,10 +15,10 @@ object Rules {
     private val dangerous = listOf("MRESET", "VRESET", "SETDEFAULT", "SETDFTP", "SETMRESET")
     private val number = Regex("^\\+?\\d{8,15}$")
 
-    /** Ordinary spaces are fine; no tabs, line breaks or control characters, not starting or ending with a space, at most 160 characters, never a reset-type command. */
+    /** Ordinary spaces are fine; no tabs, line breaks or control characters, not starting or ending with a space, at most 160 characters, never a reset-type command except SETVRESET, which only restarts. */
     fun commandOk(text: String): Boolean {
         return text.isNotEmpty() && text.length <= 160 && !text.startsWith(" ") && !text.endsWith(" ") && text.none { (it.isWhitespace() && it != ' ') || it.isISOControl() } &&
-            dangerous.none { text.uppercase().replace(" ", "").contains(it) }
+            (text.equals("SETVRESET", ignoreCase = true) || dangerous.none { text.uppercase().replace(" ", "").contains(it) })
     }
 
     fun firmwareFile(command: String): String {
