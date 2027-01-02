@@ -1,6 +1,6 @@
 # APM Inactive Automation: guide for AI agents
 
-Read this first. It describes version 2.35.7 (1 Jan 2027). The code wins over this file: check before you rely on a detail, and update this file when you change what it describes.
+Read this first. It describes version 2.35.9 (2 Jan 2027). The code wins over this file: check before you rely on a detail, and update this file when you change what it describes.
 
 ## 1. What this is
 

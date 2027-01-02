@@ -121,6 +121,14 @@ static class CommandSendTests
         T.True((await simSvc.PlanAsync(lead, imeis[5], fota.Id, default)).ToString()!.Contains("QT.bin"), "a Quicktel device shows its file too");
         await store.UpdateAsync(s => { s.Settings = s.Settings with { FotaFilesBySimMake = "" }; return 0; }, false, default);
 
+        // ---- restart: lead and admin only, one device at a time ----
+        var restart = cmds.Save(lead, new(0, "Restart", "SETVRESET", 0, false, true)); // even listed for every role
+        T.True((await Refused(() => svc.SendOneAsync(sup, imeis[40], restart.Id, now, default)))!.Contains("team lead or admin"), "support cannot restart a device");
+        T.True(svc.SmsRefusal(sup, imeis[40], restart.Id, now)!.Contains("team lead or admin"), "nor by SMS");
+        await svc.SendOneAsync(lead, imeis[40], restart.Id, now, default);
+        T.Equal((imeis[40], "SETVRESET"), api.Sent[^1], "a lead restarts one device");
+        T.True((await Refused(() => Task.FromResult(svc.Preview(lead, restart.Id, [imeis[11], imeis[12]], now))))!.Contains("one device at a time"), "never a list");
+
         // ---- nothing secret in any record ----
         using (var c = db.Open())
         {

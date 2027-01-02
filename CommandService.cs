@@ -139,6 +139,7 @@ public sealed class CommandService
     {
         if (cmd is null || !cmd.Active || cmd.Who > (int)s.Role) return "That command is not available to you.";
         if (CommandText.Check(cmd.Text, cmd.TakesFile) is not null) return "That command is not valid. Ask a team lead to fix it in Settings.";
+        if (CommandText.IsRestart(cmd.Text) && s.Role < Role.Lead) return "Only a team lead or admin can restart a device.";
         if (!Imports.IsImei(imei) || store.Read().Devices.All(d => d.Imei != imei)) return "Device not found.";
         if (!Held(s, imei)) return "This device is not yours. Claim it first.";
         if (cooldown && SecondsLeft(imei, now) is var wait && wait > 0) return $"A command was sent to this device in the last minute. Try again in {wait} second{(wait == 1 ? "" : "s")}.";
@@ -190,6 +191,7 @@ public sealed class CommandService
         var reply = await api.SendAsync(imei, text, CancellationToken.None); // once started it is finished and recorded, even if the page goes away (it has its own 15 s limit)
         var msg = Scrub(reply.Message, text, secret) + (make is null ? "" : $" (SIM make {make})");
         var outcome = reply.Ok ? "sent: " + msg : "failed: " + msg;
+        if (reply.Ok) DeviceVersions.Learn(db, imei, msg, now, "apm");
         using (var c = db.Open()) using (var q = c.CreateCommand())
         {
             q.CommandText = "INSERT INTO command_log(imei, user_id, batch_id, command_id, label, at, outcome) VALUES($i, $u, $b, $c, $l, $t, $o)";
@@ -272,6 +274,7 @@ public sealed class CommandService
     public IReadOnlyList<PreviewRow> Preview(Session s, int commandId, IReadOnlyList<string> imeis, DateTimeOffset now)
     {
         var cmd = commands.Get(commandId); var rows = new List<PreviewRow>(); var willSend = 0;
+        if (CommandText.IsRestart(cmd?.Text)) throw new ClaimRefused("A restart goes to one device at a time.");
         var cap = s.Role == Role.Support ? SupportBatchMax : ImeiList.Max;
         if (imeis.Count > cap) throw new ClaimRefused($"At most {cap} devices at a time.");
         foreach (var imei in imeis)

@@ -12,6 +12,8 @@ public static class CommandText
     public const string FileMark = "{file}";
     /// <summary>Never sent from here, with or without spaces inside the name.</summary>
     static readonly string[] Dangerous = ["MRESET", "VRESET", "SETDEFAULT", "SETDFTP"];
+    /// <summary>The one reset-named command that is allowed: it restarts the device and keeps its settings. Exactly this name, for a lead or admin, one device at a time.</summary>
+    public static bool IsRestart(string? text) => string.Equals(text, "SETVRESET", StringComparison.OrdinalIgnoreCase);
 
     public static string? Check(string? text, bool takesFile = false)
     {
@@ -23,7 +25,7 @@ public static class CommandText
             if (ch != ' ' && char.IsWhiteSpace(ch) || ch is '\u200B' or '\u200C' or '\u200D' or '\uFEFF' or '\u2060') return "Command cannot contain tabs, line breaks or hidden spaces.";
             if (char.IsControl(ch)) return "Command cannot contain control characters.";
         }
-        if (Dangerous.Any(d => text.Replace(" ", "").Contains(d, StringComparison.OrdinalIgnoreCase))) return "That command resets or re-programs the device and cannot be sent from here.";
+        if (!IsRestart(text) && Dangerous.Any(d => text.Replace(" ", "").Contains(d, StringComparison.OrdinalIgnoreCase))) return "That command resets or re-programs the device and cannot be sent from here.";
         var marks = text.Split(FileMark).Length - 1;
         if (takesFile && marks != 1) return "A firmware command needs exactly one {file} where the file name goes.";
         if (!takesFile && marks != 0) return "{file} can only be used in a firmware command.";

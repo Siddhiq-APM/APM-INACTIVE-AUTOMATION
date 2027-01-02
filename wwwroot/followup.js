@@ -56,7 +56,7 @@
     const box = startBox();
     const c = await load();
     const stoppedView = await api('/api/followup/stopped'); // first: it raises today's "you left work" alert
-    const [phoneCard, mine, pool, alerts, people, esc2, added] = await Promise.all([myPhoneCard(true), api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : [], api('/api/followup/escalations'), privileged() ? api('/api/followup/options') : []]);
+    const [phoneCard, mine, pool, alerts, people, esc2, added] = await Promise.all([myPhoneCard(true), api('/api/followup/mine'), api('/api/followup/pool'), api('/api/followup/alerts?unread=1'), privileged() ? api('/api/followup/people') : [], api('/api/followup/help'), privileged() ? api('/api/followup/options') : []]);
     const closed = await api('/api/followup/closed?from=' + encodeURIComponent(closedQ.from) + '&to=' + encodeURIComponent(closedQ.to));
     const freeOf = k => (pool.find(p => p.code === k) || {}).free || 0;
     const best = c.categories.map(k => k.code).sort((x, y) => freeOf(y) - freeOf(x))[0];
@@ -83,8 +83,7 @@
       going.slice(0, 50).map(m => '<tr><td>' + imeiCell(m.imei) + '</td><td>' + chip(m.category) + '</td><td>' + esc(when(m.touched)) + '</td><td>' + m.notes + '</td><td class="mw-act"><button class="button" data-fu="open" data-imei="' + esc(m.imei) + '">Open</button></td></tr>').join('') + '</tbody></table></div></div>' : '';
     const al = alertItems(alerts);
     box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>My work</h1><p class="sub">' + mine.length + ' device' + (mine.length === 1 ? '' : 's') + ' with you' + (mine.length ? ': ' + Object.entries(mine.reduce((m, x) => (m[x.category] = (m[x.category] || 0) + 1, m), {})).sort().map(([k, n]) => k + ' × ' + n).join(' · ') : '') + '.</p></div></div>' + optionsCard(added) + phoneCard +
-      (esc2.open.length ? '<div class="card"><div class="card-head"><h2>Open requests for help</h2></div><div class="card-body"><ul class="plain">' + esc2.open.map(e => '<li><b>' + esc(e.imei) + '</b> · ' + esc(e.cause) + ' · ' + esc(e.raisedBy) + ' → ' + esc(e.to) + '<br>' + esc(e.message) +
-        '<form class="inline-form" data-answer="' + e.id + '"><label class="wide">Your answer <input name="result" maxlength="1000" required></label> <button class="button secondary" type="submit">Answer</button></form></li>').join('') + '</ul></div></div>' : '') +
+      (esc2.some(h => !h.ended) ? '<div class="card"><div class="card-head"><h2>Open requests for help</h2></div><div class="card-body"><ul class="plain">' + esc2.filter(h => !h.ended).map(helpItem).join('') + '</ul></div></div>' : '') +
       '<div class="card"><div class="card-body"><form id="find-form" class="inline-form"><label class="wide">Find a device <input name="q" placeholder="IMEI, last digits, vehicle or dealer" maxlength="40" autocomplete="off"></label> <button class="button secondary" type="submit">Find</button></form><div id="find-out"></div></div></div>' +
       goCard + pendCard +
       todoCard(mine, c) +
@@ -117,13 +116,21 @@
   // ---------- Follow-up ----------
   const ADD_OPT = '<option value="__add">+ Add new option…</option>';
   const LIST_NAMES = { callOutcome: 'Call outcome', customerSaid: 'Customer said', deviceStatus: 'Device status', pendingStatus: 'Pending status', finalStatus: 'Final status', subCategory: 'Sub-category', solution: 'Solution', actionBucket: 'Action', letterStatus: 'Letter' };
-  const optionsCard = list => !list.length ? '' : '<div class="card"><div class="card-head"><h2>Dropdown options added by the team' + (list.some(o => !o.approved) ? ' <span class="hpill warn">' + list.filter(o => !o.approved).length + ' waiting</span>' : '') + '</h2></div><div class="table-wrap"><table class="compact"><thead><tr><th>List</th><th>Option</th><th>Added by</th><th></th></tr></thead><tbody>' +
-    [...list].sort((a, b) => a.approved - b.approved).map(o => '<tr><td>' + esc((LIST_NAMES[o.list] || o.list) + (o.scope ? ' · ' + o.scope : '')) + '</td><td>' + esc(o.value) + '</td><td>' + esc(o.addedBy) + '</td><td class="mw-act">' +
-      (o.approved ? '' : '<button class="button" data-fu="opt-ok" data-id="' + o.id + '">Approve</button> ') + '<button class="button secondary" data-fu="opt-no" data-id="' + o.id + '">' + (o.approved ? 'Remove' : 'Reject') + '</button></td></tr>').join('') + '</tbody></table></div></div>';
+  // Only what waits for approval takes space; approved options stay folded away (a lead can still remove one).
+  const optionsTable = rows => '<div class="table-wrap"><table class="compact"><thead><tr><th>List</th><th>Option</th><th>Added by</th><th></th></tr></thead><tbody>' +
+    rows.map(o => '<tr><td>' + esc((LIST_NAMES[o.list] || o.list) + (o.scope ? ' · ' + o.scope : '')) + '</td><td>' + esc(o.value) + '</td><td>' + esc(o.addedBy) + '</td><td class="mw-act">' +
+      (o.approved ? '' : '<button class="button" data-fu="opt-ok" data-id="' + o.id + '">Approve</button> ') + '<button class="button secondary" data-fu="opt-no" data-id="' + o.id + '">' + (o.approved ? 'Remove' : 'Reject') + '</button></td></tr>').join('') + '</tbody></table></div>';
+  const optionsCard = list => {
+    if (!list.length) return '';
+    const waiting = list.filter(o => !o.approved), done = list.filter(o => o.approved);
+    return '<details class="card"' + (waiting.length ? ' open' : '') + '><summary class="card-head"><h2>Dropdown options added by the team ' + (waiting.length ? '<span class="hpill warn">' + waiting.length + ' waiting</span>' : '<span class="sub">(' + done.length + ' approved)</span>') + '</h2></summary>' +
+      (waiting.length ? optionsTable(waiting) + (done.length ? '<div class="card-body"><details class="fold"><summary>' + done.length + ' approved</summary>' + optionsTable(done) + '</details></div>' : '') : optionsTable(done)) + '</details>';
+  };
   async function renderFollowup(imei) {
     imei = imei || (current && current.imei); if (!imei) return setView('mywork');
     checkRun++; voiceDraft = null; if (rec) { rec.abort(); rec = null; }
     const box = startBox();
+    seenHelp(a => a.imei === imei);
     const e = encodeURIComponent(imei);
     const [c, v, people, esc0, hist, cc, dc, cb, sc] = await Promise.all([load(), api('/api/followup/' + e), api('/api/followup/people'), api('/api/followup/escalations'), api('/api/followup/history/' + e), contactCard(imei), deviceCard(imei), commandBlock(imei), snapshotCard(imei)]);
     const causes = esc0.causes, act = activityCard(hist), who = cc + dc + sc + (v.mine ? cb : '');
@@ -268,6 +275,7 @@
   const fwCell = d => d.firmware ? esc(d.firmware) + (d.firmwareOlder ? ' <span class="hpill bad" title="Standard for ' + esc(d.deviceType) + ' is ' + esc(d.firmwareStandard) + '">Older, FOTA required</span>' : '') : '–';
   const gpsText = d => d.gpsFixed === null || d.gpsFixed === undefined ? '–' : (d.gpsFixed ? 'Fixed' : 'No fix') + (d.sats !== null && d.sats !== undefined ? ', ' + d.sats + ' sats' : '');
   const kv = rows => '<table class="kv"><tbody>' + rows.map(r => '<tr><th scope="row">' + esc(r[0]) + '</th><td>' + (r[1] === '' || r[1] === null || r[1] === undefined ? '–' : esc(r[1])) + '</td></tr>').join('') + '</tbody></table>';
+  const refreshDevice = imei => deviceCard(imei).then(h => { const el = $('devcard'); if (el && current && current.imei === imei) el.outerHTML = h; }).catch(() => {});
   async function deviceCard(imei) {
     const wrap = body => '<div class="card" id="devcard"><div class="card-head"><h2>Device data</h2></div><div class="card-body">' + body + '</div></div>';
     let d; try { d = await api('/api/followup/device/' + encodeURIComponent(imei)); } catch (x) { return wrap('<p class="sub">' + esc(x.message) + '</p>'); }
@@ -541,7 +549,6 @@
       else if (f.id === 'claim-form') { const r = await api('/api/followup/claim', { category: d.category, count: +d.count }); toast('Took ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'assign-form') { if (!d.fromRow && !d.toRow && !+d.count) { toast('Fill in how many, or a From row.', true); return; } if (d.toRow && !d.fromRow) { toast('Fill in the From row too.', true); return; } const r = await api('/api/followup/assign', d.fromRow || d.toRow ? { assigneeId: +d.assignee, category: d.category, count: 0, fromRow: +d.fromRow, toRow: +(d.toRow || d.fromRow) } : { assigneeId: +d.assignee, category: d.category, count: +d.count }); toast('Assigned ' + r.count + ' device' + (r.count === 1 ? '' : 's') + '.'); renderMyWork(); }
       else if (f.id === 'entry-form') { const ok = !!(voiceDraft && voiceDraft.imei === current.imei); await api('/api/followup/' + current.v.open.id + '/entry', { callOutcome: blank(d.callOutcome), customerSaid: blank(d.customerSaid), deviceStatus: blank(d.deviceStatus), pendingStatus: blank(d.pendingStatus), subCategory: blank(d.subCategory), solution: blank(d.solution), actionBucket: blank(d.actionBucket), tomorrowCategory: blank(d.tomorrowCategory), letterStatus: blank(d.letterStatus), letterDate: blank(d.letterDate), finalStatus: blank(d.finalStatus), remarks: blank(d.remarks), nextFollowup: blank(d.nextFollowup), nextTime: blank(d.nextTime), voiceEn: ok ? voiceDraft.en : null, voiceOrig: ok ? voiceDraft.orig : null, voiceLang: ok ? voiceDraft.lang : null }); voiceDraft = null; toast(d.finalStatus && !d.nextFollowup ? 'Note saved. Follow-up closed: ' + d.finalStatus + '.' : d.nextFollowup ? 'Note saved. This follow-up is closed for now and comes back as pending on ' + d.nextFollowup + (d.nextTime ? ' at ' + d.nextTime : '') + '.' : 'Note saved.'); savedImei = current.imei; await renderFollowup(current.imei); window.scrollTo(0, 0); }
-      else if (f.dataset.answer) { await api('/api/followup/escalations/' + f.dataset.answer + '/answer', { result: d.result }); toast('Answer sent.'); renderMyWork(); }
       else if (f.id === 'escalate-form') { await api('/api/followup/escalate', { imei: current.imei, toUserId: +d.to, cause: d.cause, message: d.message }); toast('Sent.'); f.reset(); }
       else if (f.id === 'outside-form') { await api('/api/followup/' + current.v.open.id + '/outside', { who: d.who, answer: d.answer }); toast('Recorded.'); renderFollowup(current.imei); }
       else if (f.id === 'user-form') { const r = await api('/api/users', { username: d.username, displayName: d.displayName, role: d.role }); shown = { name: d.displayName, pw: r.oneTimePassword }; renderUsers(); }
@@ -570,12 +577,13 @@
   // A new SMS reply or TN logout also pops up; clicking a reply's pop-up opens that IMEI. Alerts already there at sign-in do not.
   let seenAlert = null;
   function popups(list) {
-    const fresh = seenAlert === null ? [] : list.filter(a => a.id > seenAlert && (a.kind === 'sms' || a.kind === 'tnlogin' || a.kind === 'reminder'));
+    const fresh = seenAlert === null ? [] : list.filter(a => a.id > seenAlert && (a.kind === 'sms' || a.kind === 'tnlogin' || a.kind === 'reminder' || isHelp(a)));
     if (fresh.some(a => a.kind === 'reminder') && typeof beep === 'function') beep();
     seenAlert = list.reduce((max, a) => Math.max(max, a.id), seenAlert || 0);
     for (const a of fresh.reverse()) { // every one: a bulk send answers with one per device
       let box = document.getElementById('popups');
       if (!box) { box = document.createElement('div'); box.id = 'popups'; box.setAttribute('role', 'status'); document.body.appendChild(box); }
+      if (isHelp(a)) { box.appendChild(helpPopup(a)); box.scrollTop = box.scrollHeight; continue; }
       const p = document.createElement('button'); p.className = 'popup'; p.textContent = a.subject;
       if (a.imei) { p.dataset.fu = 'show'; p.dataset.imei = a.imei; }
       p.addEventListener('click', () => setTimeout(() => p.remove())); // after the page's own click handler has read it
@@ -585,6 +593,7 @@
   async function badge() {
     try {
       const list = await api('/api/followup/alerts?unread=1'); popups(list); const n = list.length;
+      helpNotify(list, (await api('/api/followup/escalations')).open);
       let b = document.getElementById('alert-badge');
       if (!b) { b = document.createElement('button'); b.id = 'alert-badge'; b.className = 'hpill'; b.title = 'Show my alerts'; document.querySelector('.topbar')?.prepend(b); }
       if (!b) return;
@@ -592,6 +601,74 @@
     } catch (x) { /* signed out or offline: the next tick tries again */ }
   }
   setTimeout(badge, 1500); setInterval(badge, 10000);
+
+  // ---------- Help requests: a badge on every page, sound, pop-up and the Help page ----------
+  const isHelp = a => (a.kind === 'escalation' || a.kind === 'answer') && !!a.imei;
+  const threeBeeps = () => { if (typeof beep !== 'function' || (typeof status !== 'undefined' && status?.settings?.sound === false)) return; beep(); setTimeout(beep, 350); setTimeout(beep, 700); };
+  let helpRang = 0, helpRungFor = 0, helpTab = 'waiting';
+  function helpNotify(alerts, open) {
+    const waiting = open.filter(x => x.mine), answers = alerts.filter(a => a.kind === 'answer');
+    // A new request or answer rings at once; a request to me that I have not opened rings again every minute.
+    const unopened = alerts.filter(a => a.kind === 'escalation' && waiting.some(w => w.imei === a.imei));
+    const newest = alerts.filter(isHelp).reduce((max, a) => Math.max(max, a.id), 0);
+    if ((newest > helpRungFor && (unopened.length || answers.length)) || (unopened.length && Date.now() - helpRang >= 60000)) { helpRang = Date.now(); threeBeeps(); }
+    helpRungFor = Math.max(helpRungFor, newest);
+    let box = document.getElementById('help-float');
+    if (!box) { box = document.createElement('div'); box.id = 'help-float'; box.setAttribute('role', 'status'); document.body.appendChild(box); }
+    const html = (answers.length ? '<button type="button" class="help-chip done" data-view="help" data-help-tab="' + (/ replied /.test(answers[0].subject) ? 'asked' : 'done') + '">✓ ' + answers.length + ' answer' + (answers.length === 1 ? '' : 's') + ' for you</button>' : '') +
+      (waiting.length ? '<button type="button" class="help-chip wait" data-view="help" data-help-tab="waiting">🔔 ' + waiting.length + ' help request' + (waiting.length === 1 ? '' : 's') + ' waiting</button>' : '');
+    if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+    window.helpTitle = waiting.length ? '(' + waiting.length + ') Help needed · ' : '';
+    if (!document.title.startsWith('⚠')) document.title = window.helpTitle + 'APM Inactive Automation';
+  }
+  function helpPopup(a) {
+    const p = document.createElement('div'); p.className = 'popup help';
+    p.innerHTML = '<div>' + esc(a.subject) + '</div><div class="help-actions"><button type="button" class="button" data-fu="show" data-imei="' + esc(a.imei) + '">View</button> <button type="button" class="button secondary" data-view="help" data-help-tab="' + (a.kind === 'answer' ? 'asked' : 'waiting') + '">Reply</button> <button type="button" class="button secondary">Later</button></div>';
+    p.addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => p.remove()); });
+    return p;
+  }
+  // Opening the Help page, or the device, counts as having seen its messages.
+  async function seenHelp(which) {
+    document.querySelectorAll('.popup.help').forEach(p => p.remove());
+    try {
+      const mine = (await api('/api/followup/alerts?unread=1')).filter(a => isHelp(a) && which(a));
+      for (const a of mine) await api('/api/followup/alerts/' + a.id + '/read', {});
+      if (mine.length) badge();
+    } catch (x) { /* the badge stays; it is tried again on the next open */ }
+  }
+  const helpItem = h => {
+    const open = !h.ended, state = open ? '' : ' <span class="hpill ' + (h.ended === 'fixed' ? 'ok">Fixed' : h.ended === 'closed' ? 'idle">Closed' : 'ok">Answered') + '</span>';
+    const story = [{ at: h.at, by: h.raisedBy, text: h.message }, ...h.replies, ...(open ? [] : [{ at: h.endedAt, by: h.endedBy || 'System', text: h.result || '' }])];
+    return '<li class="help-item"><div><b>' + esc(h.imei) + '</b> · ' + esc(h.cause) + ' · ' + esc(h.raisedBy) + ' → ' + esc(h.to) + state + '</div>' +
+      story.map(m => '<div><span class="sub">' + esc(when(m.at)) + ' · ' + esc(m.by) + ':</span> ' + esc(m.text) + '</div>').join('') +
+      (open ? '<form class="inline-form" data-help="' + h.id + '"><label class="wide">Your message <input name="result" maxlength="1000" required></label> <button class="button secondary" type="submit" value="reply">Reply</button> ' +
+        (h.mine || privileged() ? '<button class="button" type="submit" value="answer">Fixed</button> ' : '') + '<button type="button" class="button secondary" data-fu="show" data-imei="' + esc(h.imei) + '">View device</button></form>'
+        : '<button type="button" class="button secondary" data-fu="show" data-imei="' + esc(h.imei) + '">View device</button>') + '</li>';
+  };
+  window.renderHelp = async function () {
+    const box = startBox();
+    const all = await api('/api/followup/help');
+    const tabs = [['waiting', 'Waiting for me', h => !h.ended && h.mine], ['asked', 'I asked', h => !h.ended && h.asked], ['done', 'Done', h => h.ended],
+      ...(privileged() ? [['others', 'Others open', h => !h.ended && !h.mine && !h.asked]] : [])];
+    const now = tabs.find(t => t[0] === helpTab) || tabs[0], list = all.filter(now[2]);
+    box.innerHTML = '<div class="page-head"><div><div class="eyebrow">FOLLOW-UP</div><h1>Help</h1></div></div><div class="card"><div class="card-body"><div class="help-tabs">' +
+      tabs.map(t => '<button type="button" class="button' + (t === now ? '' : ' secondary') + '" data-help-pick="' + t[0] + '">' + t[1] + ' ' + all.filter(t[2]).length + '</button>').join(' ') + '</div>' +
+      (list.length ? '<ul class="plain">' + list.map(helpItem).join('') + '</ul>' : '<p class="sub">Nothing here.</p>') + '</div></div>';
+    seenHelp(() => true);
+  };
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-help-tab]'); if (t) helpTab = t.dataset.helpTab;
+    const p = e.target.closest('[data-help-pick]'); if (p) { helpTab = p.dataset.helpPick; window.renderHelp(); }
+  });
+  document.addEventListener('submit', async e => {
+    const f = e.target; if (!f.dataset.help) return; e.preventDefault();
+    const what = e.submitter?.value === 'answer' ? 'answer' : 'reply';
+    try {
+      await api('/api/followup/escalations/' + f.dataset.help + '/' + what, { result: f.result.value });
+      toast(what === 'answer' ? 'Marked fixed.' : 'Reply sent.'); badge();
+      if (f.closest('#content') && document.querySelector('[data-help-pick]')) window.renderHelp(); else renderMyWork();
+    } catch (x) { toast(x.message, true); }
+  });
   // The alerts open on any page, in a panel over it (the 🔔 chips in the header), so nothing has to be found on My work.
   async function openAlerts() {
     let p = document.getElementById('alert-panel'); const list = await api('/api/followup/alerts?unread=1');
@@ -888,19 +965,20 @@
     } catch (x) { /* the send itself repeats every check */ }
   }
   document.addEventListener('change', e => { const s = e.target; if (s.name !== 'cmd' || !s.form) return; const b = s.form.querySelector('[data-custom-box]'); if (b) b.hidden = s.value !== 'custom'; if (s.form.id === 'cmd-one') showPlan(s.form); });
+  const restartWarning = (f, label) => /^setvreset$/i.test((f.cmd.value === 'custom' ? label : f.cmd.options[f.cmd.selectedIndex].dataset.restart ? 'SETVRESET' : '') || '') ? 'This RESTARTS the device.\n\n' : '';
   async function commandBlock(imei) {
     let list; try { list = await api('/api/followup/commands'); } catch (x) { return ''; }
     return '<div class="card"><div class="card-head"><h2>Send command</h2></div><div class="card-body">' + (
-      '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.map(c => '<option value="' + c.id + '">' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label> ' + customBox(list) + '<button class="button" type="submit">Send</button> ' + '<button class="button secondary" type="button" data-sms>Send by SMS (phone)</button> <label>SIM <select name="sim"><option value="">The one the device is on</option></select></label> ' + '<span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-plan" class="sub"></p><p id="cmd-one-out" class="sub"></p>') + '</div></div>';
+      '<form id="cmd-one" class="inline-form" data-imei="' + esc(imei) + '"><label>Command <select name="cmd">' + list.map(c => '<option value="' + c.id + '"' + (c.restart ? ' data-restart="1"' : '') + '>' + esc(c.label) + '</option>').join('') + CUSTOM_OPT + '</select></label> ' + customBox(list) + '<button class="button" type="submit">Send</button> ' + '<button class="button secondary" type="button" data-sms>Send by SMS (phone)</button> <label>SIM <select name="sim"><option value="">The one the device is on</option></select></label> ' + '<span class="sub">' + SENDNOTE + '</span></form><p id="cmd-one-plan" class="sub"></p><p id="cmd-one-out" class="sub"></p>') + '</div></div>';
   }
   document.addEventListener('submit', async e => {
     if (e.target.id !== 'cmd-one') return;
     e.preventDefault(); const f = e.target, out = $('cmd-one-out'), label = f.cmd.value === 'custom' ? f.custom.value.trim() : f.cmd.options[f.cmd.selectedIndex].text;
     if (f.cmd.value === 'custom' && !label) { out.textContent = 'Type the command first.'; return; }
     const plan = await fileFor(f.dataset.imei, f.cmd.value).catch(() => f.dataset.plan || '');
-    if (!confirm('Send "' + label + '" to ' + f.dataset.imei + '?\n\n' + (plan ? plan + '\n\n' : '') + 'The device must be online on APM Connect.')) return;
+    if (!confirm('Send "' + label + '" to ' + f.dataset.imei + '?\n\n' + restartWarning(f, label) + (plan ? plan + '\n\n' : '') + 'The device must be online on APM Connect.')) return;
     f.querySelector('button').disabled = true; out.textContent = 'Sending…';
-    try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: await commandId(f) }); out.textContent = (r.sent ? 'Sent. ' : '') + (r.message || (r.sent ? '' : 'Not sent.')); }
+    try { const r = await api('/api/followup/command/send', { imei: f.dataset.imei, commandId: await commandId(f) }); out.textContent = (r.sent ? 'Sent. ' : '') + (r.message || (r.sent ? '' : 'Not sent.')); if (r.sent) refreshDevice(f.dataset.imei); }
     catch (x) { out.textContent = x.message; } finally { f.querySelector('button').disabled = false; }
   });
 
@@ -926,7 +1004,7 @@
       f.sim.value = keep && sims.some(x => String(x.slot) === keep) ? keep : '';
       const on = sims.find(x => x.current), to = f.sim.value ? 'SIM ' + f.sim.value : on ? 'the ' + on.operator + ' SIM (the device is on it now)' : 'the SIM the device is on';
       const plan = await fileFor(f.dataset.imei, f.cmd.value);
-      if (!confirm('Send "' + label + '" to ' + f.dataset.imei + ' by SMS on ' + to + ', from ' + await fromWhich() + '?\n\n' + (plan ? plan + '\n\n' : '') + 'The phone must be on and online. If it has not sent it within 10 minutes it is dropped.')) { out.textContent = ''; return; }
+      if (!confirm('Send "' + label + '" to ' + f.dataset.imei + ' by SMS on ' + to + ', from ' + await fromWhich() + '?\n\n' + restartWarning(f, label) + (plan ? plan + '\n\n' : '') + 'The phone must be on and online. If it has not sent it within 10 minutes it is dropped.')) { out.textContent = ''; return; }
       out.textContent = 'Queued…';
       const { id } = await api('/api/followup/command/sms', { imei: f.dataset.imei, commandId: await commandId(f), slot: f.sim.value ? Number(f.sim.value) : null });
       // The device's answer arrives after "sent", sometimes minutes later: keep checking for 10 minutes, or until another command is sent.
@@ -940,7 +1018,7 @@
         else {
           b.disabled = false; // sent: another command may go while this one waits for its answer
           await smsHistory(f.dataset.imei, out, 'Sent by SMS. ' + (row.reply ? 'The device answered: ' + row.reply : 'Waiting for the device’s answer…'));
-          if (row.reply) return;
+          if (row.reply) return refreshDevice(f.dataset.imei); // the answer may carry a version
         }
       }
       if (run === smsRun && f.isConnected) await smsHistory(f.dataset.imei, out, 'Sent by SMS. No answer from the device in 10 minutes.');

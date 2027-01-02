@@ -108,7 +108,7 @@ Every SMS/web command is the **same for both types**; the only difference is the
 - Seed list (from the PDF; the builder checks each against its section before seeding): reads `GET VSTATUS`, `GET VDETAIL`, `GET VINFO`, `GET SERVERDETAIL`
   (shows IP1/Port1 and the firmware line), `GET LOCATION`, `GET OPERATOR`; fixes `SET SERVER1 <ip>,<port>` (point the device to the APM or TN server; used for A1
   and the new A3 check), **Lead/Admin only**: `SET APN`, `SET FOTA <ip>,<port>,<user>,<pass>,<file.bin>`.
-  Not seeded: `SETMRESET` / `MRESET` (owner decision, 20 Dec: never used), `SET DEFAULT`, `VRESET` (they wipe the settings), `SET MOTA`, `SET DFTP`, geofence and SOS commands.
+  Not seeded: `SETMRESET` / `MRESET` (owner decision, 20 Dec: never used), `SET DEFAULT`, `VRESET` (they wipe the settings). Changed 2 Jan 2027: the owner confirmed `SETVRESET` keeps the settings and only restarts, so exactly that name may be sent by a lead or admin, to one device at a time, `SET MOTA`, `SET DFTP`, geofence and SOS commands.
 - FOTA: the FTP host, port, user and password live in the encrypted vault, never in the browser, the list, the log or the audit; the command is built on the PC.
   It is offered only for a device that is online on APM Connect and older than the standard for its type.
 - The PDF says an unrecognised command is silently ignored and there is no sender check, so the page says "Sent. No answer yet" and shows APM's answer only

@@ -38,7 +38,7 @@ static class FollowupDeviceTests
         var a = U("sam", Role.Support); var b = U("sue", Role.Support); var lead = U("lena", Role.Lead);
         assign.AssignDevice(lead, Neo, a.UserId, T0); assign.AssignDevice(lead, Quick, a.UserId, T0);
         var audit = new Audit(db); var fake = new FakeApm(80);
-        var svc = new FollowupDeviceService(store, audit, fake);
+        var svc = new FollowupDeviceService(store, audit, fake, db: db);
 
         var d = J(svc.Data(a, Neo, T0));
         T.Equal("Neoway", d.GetProperty("deviceType").GetString(), "type from the IMEI");
@@ -58,6 +58,17 @@ static class FollowupDeviceTests
         T.Equal("Neoway", J(svc.Data(lead, Neo, T0)).GetProperty("deviceType").GetString(), "a lead may read any device");
         var nf = false; try { svc.Data(lead, "861329084279998", T0); } catch (ClaimRefused) { nf = true; }
         T.True(nf, "unknown device");
+
+        // ---- a version a command's answer gives shows on the device ----
+        DeviceVersions.Learn(db, Quick, "Current MCU Version : V0.1.3", T0, "sms");
+        DeviceVersions.Learn(db, Quick, "Attemping FTP for MOTA... MCU Version 9.9.9", T0.AddMinutes(1), "sms");
+        DeviceVersions.Learn(db, Quick, "SERVER 2.0.1 OK", T0.AddMinutes(1), "sms");
+        var read = J(svc.Data(a, Quick, T0));
+        T.Equal("0.1.3", read.GetProperty("mcu").GetString(), "MCU from the GETMCU answer, not from update talk");
+        T.Equal("1.6.1", read.GetProperty("firmware").GetString(), "another number is not taken for a version");
+        DeviceVersions.Learn(db, Quick, "FirVer = TN1_1.6.4", T0, "apm");
+        read = J(svc.Data(a, Quick, T0));
+        T.True(read.GetProperty("firmware").GetString() == "1.6.4" && !read.GetProperty("firmwareOlder").GetBoolean(), "firmware from an answer newer than the packet");
 
         // ---- raw packets on demand ----
         var raw = J(await svc.RawAsync(a, Neo, 99999, T0, default));

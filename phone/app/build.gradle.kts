@@ -10,8 +10,8 @@ android {
         applicationId = "com.apmia.phone"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
         // The relay address and certificate fingerprint come from gradle.properties, so the screen is pre-filled.
         buildConfigField("String", "RELAY_ADDRESS", "\"" + (providers.gradleProperty("relayAddress").getOrElse("")) + "\"")
         buildConfigField("String", "RELAY_PIN", "\"" + (providers.gradleProperty("relayPin").getOrElse("")) + "\"")

@@ -55,6 +55,11 @@ static class CommandTests
         T.Equal("SET X " + new string('1', 100), store.Get(long1.Id)!.Text, "typing another command's label never rewrites that command");
         T.True(store.List(Role.Support).All(c => c.Who == 0), "Support sees only Support commands");
 
+        // restart: SETVRESET keeps the device's settings, so that one name is allowed; every other reset stays refused
+        T.True(CommandText.Check("SETVRESET") is null && CommandText.Check("setvreset") is null && CommandText.IsRestart("SETVRESET"), "the restart command is allowed");
+        foreach (var bad in new[] { "SET VRESET", "SETVRESET1", "VRESET", "SETVRESET SETDEFAULT" }) T.True(CommandText.Check(bad) is not null && !CommandText.IsRestart(bad), "only the exact name: " + bad);
+        T.True(store.SaveCustom(lead, "SETVRESET").Text == "SETVRESET", "a lead types the restart command");
+
         var denied = false; try { store.Save(sup, new(0, "X", "XCMD", 0, false, true)); } catch (ForbiddenException) { denied = true; }
         T.True(denied, "support cannot manage commands");
         var a = store.Save(lead, new(0, "My read", "MYREAD", 0, false, true)); T.True(a.Id > 0, "a lead adds a command");

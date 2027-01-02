@@ -4,7 +4,7 @@ namespace ApmIa;
 
 /// <summary>What a person working a device needs to see: power, battery, signal, GPS, firmware, last data. Held devices only (Lead and Admin: any).
 /// Read from the state already on this PC; no new APM call.</summary>
-public sealed class FollowupDeviceService(StateStore store, Audit audit, IApmEvidenceSource apm, ApmDetails? details = null, SnapshotService? snaps = null)
+public sealed class FollowupDeviceService(StateStore store, Audit audit, IApmEvidenceSource apm, ApmDetails? details = null, SnapshotService? snaps = null, FollowupDb? db = null)
 {
     /// <summary>"V1.6.4" and "1.6.4" are the same version.</summary>
     public static string? Clean(string? fw) { var t = (fw ?? "").Trim(); if (t.StartsWith("AMV", StringComparison.OrdinalIgnoreCase)) t = t[2..].Replace('_', '.'); /* Neoway MCU writes AMV4_0 */ if (t.Length > 0 && (t[0] is 'V' or 'v')) t = t[1..]; return t.Length == 0 ? null : t; }
@@ -63,15 +63,24 @@ public sealed class FollowupDeviceService(StateStore store, Audit audit, IApmEvi
         return list;
     }
 
-    public object Data(Session by, string imei, DateTimeOffset now) => Snapshot(Allowed(by, imei), imei, details?.Mcu(imei));
+    public object Data(Session by, string imei, DateTimeOffset now)
+    {
+        var s = Allowed(by, imei);
+        var daily = details?.Read(imei) is { } saved ? (Read: ApmVersionSource.Read(saved.Device, saved.At), saved.At) : default;
+        var mcu = db is null ? null : DeviceVersions.Answered(db, imei, "MOTA");
+        var gsm = db is null ? null : DeviceVersions.Answered(db, imei, "FOTA");
+        return Snapshot(s, imei,
+            mcu is { } m && (daily.Read.McuAt is not { } mat || m.At >= mat) ? m.Version : details?.Mcu(imei),
+            gsm is { } g && (s.Latest(imei)?.At is not { } pat || g.At >= pat) ? g.Version : null);
+    }
 
     /// <summary>The same numbers without the access check, for a list whose rows the caller already owns.</summary>
-    public static object Snapshot(AppState s, string imei, string? mcu = null)
+    public static object Snapshot(AppState s, string imei, string? mcu = null, string? answered = null)
     {
         var i = s.Latest(imei); var st = s.Status.GetValueOrDefault(imei);
         var kind = DeviceType.Of(imei);
         var standard = SimFiles.Standard(s.Settings, kind, false);
-        var fw = Clean(i?.Firmware);
+        var fw = Clean(answered ?? i?.Firmware);
         return new
         {
             imei, deviceType = kind.ToString(), packetAt = i?.At, mainVolts = i?.MainVolts, mainOk = i?.MainVolts is { } v ? v >= s.Settings.CatMainVoltsBelow : (bool?)null,
